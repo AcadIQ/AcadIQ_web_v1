@@ -1,0 +1,199 @@
+"use client";
+
+import { useEffect } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { X } from "lucide-react";
+import { PLATFORMS_MODULES } from "@/data/modulesRegistry";
+
+export interface SidebarNavProps {
+  activeModuleId: number;
+  institutionName?: string;
+  briefLabel?: string;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
+}
+
+interface SidebarContentProps {
+  activeModuleId: number;
+  pathname: string | null;
+  institutionName: string;
+  briefLabel: string;
+  showCloseButton?: boolean;
+  onCloseMobile?: () => void;
+}
+
+function SidebarContent({
+  activeModuleId,
+  pathname,
+  institutionName,
+  briefLabel,
+  showCloseButton = false,
+  onCloseMobile,
+}: SidebarContentProps) {
+  return (
+    <div className="flex h-full flex-col bg-[#011F7B] text-white">
+      {/* Brand Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-white/15 px-4 py-4">
+        <Link
+          href="/dashboard"
+          onClick={onCloseMobile}
+          className="group flex min-w-0 items-center gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+        >
+          <span
+            aria-hidden="true"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#FFBA09] text-sm font-bold tracking-tight text-[#011F7B] shadow-sm transition-transform group-hover:scale-[1.03]"
+          >
+            II
+          </span>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-white">
+              INSTITUTIONAL INTELLIGENCE
+            </span>
+            <span className="text-xs font-medium text-white/80">Platform</span>
+          </span>
+        </Link>
+
+        {showCloseButton && (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/80 transition-colors hover:bg-white/12 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      {/* Scrollable Modules Navigation */}
+      <nav
+        aria-label="Platform modules"
+        className="flex-1 overflow-y-auto px-2 py-3.5"
+      >
+        <div className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/75">
+          MODULES
+        </div>
+
+        <ul className="space-y-0.5">
+          {PLATFORMS_MODULES.map((mod) => {
+            const isMatchById = mod.id === activeModuleId;
+            const isMatchByPath =
+              activeModuleId <= 0 &&
+              (pathname === mod.href ||
+                (mod.href !== "/dashboard" &&
+                  Boolean(pathname?.startsWith(`${mod.href}/`))));
+            const isActive = isMatchById || isMatchByPath;
+
+            return (
+              <li key={mod.id}>
+                <Link
+                  href={mod.href}
+                  onClick={onCloseMobile}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FFBA09] ${
+                    isActive
+                      ? "bg-white/14 font-semibold text-white ring-1 ring-[#FFBA09]/50"
+                      : "text-white/80 hover:bg-white/8 hover:text-white"
+                  }`}
+                >
+                  <span
+                    className={`w-6 shrink-0 font-mono text-xs tabular-nums ${
+                      isActive ? "text-[#FFBA09]" : "text-white/70"
+                    }`}
+                  >
+                    {mod.code}
+                  </span>
+                  <span className="truncate">{mod.navLabel}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+
+      {/* Bottom Institution Footer */}
+      <div className="border-t border-white/15 px-4 py-3.5">
+        <p className="truncate text-xs font-semibold text-white">
+          {institutionName}
+        </p>
+        <p className="mt-0.5 truncate text-xs text-white/75">
+          {briefLabel}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function SidebarNav({
+  activeModuleId,
+  institutionName = "CHRIST (Deemed to be University)",
+  briefLabel = "Confidential working brief",
+  mobileOpen = false,
+  onCloseMobile,
+}: SidebarNavProps) {
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (!mobileOpen || !onCloseMobile) {
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onCloseMobile();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [mobileOpen, onCloseMobile]);
+
+  return (
+    <>
+      {/* Desktop Sticky Rail */}
+      <aside
+        aria-label="Primary module navigation"
+        className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-64 lg:shrink-0 lg:flex-col border-r border-white/10 bg-[#011F7B]"
+      >
+        <SidebarContent
+          activeModuleId={activeModuleId}
+          pathname={pathname}
+          institutionName={institutionName}
+          briefLabel={briefLabel}
+        />
+      </aside>
+
+      {/* Mobile Slide-Over Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            aria-hidden="true"
+            onClick={onCloseMobile}
+            className="fixed inset-0 bg-[#0F172A]/60 backdrop-blur-[1px]"
+          />
+          <aside
+            id="mobile-sidebar-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Mobile module navigation"
+            className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col bg-[#011F7B] shadow-2xl"
+          >
+            <SidebarContent
+              activeModuleId={activeModuleId}
+              pathname={pathname}
+              institutionName={institutionName}
+              briefLabel={briefLabel}
+              showCloseButton
+              onCloseMobile={onCloseMobile}
+            />
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}
+
+export default SidebarNav;

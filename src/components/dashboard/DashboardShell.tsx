@@ -1,0 +1,155 @@
+"use client";
+
+import { useState, type ReactNode } from "react";
+import Link from "next/link";
+import { Menu } from "lucide-react";
+import { SidebarNav } from "@/components/dashboard/SidebarNav";
+
+export interface DashboardShellProps {
+  activeModuleId: number;
+  moduleEyebrow: string;
+  title: string;
+  subtitle: string;
+  institutionName?: string;
+  briefLabel?: string;
+  dataLayerStatus?: string;
+  children: ReactNode;
+}
+
+export function DashboardShell({
+  activeModuleId,
+  moduleEyebrow,
+  title,
+  subtitle,
+  institutionName = "CHRIST (Deemed to be University), Bengaluru",
+  briefLabel = "Confidential working brief",
+  dataLayerStatus = "Live Data Layer",
+  children,
+}: DashboardShellProps) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const code = String(activeModuleId).padStart(2, "0");
+  const sidebarInstitutionName =
+    institutionName === "CHRIST (Deemed to be University), Bengaluru"
+      ? "CHRIST (Deemed to be University)"
+      : institutionName;
+
+  return (
+    <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
+      <SidebarNav
+        activeModuleId={activeModuleId}
+        institutionName={sidebarInstitutionName}
+        briefLabel={briefLabel}
+        mobileOpen={mobileOpen}
+        onCloseMobile={() => setMobileOpen(false)}
+      />
+
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Mobile Top Bar */}
+        <div className="lg:hidden sticky top-0 z-30 flex items-center justify-between gap-3 bg-[#011F7B] text-white px-4 py-3 border-b border-white/15">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open navigation menu"
+              aria-expanded={mobileOpen}
+              aria-controls="mobile-sidebar-drawer"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-white transition-colors hover:bg-white/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+
+            <Link
+              href="/dashboard"
+              className="flex min-w-0 items-center gap-2.5 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+            >
+              <span
+                aria-hidden="true"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-[#FFBA09] text-xs font-bold tracking-tight text-[#011F7B]"
+              >
+                II
+              </span>
+              <span className="truncate text-[11px] font-semibold uppercase tracking-[0.12em] text-white">
+                INSTITUTIONAL INTELLIGENCE
+              </span>
+            </Link>
+          </div>
+
+          <span className="shrink-0 rounded border border-white/20 bg-white/12 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-white">
+            {code}
+          </span>
+        </div>
+
+        {/* Top Context Header */}
+        <header className="bg-[#FFFFFF] border-b border-[#E2E8F0] px-4 sm:px-6 lg:px-8 py-5">
+          <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="inline-flex items-center rounded bg-[#011F7B] px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-white">
+                  {code}
+                </span>
+                <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#154CB3]">
+                  {moduleEyebrow}
+                </span>
+              </div>
+
+              <h1 className="mt-1.5 text-2xl sm:text-[26px] font-bold tracking-tight text-[#0F172A] text-balance">
+                {title}
+              </h1>
+
+              <p className="mt-1 max-w-3xl text-sm text-[#64748B]">
+                {subtitle}
+              </p>
+            </div>
+
+            <div className="flex shrink-0 flex-col items-start gap-1.5 lg:items-end lg:text-right">
+              <span className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1 text-xs font-semibold text-[#0F172A]">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-[#FFBA09]"
+                />
+                {dataLayerStatus}
+              </span>
+
+              <p className="text-xs font-semibold text-[#0F172A]">
+                {institutionName}
+              </p>
+
+              <p className="text-xs text-[#64748B]">
+                Institutional Intelligence Platform — {briefLabel}
+              </p>
+            </div>
+          </div>
+        </header>
+
+        {/* Main Content Area */}
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
+          {children}
+        </main>
+
+        {/* Bottom Platform Footer */}
+        <footer className="mt-auto border-t border-[#E2E8F0] bg-[#FFFFFF] px-4 sm:px-6 lg:px-8 py-3.5">
+          <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 text-xs text-[#64748B]">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#64748B]">
+              INSTITUTIONAL INTELLIGENCE PLATFORM
+            </span>
+
+            <div className="flex items-center gap-2.5">
+              <span>
+                Module {code} &middot; {title}
+              </span>
+              <span aria-hidden="true" className="text-[#CBD5E1]">
+                |
+              </span>
+              <span className="font-mono font-semibold tabular-nums text-[#011F7B]">
+                {code}
+              </span>
+            </div>
+          </div>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+export default DashboardShell;

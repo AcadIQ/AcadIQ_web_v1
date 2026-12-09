@@ -1,0 +1,79 @@
+@import "tailwindcss";
+
+:root {
+  /* AcadIQ Brand Palette */
+  --brand-primary: #011F7B;
+  --brand-blue: #154CB3;
+  --brand-gold: #FFBA09;
+  --background: #F8FAFC;
+  --surface: #FFFFFF;
+  --foreground: #0F172A;
+  --text-muted: #64748B;
+  --border-subtle: #E2E8F0;
+
+  /* Semantic Token Aliases */
+  --color-primary: #011F7B;
+  --color-brand-blue: #154CB3;
+  --color-accent-gold: #FFBA09;
+  --color-background: #F8FAFC;
+  --color-surface: #FFFFFF;
+  --color-foreground: #0F172A;
+  --color-text-primary: #0F172A;
+  --color-text-muted: #64748B;
+  --color-border: #E2E8F0;
+}
+
+@theme inline {
+  --color-primary: var(--brand-primary);
+  --color-brand-blue: var(--brand-blue);
+  --color-accent-gold: var(--brand-gold);
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-foreground: var(--foreground);
+  --color-text-primary: var(--foreground);
+  --color-text-muted: var(--text-muted);
+  --color-border: var(--border-subtle);
+  --font-sans: var(--font-sans-brand);
+  --font-mono: var(--font-mono-brand);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans-brand), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand-blue);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--background);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
