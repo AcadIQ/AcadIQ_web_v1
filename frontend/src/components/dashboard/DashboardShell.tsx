@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Menu } from "lucide-react";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
+import { useAcadIQControlState } from "@/lib/admin/controlStore";
 
 export interface DashboardShellProps {
   activeModuleId: number;
@@ -27,12 +28,23 @@ export function DashboardShell({
   children,
 }: DashboardShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { state, hasPersistedOverrides } = useAcadIQControlState();
 
-  const code = String(activeModuleId).padStart(2, "0");
+  const effectiveInstitutionName = hasPersistedOverrides
+    ? state.overview.institutionName
+    : institutionName;
+  const effectiveDataLayerStatus = hasPersistedOverrides
+    ? state.overview.dataLayerStatus
+    : dataLayerStatus;
+
+  const code =
+    activeModuleId <= 0
+      ? "AD"
+      : String(activeModuleId).padStart(2, "0");
   const sidebarInstitutionName =
-    institutionName === "CHRIST (Deemed to be University), Bengaluru"
+    effectiveInstitutionName === "CHRIST (Deemed to be University), Bengaluru"
       ? "CHRIST (Deemed to be University)"
-      : institutionName;
+      : effectiveInstitutionName;
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
@@ -103,16 +115,16 @@ export function DashboardShell({
             </div>
 
             <div className="flex shrink-0 flex-col items-start gap-1.5 lg:items-end lg:text-right">
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1 text-xs font-semibold text-[#0F172A]">
+              <span className="inline-flex items-center gap-2 rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/15 px-3 py-1 text-xs font-semibold text-[#011F7B]">
                 <span
                   aria-hidden="true"
                   className="h-2 w-2 rounded-full bg-[#FFBA09]"
                 />
-                {dataLayerStatus}
+                {effectiveDataLayerStatus}
               </span>
 
               <p className="text-xs font-semibold text-[#0F172A]">
-                {institutionName}
+                {effectiveInstitutionName}
               </p>
 
               <p className="text-xs text-[#64748B]">
@@ -136,9 +148,10 @@ export function DashboardShell({
 
             <div className="flex items-center gap-2.5">
               <span>
-                Module {code} &middot; {title}
+                {activeModuleId <= 0 ? "Control Center" : `Module ${code}`} &middot;{" "}
+                {title}
               </span>
-              <span aria-hidden="true" className="text-[#CBD5E1]">
+              <span aria-hidden="true" className="text-[#E2E8F0]">
                 |
               </span>
               <span className="font-mono font-semibold tabular-nums text-[#011F7B]">

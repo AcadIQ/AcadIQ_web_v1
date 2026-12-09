@@ -1,3 +1,11 @@
+import type { ReactNode } from "react";
+import {
+  AlertCircle,
+  Gauge,
+  Layers,
+  LayoutGrid,
+  ShieldCheck,
+} from "lucide-react";
 import { KpiCard, type KpiTrend } from "@/components/ui/KpiCard";
 import type { DeltaTone, KpiMetric } from "@/types/institutional";
 
@@ -12,6 +20,14 @@ const DELTA_DIRECTION_MAP: Record<DeltaTone, KpiTrend["direction"]> = {
   neutral: "flat",
 };
 
+const KPI_ICON_MAP: Record<string, ReactNode> = {
+  "overall-readiness": <Gauge className="h-4 w-4" />,
+  "frameworks-tracked": <Layers className="h-4 w-4" />,
+  "open-gaps": <AlertCircle className="h-4 w-4" />,
+  "data-confidence": <ShieldCheck className="h-4 w-4" />,
+  "modules-live": <LayoutGrid className="h-4 w-4" />,
+};
+
 function stripLeadingIndicator(value: string): string {
   return value.replace(/^[▲▼]\s*/, "").trim();
 }
@@ -21,7 +37,7 @@ function stripLeadingIndicator(value: string): string {
  */
 export function KpiSummaryStrip({ kpis, className }: KpiSummaryStripProps) {
   const gridClasses = [
-    "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4",
+    "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-stretch",
     className,
   ]
     .filter(Boolean)
@@ -67,6 +83,8 @@ export function KpiSummaryStrip({ kpis, className }: KpiSummaryStripProps) {
               trend={trend}
               subtext={subtext}
               accent={metric.accent}
+              icon={KPI_ICON_MAP[metric.id]}
+              className="h-full"
             />
           );
         })}

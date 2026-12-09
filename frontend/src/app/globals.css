@@ -51,6 +51,11 @@ p {
   text-wrap: pretty;
 }
 
+::selection {
+  background: rgba(255, 186, 9, 0.28);
+  color: var(--brand-primary);
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -70,10 +75,10 @@ p {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
+  background: var(--border-subtle);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8;
+  background: var(--text-muted);
 }

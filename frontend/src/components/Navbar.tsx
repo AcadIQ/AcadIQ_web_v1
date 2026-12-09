@@ -49,7 +49,13 @@ export default function Navbar() {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-3 md:flex">
+        <div className="hidden items-center gap-2.5 md:flex">
+          <Link
+            href="/dashboard/admin"
+            className="rounded-lg px-3 py-2 text-sm font-medium text-[#64748B] transition-colors hover:bg-[#F8FAFC] hover:text-[#011F7B]"
+          >
+            Admin
+          </Link>
           <Link
             href="/dashboard"
             className="rounded-lg px-3.5 py-2 text-sm font-semibold text-[#154CB3] transition-colors hover:bg-[#011F7B]/5"
@@ -89,9 +95,16 @@ export default function Navbar() {
               </a>
             ))}
             <Link
+              href="/dashboard/admin"
+              onClick={() => setMobileOpen(false)}
+              className="rounded-lg border border-[#E2E8F0] px-4 py-2 text-center text-sm font-semibold text-[#011F7B] hover:bg-[#F8FAFC]"
+            >
+              Admin Control Center
+            </Link>
+            <Link
               href="/dashboard"
               onClick={() => setMobileOpen(false)}
-              className="mt-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white"
             >
               Open Module 01 Dashboard
               <ArrowRight className="h-4 w-4 text-[#FFBA09]" />

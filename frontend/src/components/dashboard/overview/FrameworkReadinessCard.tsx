@@ -1,10 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { BarChart3, ChevronDown } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/StatusBadge";
-import type { FrameworkReadinessItem } from "@/types/institutional";
+import type { FrameworkReadinessItem, ReadinessStatus } from "@/types/institutional";
+
+const PROGRESS_BAR_CLASSES: Record<ReadinessStatus, string> = {
+  on_track: "bg-gradient-to-r from-[#011F7B] to-[#154CB3]",
+  watch: "bg-[#FFBA09]",
+  at_risk: "bg-rose-600",
+};
 
 export interface FrameworkReadinessCardProps {
   items: FrameworkReadinessItem[];
@@ -45,15 +51,23 @@ export function FrameworkReadinessCard({
   return (
     <Card accentColor="primary" className={className}>
       <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold tracking-tight text-[#011F7B]">
-            Framework Readiness
-          </h2>
-          <p className="mt-0.5 text-xs text-[#64748B]">
-            Cross-framework compliance posture across shared institutional elements
-          </p>
+        <div className="flex items-start gap-2.5">
+          <span
+            className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#154CB3]/15 bg-[#154CB3]/8 text-[#154CB3]"
+            aria-hidden="true"
+          >
+            <BarChart3 className="h-4 w-4" />
+          </span>
+          <div>
+            <h2 className="text-base font-semibold tracking-tight text-[#0F172A]">
+              Framework Readiness
+            </h2>
+            <p className="mt-0.5 text-xs text-[#64748B]">
+              Cross-framework compliance posture across shared institutional elements
+            </p>
+          </div>
         </div>
-        <span className="inline-flex items-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-semibold text-[#0F172A] tabular-nums">
+        <span className="inline-flex items-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-semibold text-[#011F7B] tabular-nums">
           {items.length} frameworks
         </span>
       </div>
@@ -75,7 +89,7 @@ export function FrameworkReadinessCard({
                   "w-full px-5 py-3.5 text-left transition-colors",
                   "grid grid-cols-1 md:grid-cols-12 items-center gap-3 md:gap-4",
                   "hover:bg-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#154CB3]",
-                  isSelected ? "bg-[#F8FAFC]" : "bg-[#FFFFFF]",
+                  isSelected ? "bg-[#154CB3]/[0.04]" : "bg-[#FFFFFF]",
                 ].join(" ")}
               >
                 <div className="md:col-span-4 min-w-0">
@@ -88,9 +102,9 @@ export function FrameworkReadinessCard({
                 </div>
 
                 <div className="md:col-span-4 w-full" aria-hidden="true">
-                  <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                  <div className="h-2.5 w-full rounded-full bg-[#E2E8F0]/75 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-[#011F7B] to-[#154CB3] transition-all duration-500 ease-out"
+                      className={`h-full rounded-full transition-all duration-500 ease-out ${PROGRESS_BAR_CLASSES[item.status]}`}
                       style={{ width: `${clampedScore}%` }}
                     />
                   </div>
@@ -104,8 +118,10 @@ export function FrameworkReadinessCard({
                   <ChevronDown
                     aria-hidden="true"
                     className={[
-                      "h-4 w-4 text-[#64748B] shrink-0 transition-transform duration-200",
-                      isSelected ? "rotate-180 text-[#011F7B]" : "",
+                      "h-4 w-4 shrink-0 transition-transform duration-200",
+                      isSelected
+                        ? "rotate-180 text-[#154CB3]"
+                        : "text-[#64748B]",
                     ].join(" ")}
                   />
                 </div>
@@ -132,15 +148,17 @@ export function FrameworkReadinessCard({
                       <dt className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748B]">
                         Open Gaps
                       </dt>
-                      <dd
-                        className={[
-                          "mt-1 text-sm font-semibold tabular-nums",
-                          item.openGapsCount > 0
-                            ? "text-amber-700"
-                            : "text-emerald-700",
-                        ].join(" ")}
-                      >
-                        {item.openGapsCount}
+                      <dd className="mt-1">
+                        <span
+                          className={[
+                            "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums border",
+                            item.openGapsCount > 0
+                              ? "border-[#FFBA09]/60 bg-[#FFBA09]/18 text-[#0F172A]"
+                              : "border-[#154CB3]/25 bg-[#154CB3]/10 text-[#011F7B]",
+                          ].join(" ")}
+                        >
+                          {item.openGapsCount}
+                        </span>
                       </dd>
                     </div>
 
@@ -169,17 +187,17 @@ export function FrameworkReadinessCard({
         })}
       </div>
 
-      <div className="mt-auto border-t border-[#E2E8F0] bg-[#F8FAFC]/70 px-5 py-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#64748B]">
+      <div className="mt-auto border-t border-[#E2E8F0] bg-[#F8FAFC] px-5 py-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#64748B]">
         <span className="inline-flex items-center gap-1.5 tabular-nums">
           <span
-            className="h-2 w-2 rounded-full bg-emerald-600 shrink-0"
+            className="h-2 w-2 rounded-full bg-[#154CB3] shrink-0"
             aria-hidden="true"
           />
           On track &ge; 80%
         </span>
         <span className="inline-flex items-center gap-1.5 tabular-nums">
           <span
-            className="h-2 w-2 rounded-full bg-amber-500 shrink-0"
+            className="h-2 w-2 rounded-full bg-[#FFBA09] shrink-0"
             aria-hidden="true"
           />
           Watch 60&ndash;79%

@@ -16,7 +16,7 @@ export const OVERVIEW_MOCK_DATA: InstitutionalOverviewPayload = {
       delta: "▲ 4 pts vs last quarter",
       deltaTone: "positive",
       subtext: "▲ 4 pts vs last quarter",
-      accent: "blue",
+      accent: "primary",
     },
     {
       id: "frameworks-tracked",
@@ -154,7 +154,7 @@ export const OVERVIEW_MOCK_DATA: InstitutionalOverviewPayload = {
       id: "unverified",
       label: "Unverified",
       percentage: 11,
-      color: "#CBD5E1",
+      color: "#64748B",
       elementCount: 22,
     },
   ],

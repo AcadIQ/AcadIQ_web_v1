@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { X } from "lucide-react";
+import { SlidersHorizontal, X } from "lucide-react";
 import { PLATFORMS_MODULES } from "@/data/modulesRegistry";
 
 export interface SidebarNavProps {
@@ -47,10 +47,12 @@ function SidebarContent({
             II
           </span>
           <span className="flex min-w-0 flex-col">
-            <span className="truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-white">
-              INSTITUTIONAL INTELLIGENCE
+            <span className="text-sm font-bold tracking-tight text-white leading-tight">
+              AcadIQ
             </span>
-            <span className="text-xs font-medium text-white/80">Platform</span>
+            <span className="truncate text-[10px] font-semibold uppercase tracking-[0.08em] text-[#FFBA09]">
+              Institutional Intelligence
+            </span>
           </span>
         </Link>
 
@@ -93,8 +95,8 @@ function SidebarContent({
                   aria-current={isActive ? "page" : undefined}
                   className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FFBA09] ${
                     isActive
-                      ? "bg-white/14 font-semibold text-white ring-1 ring-[#FFBA09]/50"
-                      : "text-white/80 hover:bg-white/8 hover:text-white"
+                      ? "bg-[#154CB3] font-semibold text-white shadow-xs ring-1 ring-[#FFBA09]/65"
+                      : "text-white/85 hover:bg-[#154CB3]/45 hover:text-white"
                   }`}
                 >
                   <span
@@ -111,6 +113,31 @@ function SidebarContent({
           })}
         </ul>
       </nav>
+
+      {/* Platform Administration Link */}
+      <div className="border-t border-white/15 px-2 py-2.5">
+        <div className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/65">
+          ADMINISTRATION
+        </div>
+        <Link
+          href="/dashboard/admin"
+          onClick={onCloseMobile}
+          aria-current={pathname === "/dashboard/admin" ? "page" : undefined}
+          className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FFBA09] ${
+            pathname === "/dashboard/admin"
+              ? "bg-[#154CB3] font-semibold text-white shadow-xs ring-1 ring-[#FFBA09]/65"
+              : "text-white/90 hover:bg-[#154CB3]/45 hover:text-white"
+          }`}
+        >
+          <span
+            className="flex h-5 w-6 shrink-0 items-center justify-center rounded bg-[#FFBA09]/18 text-[#FFBA09]"
+            aria-hidden="true"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </span>
+          <span className="truncate font-medium">Control Center</span>
+        </Link>
+      </div>
 
       {/* Bottom Institution Footer */}
       <div className="border-t border-white/15 px-4 py-3.5">

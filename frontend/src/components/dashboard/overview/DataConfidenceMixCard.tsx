@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { PieChart } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import type {
   DataConfidenceSegment,
@@ -56,17 +57,25 @@ export function DataConfidenceMixCard({
   }, []);
 
   return (
-    <Card accentColor="none" className={className}>
-      <div className="px-5 py-4 border-b border-[#E2E8F0]">
-        <h2 className="text-base font-semibold tracking-tight text-[#011F7B]">
-          Data Confidence Mix
-        </h2>
-        <p className="mt-0.5 text-xs text-[#64748B]">
-          Verification status across shared institutional data elements
-        </p>
+    <Card accentColor="primary" className={className}>
+      <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-start gap-2.5">
+        <span
+          className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#154CB3]/15 bg-[#154CB3]/8 text-[#154CB3]"
+          aria-hidden="true"
+        >
+          <PieChart className="h-4 w-4" />
+        </span>
+        <div>
+          <h2 className="text-base font-semibold tracking-tight text-[#0F172A]">
+            Data Confidence Mix
+          </h2>
+          <p className="mt-0.5 text-xs text-[#64748B]">
+            Verification status across shared institutional data elements
+          </p>
+        </div>
       </div>
 
-      <div className="p-5 flex flex-col items-center gap-5">
+      <div className="p-5 flex flex-col items-center gap-5 my-auto">
         <div className="relative h-44 w-44 flex items-center justify-center">
           <svg
             viewBox="0 0 180 180"
@@ -79,7 +88,7 @@ export function DataConfidenceMixCard({
               cy={90}
               r={RADIUS}
               fill="none"
-              stroke="#F1F5F9"
+              stroke="#E2E8F0"
               strokeWidth={18}
             />
 
@@ -162,10 +171,10 @@ export function DataConfidenceMixCard({
                     )
                   }
                   className={[
-                    "w-full flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors",
+                    "w-full flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]",
                     isActive
-                      ? "bg-[#F8FAFC] border-[#154CB3]/40"
+                      ? "bg-[#154CB3]/[0.05] border-[#154CB3] shadow-2xs"
                       : "bg-[#FFFFFF] border-[#E2E8F0] hover:bg-[#F8FAFC]",
                   ].join(" ")}
                 >

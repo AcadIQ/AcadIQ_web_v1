@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertTriangle, Check, X } from "lucide-react";
+import { AlertTriangle, BellRing, Check, X } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import type {
   KeyObservationItem,
@@ -31,12 +31,12 @@ const SEVERITY_BADGE_CONFIG: Record<
   }
 > = {
   positive: {
-    wrapperClasses: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    wrapperClasses: "bg-[#154CB3]/10 text-[#011F7B] border-[#154CB3]/25",
     Icon: Check,
     srLabel: "Verified",
   },
   warning: {
-    wrapperClasses: "bg-amber-50 text-amber-700 border-amber-200",
+    wrapperClasses: "bg-[#FFBA09]/20 text-[#0F172A] border-[#FFBA09]/65",
     Icon: AlertTriangle,
     srLabel: "Watch",
   },
@@ -66,15 +66,23 @@ export function KeyObservationsCard({
     <Card accentColor="blue" className={className}>
       <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-col gap-3">
         <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold tracking-tight text-[#011F7B]">
-              Key Observations
-            </h2>
-            <p className="mt-0.5 text-xs text-[#64748B]">
-              Cross-framework signals &amp; compliance exceptions
-            </p>
+          <div className="flex items-start gap-2.5">
+            <span
+              className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#154CB3]/15 bg-[#154CB3]/8 text-[#154CB3]"
+              aria-hidden="true"
+            >
+              <BellRing className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="text-base font-semibold tracking-tight text-[#0F172A]">
+                Key Observations
+              </h2>
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                Cross-framework signals &amp; compliance exceptions
+              </p>
+            </div>
           </div>
-          <span className="inline-flex items-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-semibold text-[#0F172A] tabular-nums shrink-0">
+          <span className="inline-flex items-center rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/18 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F172A] tabular-nums shrink-0">
             {filteredObservations.length}
           </span>
         </div>
@@ -152,7 +160,7 @@ export function KeyObservationsCard({
                       {obs.frameworkTags?.map((tag) => (
                         <span
                           key={tag}
-                          className="inline-flex items-center rounded border border-[#E2E8F0] bg-[#F8FAFC] px-2 py-0.5 text-[11px] font-medium text-[#011F7B]"
+                          className="inline-flex items-center rounded border border-[#154CB3]/20 bg-[#154CB3]/6 px-2 py-0.5 text-[11px] font-semibold text-[#154CB3]"
                         >
                           {tag}
                         </span>

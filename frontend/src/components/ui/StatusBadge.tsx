@@ -22,23 +22,23 @@ interface ToneStyle {
 const TONE_STYLES: Record<BadgeTone, ToneStyle> = {
   on_track: {
     defaultLabel: "On Track",
-    pillClasses: "bg-emerald-50 text-emerald-800 border-emerald-200",
-    dotClass: "bg-emerald-600",
+    pillClasses: "bg-[#154CB3]/10 text-[#011F7B] border-[#154CB3]/25",
+    dotClass: "bg-[#154CB3]",
   },
   growing: {
     defaultLabel: "Growing",
-    pillClasses: "bg-emerald-50 text-emerald-800 border-emerald-200",
-    dotClass: "bg-emerald-600",
+    pillClasses: "bg-[#154CB3]/10 text-[#011F7B] border-[#154CB3]/25",
+    dotClass: "bg-[#154CB3]",
   },
   improving: {
     defaultLabel: "Improving",
-    pillClasses: "bg-emerald-50 text-emerald-800 border-emerald-200",
-    dotClass: "bg-emerald-600",
+    pillClasses: "bg-[#154CB3]/10 text-[#011F7B] border-[#154CB3]/25",
+    dotClass: "bg-[#154CB3]",
   },
   watch: {
     defaultLabel: "Watch",
-    pillClasses: "bg-amber-50 text-amber-900 border-amber-200",
-    dotClass: "bg-amber-600",
+    pillClasses: "bg-[#FFBA09]/18 text-[#0F172A] border-[#FFBA09]/65",
+    dotClass: "bg-[#FFBA09]",
   },
   at_risk: {
     defaultLabel: "At Risk",
@@ -52,8 +52,8 @@ const TONE_STYLES: Record<BadgeTone, ToneStyle> = {
   },
   stable: {
     defaultLabel: "Stable",
-    pillClasses: "bg-slate-100 text-[#011F7B] border-[#E2E8F0]",
-    dotClass: "bg-[#154CB3]",
+    pillClasses: "bg-[#F8FAFC] text-[#011F7B] border-[#E2E8F0]",
+    dotClass: "bg-[#011F7B]",
   },
 };
 
