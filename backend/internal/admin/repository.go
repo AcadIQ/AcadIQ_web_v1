@@ -49,8 +49,10 @@ func (r *PGRepository) GetMe(ctx context.Context, tenantID, userID string) (MeRe
 				t.tier::text,
 				t.status::text,
 				p.full_name,
+				p.username,
 				p.email,
 				p.role::text,
+				p.is_apex_admin,
 				p.active
 			FROM public.profiles p
 			JOIN public.tenants t ON t.id = p.tenant_id
@@ -65,8 +67,10 @@ func (r *PGRepository) GetMe(ctx context.Context, tenantID, userID string) (MeRe
 			&out.TenantTier,
 			&out.TenantStatus,
 			&out.FullName,
+			&out.Username,
 			&out.Email,
 			&out.Role,
+			&out.IsApexAdmin,
 			&out.Active,
 		)
 		if err != nil {

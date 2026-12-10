@@ -226,4 +226,20 @@ func TestWithTenantTxValidation(t *testing.T) {
 			t.Fatal("expected error for nil callback, got nil")
 		}
 	})
+
+	t.Run("WithTx validates nil pool and nil callback", func(t *testing.T) {
+		if err := WithTx(ctx, nil, noop); !errors.Is(err, ErrPoolUnavailable) {
+			t.Fatalf("WithTx(nil pool) err = %v, want ErrPoolUnavailable", err)
+		}
+		var runner *PoolRunner
+		if err := runner.WithTx(ctx, noop); !errors.Is(err, ErrPoolUnavailable) {
+			t.Fatalf("nil PoolRunner.WithTx err = %v, want ErrPoolUnavailable", err)
+		}
+		if err := NewPoolRunner(nil, 0).WithTx(ctx, noop); !errors.Is(err, ErrPoolUnavailable) {
+			t.Fatalf("PoolRunner(nil).WithTx err = %v, want ErrPoolUnavailable", err)
+		}
+		if err := WithTx(ctx, new(pgxpool.Pool), nil); err == nil {
+			t.Fatal("expected error for nil WithTx callback, got nil")
+		}
+	})
 }

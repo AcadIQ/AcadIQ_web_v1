@@ -21,6 +21,7 @@ import (
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/httpx"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/overview"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/submissions"
 )
 
 // DBPinger checks database readiness for /healthz.
@@ -30,13 +31,15 @@ type DBPinger interface {
 
 // Dependencies wires all HTTP handlers and middleware components for the router.
 type Dependencies struct {
-	Logger            *slog.Logger
-	AllowedOrigins    []string
-	Pinger            DBPinger
-	Verifier          auth.TokenVerifier
-	PermissionChecker auth.PermissionChecker
-	OverviewHandler   *overview.Handler
-	AdminHandler      *admin.Handler
+	Logger             *slog.Logger
+	AllowedOrigins     []string
+	Pinger             DBPinger
+	Verifier           auth.TokenVerifier
+	PermissionChecker  auth.PermissionChecker
+	AuthHandler        *auth.Handler
+	OverviewHandler    *overview.Handler
+	AdminHandler       *admin.Handler
+	SubmissionsHandler *submissions.Handler
 }
 
 func main() {
@@ -72,17 +75,28 @@ func main() {
 		SupabaseURL: cfg.SupabaseURL,
 	})
 	permChecker := auth.NewPGPermissionChecker(runner)
+	turnstileVerifier := auth.NewTurnstileVerifier(cfg.TurnstileSecretKey, cfg.Env)
+	authProvisioner := auth.NewSupabaseAuthProvisioner(cfg.SupabaseURL, cfg.SupabaseServiceRoleKey, nil)
+	authHandler := auth.NewHandler(auth.HandlerOptions{
+		Repo:                 auth.NewPGRepository(runner),
+		Turnstile:            turnstileVerifier,
+		Provisioner:          authProvisioner,
+		AdminProvisionSecret: cfg.AdminProvisionSecret,
+	})
 	overviewHandler := overview.NewHandler(overview.NewPGRepository(runner))
 	adminHandler := admin.NewHandler(admin.NewPGRepository(runner))
+	submissionsHandler := submissions.NewHandler(submissions.NewPGRepository(runner))
 
 	router := NewRouter(Dependencies{
-		Logger:            logger,
-		AllowedOrigins:    cfg.AllowedOrigins,
-		Pinger:            runner,
-		Verifier:          verifier,
-		PermissionChecker: permChecker,
-		OverviewHandler:   overviewHandler,
-		AdminHandler:      adminHandler,
+		Logger:             logger,
+		AllowedOrigins:     cfg.AllowedOrigins,
+		Pinger:             runner,
+		Verifier:           verifier,
+		PermissionChecker:  permChecker,
+		AuthHandler:        authHandler,
+		OverviewHandler:    overviewHandler,
+		AdminHandler:       adminHandler,
+		SubmissionsHandler: submissionsHandler,
 	})
 
 	srv := &http.Server{
@@ -140,30 +154,48 @@ func NewRouter(deps Dependencies) http.Handler {
 	r.Get("/healthz", healthzHandler(deps.Pinger))
 
 	r.Route("/api/v1", func(api chi.Router) {
-		api.Use(auth.Authenticate(deps.Verifier))
+		if deps.AuthHandler != nil {
+			api.Post("/auth/resolve-login", deps.AuthHandler.ResolveLogin)
+			api.Post("/auth/signup", deps.AuthHandler.Signup)
+		}
 
-		api.Get("/auth/me", deps.AdminHandler.GetMe)
+		api.Group(func(authed chi.Router) {
+			authed.Use(auth.Authenticate(deps.Verifier))
 
-		api.With(
-			auth.RequireAnyPermission(
-				deps.PermissionChecker,
-				auth.Permission{Action: "read", Resource: "report"},
-				auth.Permission{Action: "read", Resource: "snapshot"},
-			),
-		).Get("/institutional/overview", deps.OverviewHandler.GetOverview)
+			authed.Get("/auth/me", deps.AdminHandler.GetMe)
 
-		api.With(
-			auth.RequireAnyPermission(
-				deps.PermissionChecker,
-				auth.Permission{Action: "read", Resource: "report"},
-				auth.Permission{Action: "manage", Resource: "user"},
-			),
-		).Get("/admin/control-state", deps.AdminHandler.GetControlState)
+			authed.With(
+				auth.RequireAnyPermission(
+					deps.PermissionChecker,
+					auth.Permission{Action: "read", Resource: "record"},
+					auth.Permission{Action: "read", Resource: "report"},
+					auth.Permission{Action: "read", Resource: "snapshot"},
+				),
+			).Get("/institutional/overview", deps.OverviewHandler.GetOverview)
 
-		api.With(
-			auth.RequireRole("admin"),
-			auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
-		).Put("/admin/control-state", deps.AdminHandler.PutControlState)
+			authed.With(
+				auth.RequireAnyPermission(
+					deps.PermissionChecker,
+					auth.Permission{Action: "read", Resource: "report"},
+					auth.Permission{Action: "manage", Resource: "user"},
+				),
+			).Get("/admin/control-state", deps.AdminHandler.GetControlState)
+
+			authed.With(
+				auth.RequireRole("admin"),
+				auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
+			).Put("/admin/control-state", deps.AdminHandler.PutControlState)
+
+			if deps.SubmissionsHandler != nil {
+				authed.With(
+					auth.RequirePermission(deps.PermissionChecker, "read", "record"),
+				).Get("/submissions", deps.SubmissionsHandler.ListSubmissions)
+
+				authed.With(
+					auth.RequirePermission(deps.PermissionChecker, "write", "record"),
+				).Post("/submissions", deps.SubmissionsHandler.CreateSubmission)
+			}
+		})
 	})
 
 	return r

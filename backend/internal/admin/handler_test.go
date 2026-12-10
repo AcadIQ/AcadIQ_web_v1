@@ -233,6 +233,7 @@ func TestGetMeHandler(t *testing.T) {
 	})
 
 	t.Run("200 matches db/CONTRACT.md 9.2 JSON contract", func(t *testing.T) {
+		username := "alice.iqac"
 		want := MeResponse{
 			UserID:       claims.UserID,
 			TenantID:     claims.TenantID,
@@ -241,8 +242,10 @@ func TestGetMeHandler(t *testing.T) {
 			TenantTier:   "dedicated",
 			TenantStatus: "active",
 			FullName:     "Dr. Alice",
+			Username:     &username,
 			Email:        "alice@christuniversity.in",
 			Role:         "admin",
+			IsApexAdmin:  true,
 			Active:       true,
 			Permissions: []PermissionDTO{
 				{Action: "read", Resource: "report"},
@@ -271,8 +274,10 @@ func TestGetMeHandler(t *testing.T) {
 			"tenant_tier",
 			"tenant_status",
 			"full_name",
+			"username",
 			"email",
 			"role",
+			"is_apex_admin",
 			"active",
 			"permissions",
 		}
@@ -286,7 +291,8 @@ func TestGetMeHandler(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatalf("unmarshal into MeResponse failed: %v", err)
 		}
-		if got.UserID != want.UserID || got.TenantSlug != want.TenantSlug || len(got.Permissions) != 2 {
+		if got.UserID != want.UserID || got.TenantSlug != want.TenantSlug || len(got.Permissions) != 2 ||
+			got.Username == nil || *got.Username != username || !got.IsApexAdmin {
 			t.Errorf("decoded MeResponse mismatch: got=%+v want=%+v", got, want)
 		}
 	})

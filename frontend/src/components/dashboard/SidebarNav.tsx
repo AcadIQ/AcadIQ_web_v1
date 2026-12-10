@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { LogIn, LogOut, SlidersHorizontal, UserCheck, X } from "lucide-react";
 import { PLATFORMS_MODULES } from "@/data/modulesRegistry";
 import { useSupabaseAuthStatus } from "@/lib/supabase/client";
@@ -213,8 +213,16 @@ export function SidebarNav({
   onCloseMobile,
 }: SidebarNavProps) {
   const pathname = usePathname();
+  const router = useRouter();
   const { email: authEmail, configured: authConfigured, signOut } =
     useSupabaseAuthStatus();
+
+  const handleSignOut = useCallback(async () => {
+    await signOut();
+    onCloseMobile?.();
+    router.push("/");
+    router.refresh();
+  }, [signOut, onCloseMobile, router]);
 
   useEffect(() => {
     if (!mobileOpen || !onCloseMobile) {
@@ -247,7 +255,7 @@ export function SidebarNav({
           briefLabel={briefLabel}
           authEmail={authEmail}
           authConfigured={authConfigured}
-          onSignOut={signOut}
+          onSignOut={handleSignOut}
         />
       </aside>
 
@@ -273,7 +281,7 @@ export function SidebarNav({
               briefLabel={briefLabel}
               authEmail={authEmail}
               authConfigured={authConfigured}
-              onSignOut={signOut}
+              onSignOut={handleSignOut}
               showCloseButton
               onCloseMobile={onCloseMobile}
             />

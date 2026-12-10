@@ -26,8 +26,10 @@ type MeResponse struct {
 	TenantTier   string          `json:"tenant_tier"`
 	TenantStatus string          `json:"tenant_status"`
 	FullName     string          `json:"full_name"`
+	Username     *string         `json:"username,omitempty"`
 	Email        string          `json:"email"`
 	Role         string          `json:"role"`
+	IsApexAdmin  bool            `json:"is_apex_admin"`
 	Active       bool            `json:"active"`
 	Permissions  []PermissionDTO `json:"permissions"`
 }

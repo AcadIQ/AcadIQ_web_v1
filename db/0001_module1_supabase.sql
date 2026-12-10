@@ -1,6 +1,6 @@
 -- =============================================================================
 -- SSDF Module 1: Identity, RBAC, Ownership & Institutional Overview (3NF / ACID)
--- Single Combined Supabase SQL Editor Script (Idempotent + Upgrade-Safe)
+-- Single Combined Supabase SQL Editor Script (10-Table Humanized Schema)
 -- Target: PostgreSQL 15+ / Supabase Cloud (Standard, Dedicated, Private tiers)
 -- =============================================================================
 
@@ -11,10 +11,10 @@ CREATE SCHEMA IF NOT EXISTS public;
 CREATE SCHEMA IF NOT EXISTS app;
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
-COMMENT ON SCHEMA app IS 'Security context, ownership, and ACID transaction helpers. Never owned by ssdf_app.';
+COMMENT ON SCHEMA app IS 'Security context, ownership, login resolution, and ACID transaction helpers. Never owned by ssdf_app.';
 
 -- -----------------------------------------------------------------------------
--- 2. Enums (public)
+-- 2. Enums (public — 7 canonical enums)
 -- -----------------------------------------------------------------------------
 DO $$
 BEGIN
@@ -39,60 +39,100 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public' AND t.typname = 'permission_resource') THEN
         CREATE TYPE public.permission_resource AS ENUM ('element', 'record', 'import', 'finding', 'snapshot', 'report', 'user', 'ownership', 'audit');
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public' AND t.typname = 'observation_severity') THEN
-        CREATE TYPE public.observation_severity AS ENUM ('positive', 'warning', 'critical');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public' AND t.typname = 'module_rollout_status') THEN
-        CREATE TYPE public.module_rollout_status AS ENUM ('live', 'queued', 'maintenance');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public' AND t.typname = 'connector_status') THEN
-        CREATE TYPE public.connector_status AS ENUM ('connected', 'syncing', 'attention');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'public' AND t.typname = 'validation_gate_mode') THEN
-        CREATE TYPE public.validation_gate_mode AS ENUM ('blocking', 'advisory');
-    END IF;
 END $$;
 
 -- -----------------------------------------------------------------------------
--- 3. Core Identity, Tenancy & Access Control Tables (3NF)
+-- 3. Core 10 Humanized Tables in public (Idempotent + Upgrade-Safe)
 -- -----------------------------------------------------------------------------
 
+-- 3.1 public.tenants — Colleges + 1:1 reporting cycle metadata
 CREATE TABLE IF NOT EXISTS public.tenants (
-    id         uuid                 NOT NULL DEFAULT gen_random_uuid(),
-    name       text                 NOT NULL,
-    slug       text                 NOT NULL,
-    tier       public.tenant_tier   NOT NULL DEFAULT 'standard',
-    status     public.tenant_status NOT NULL DEFAULT 'provisioning',
-    created_at timestamptz          NOT NULL DEFAULT now(),
+    id                uuid                 NOT NULL DEFAULT gen_random_uuid(),
+    name              text                 NOT NULL,
+    slug              text                 NOT NULL,
+    tier              public.tenant_tier   NOT NULL DEFAULT 'standard',
+    status            public.tenant_status NOT NULL DEFAULT 'provisioning',
+    created_at        timestamptz          NOT NULL DEFAULT now(),
+    display_name      text                 NULL,
+    brief_label       text                 NOT NULL DEFAULT 'Institutional Intelligence Platform — Confidential working brief',
+    data_layer_status text                 NOT NULL DEFAULT 'Live Data Layer',
+    reporting_cycle   text                 NOT NULL DEFAULT 'AY 2025-26 · Q4 Snapshot',
+    auto_derive_kpis  boolean              NOT NULL DEFAULT true,
+    updated_by        uuid                 NULL,
+    updated_at        timestamptz          NOT NULL DEFAULT now(),
     CONSTRAINT tenants_pkey             PRIMARY KEY (id),
     CONSTRAINT tenants_slug_uniq        UNIQUE (slug),
     CONSTRAINT tenants_slug_format_chk  CHECK (slug ~ '^[a-z0-9-]{2,40}$'),
     CONSTRAINT tenants_name_nonempty_chk CHECK (length(btrim(name)) > 0)
 );
+ALTER TABLE public.tenants
+    ADD COLUMN IF NOT EXISTS display_name      text        NULL,
+    ADD COLUMN IF NOT EXISTS brief_label       text        NOT NULL DEFAULT 'Institutional Intelligence Platform — Confidential working brief',
+    ADD COLUMN IF NOT EXISTS data_layer_status text        NOT NULL DEFAULT 'Live Data Layer',
+    ADD COLUMN IF NOT EXISTS reporting_cycle   text        NOT NULL DEFAULT 'AY 2025-26 · Q4 Snapshot',
+    ADD COLUMN IF NOT EXISTS auto_derive_kpis  boolean     NOT NULL DEFAULT true,
+    ADD COLUMN IF NOT EXISTS updated_by        uuid        NULL,
+    ADD COLUMN IF NOT EXISTS updated_at        timestamptz NOT NULL DEFAULT now();
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tenants_brief_chk' AND conrelid = 'public.tenants'::regclass) THEN
+        ALTER TABLE public.tenants ADD CONSTRAINT tenants_brief_chk CHECK (length(btrim(brief_label)) > 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tenants_cycle_chk' AND conrelid = 'public.tenants'::regclass) THEN
+        ALTER TABLE public.tenants ADD CONSTRAINT tenants_cycle_chk CHECK (length(btrim(reporting_cycle)) > 0);
+    END IF;
+END $$;
+
 CREATE INDEX IF NOT EXISTS tenants_status_idx ON public.tenants (status);
-COMMENT ON TABLE public.tenants IS 'Control-plane tenant registry across Standard, Dedicated, and Private tiers.';
+COMMENT ON TABLE public.tenants IS 'Control-plane tenant (college/university) registry and 1:1 reporting cycle metadata across Standard, Dedicated, and Private tiers.';
 
+-- 3.2 public.profiles — Tenant-scoped user profiles with username & single active Apex Admin invariant
 CREATE TABLE IF NOT EXISTS public.profiles (
-    id         uuid            NOT NULL,
-    tenant_id  uuid            NOT NULL,
-    full_name  text            NOT NULL,
-    email      text            NOT NULL,
-    role       public.app_role NOT NULL,
-    active     boolean         NOT NULL DEFAULT true,
-    created_at timestamptz     NOT NULL DEFAULT now(),
-    updated_at timestamptz     NOT NULL DEFAULT now(),
-    CONSTRAINT profiles_pkey                  PRIMARY KEY (id),
-    CONSTRAINT profiles_id_auth_users_fk      FOREIGN KEY (id) REFERENCES auth.users(id) ON DELETE CASCADE,
-    CONSTRAINT profiles_tenant_id_fk          FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
-    CONSTRAINT profiles_tenant_id_id_uniq     UNIQUE (tenant_id, id),
-    CONSTRAINT profiles_tenant_id_email_uniq  UNIQUE (tenant_id, email),
-    CONSTRAINT profiles_email_nonempty_chk    CHECK (length(btrim(email)) > 0),
-    CONSTRAINT profiles_full_name_nonempty_chk CHECK (length(btrim(full_name)) > 0)
+    id            uuid            NOT NULL,
+    tenant_id     uuid            NOT NULL,
+    full_name     text            NOT NULL,
+    username      text            NULL,
+    email         text            NOT NULL,
+    role          public.app_role NOT NULL,
+    is_apex_admin boolean         NOT NULL DEFAULT false,
+    active        boolean         NOT NULL DEFAULT true,
+    created_at    timestamptz     NOT NULL DEFAULT now(),
+    updated_at    timestamptz     NOT NULL DEFAULT now(),
+    CONSTRAINT profiles_pkey                    PRIMARY KEY (id),
+    CONSTRAINT profiles_id_auth_users_fk        FOREIGN KEY (id) REFERENCES auth.users(id) ON DELETE CASCADE,
+    CONSTRAINT profiles_tenant_id_fk            FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
+    CONSTRAINT profiles_tenant_id_id_uniq       UNIQUE (tenant_id, id),
+    CONSTRAINT profiles_tenant_id_email_uniq    UNIQUE (tenant_id, email),
+    CONSTRAINT profiles_email_nonempty_chk      CHECK (length(btrim(email)) > 0),
+    CONSTRAINT profiles_full_name_nonempty_chk  CHECK (length(btrim(full_name)) > 0)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS profiles_tenant_id_lower_email_uniq ON public.profiles (tenant_id, lower(email));
-CREATE INDEX IF NOT EXISTS profiles_tenant_role_active_idx ON public.profiles (tenant_id, role, active);
-COMMENT ON TABLE public.profiles IS 'Tenant-scoped user profiles 1:1 with auth.users(id); composite key (tenant_id, id) enforces tenant-safe child FKs.';
+ALTER TABLE public.profiles
+    ADD COLUMN IF NOT EXISTS username      text    NULL,
+    ADD COLUMN IF NOT EXISTS is_apex_admin boolean NOT NULL DEFAULT false;
 
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profiles_username_format_chk' AND conrelid = 'public.profiles'::regclass) THEN
+        ALTER TABLE public.profiles ADD CONSTRAINT profiles_username_format_chk CHECK (username IS NULL OR username ~ '^[a-z0-9_.-]{3,32}$');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'profiles_apex_admin_role_chk' AND conrelid = 'public.profiles'::regclass) THEN
+        ALTER TABLE public.profiles ADD CONSTRAINT profiles_apex_admin_role_chk CHECK (NOT is_apex_admin OR role = 'admin');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'tenants_updated_by_fk' AND conrelid = 'public.tenants'::regclass) THEN
+        ALTER TABLE public.tenants
+            ADD CONSTRAINT tenants_updated_by_fk
+            FOREIGN KEY (id, updated_by) REFERENCES public.profiles(tenant_id, id) ON DELETE SET NULL (updated_by);
+    END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_tenant_id_lower_email_uniq ON public.profiles (tenant_id, lower(email));
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_tenant_id_lower_username_uniq ON public.profiles (tenant_id, lower(username)) WHERE username IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_single_apex_admin_uniq ON public.profiles (tenant_id) WHERE is_apex_admin = true AND active = true;
+CREATE INDEX IF NOT EXISTS profiles_tenant_role_active_idx ON public.profiles (tenant_id, role, active);
+COMMENT ON TABLE public.profiles IS 'Tenant-scoped user profiles 1:1 with auth.users(id); enforces single active Apex Admin per tenant and optional unique username.';
+
+-- 3.3 public.role_permissions — Global RBAC capability matrix
 CREATE TABLE IF NOT EXISTS public.role_permissions (
     role     public.app_role            NOT NULL,
     action   public.permission_action   NOT NULL,
@@ -101,6 +141,7 @@ CREATE TABLE IF NOT EXISTS public.role_permissions (
 );
 COMMENT ON TABLE public.role_permissions IS 'Global RBAC capability matrix (read-only to ssdf_app; reconcile defaults with SRS).';
 
+-- 3.4 public.element_owners — Time-bounded owner/deputy assignments
 CREATE TABLE IF NOT EXISTS public.element_owners (
     id           uuid                  NOT NULL DEFAULT gen_random_uuid(),
     tenant_id    uuid                  NOT NULL,
@@ -141,6 +182,7 @@ CREATE INDEX IF NOT EXISTS element_owners_tenant_element_idx ON public.element_o
 CREATE INDEX IF NOT EXISTS element_owners_tenant_user_idx ON public.element_owners (tenant_id, user_id, element_code);
 COMMENT ON TABLE public.element_owners IS 'Time-bounded owner and deputy assignments per tenant and accreditation element_code.';
 
+-- 3.5 public.guest_grants — Time-limited snapshot access for external reviewers
 CREATE TABLE IF NOT EXISTS public.guest_grants (
     id          uuid        NOT NULL DEFAULT gen_random_uuid(),
     tenant_id   uuid        NOT NULL,
@@ -158,6 +200,7 @@ CREATE INDEX IF NOT EXISTS guest_grants_tenant_user_snapshot_idx ON public.guest
 CREATE INDEX IF NOT EXISTS guest_grants_tenant_snapshot_idx ON public.guest_grants (tenant_id, snapshot_id);
 COMMENT ON TABLE public.guest_grants IS 'Time-limited guest read grants for specific published snapshots (Module 8).';
 
+-- 3.6 public.login_events — Append-only authentication log
 CREATE TABLE IF NOT EXISTS public.login_events (
     id        bigint              GENERATED ALWAYS AS IDENTITY,
     tenant_id uuid                NULL,
@@ -175,6 +218,7 @@ CREATE INDEX IF NOT EXISTS login_events_email_at_idx ON public.login_events (low
 CREATE INDEX IF NOT EXISTS login_events_tenant_at_idx ON public.login_events (tenant_id, at DESC);
 COMMENT ON TABLE public.login_events IS 'Append-only authentication attempt log; tenant_id is nullable for unknown-account attempts.';
 
+-- 3.7 public.audit_log — Append-only tenant audit trail
 CREATE TABLE IF NOT EXISTS public.audit_log (
     id          bigint      GENERATED ALWAYS AS IDENTITY,
     tenant_id   uuid        NOT NULL,
@@ -194,53 +238,10 @@ CREATE TABLE IF NOT EXISTS public.audit_log (
 CREATE INDEX IF NOT EXISTS audit_log_tenant_at_idx ON public.audit_log (tenant_id, at DESC);
 CREATE INDEX IF NOT EXISTS audit_log_tenant_actor_idx ON public.audit_log (tenant_id, actor_id, at DESC);
 CREATE INDEX IF NOT EXISTS audit_log_tenant_target_idx ON public.audit_log (tenant_id, target_type, target_id);
-COMMENT ON TABLE public.audit_log IS 'Append-only tenant audit trail for identity, role, ownership, and control-center mutations.';
+COMMENT ON TABLE public.audit_log IS 'Append-only tenant audit trail for identity, role, ownership, submission, and control-center mutations.';
 
--- -----------------------------------------------------------------------------
--- 4. Normalized Module 1 Overview & Control Center Tables (3NF / BCNF)
--- -----------------------------------------------------------------------------
-
--- 4.1 1:1 cycle & operational settings per tenant (institution name stays in public.tenants — 3NF)
-CREATE TABLE IF NOT EXISTS public.tenant_cycle_settings (
-    tenant_id         uuid        NOT NULL,
-    display_name      text        NULL,
-    brief_label       text        NOT NULL DEFAULT 'Institutional Intelligence Platform — Confidential working brief',
-    data_layer_status text        NOT NULL DEFAULT 'Live Data Layer',
-    reporting_cycle   text        NOT NULL DEFAULT 'AY 2025-26 · Q4 Snapshot',
-    auto_derive_kpis  boolean     NOT NULL DEFAULT true,
-    updated_by        uuid        NULL,
-    updated_at        timestamptz NOT NULL DEFAULT now(),
-    CONSTRAINT tenant_cycle_settings_pkey          PRIMARY KEY (tenant_id),
-    CONSTRAINT tenant_cycle_settings_tenant_id_fk  FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
-    CONSTRAINT tenant_cycle_settings_updated_by_fk FOREIGN KEY (tenant_id, updated_by) REFERENCES public.profiles(tenant_id, id) ON DELETE SET NULL (updated_by),
-    CONSTRAINT tenant_cycle_settings_brief_chk     CHECK (length(btrim(brief_label)) > 0),
-    CONSTRAINT tenant_cycle_settings_cycle_chk     CHECK (length(btrim(reporting_cycle)) > 0)
-);
-COMMENT ON TABLE public.tenant_cycle_settings IS '3NF 1:1 tenant reporting cycle metadata and KPI derivation toggle.';
-
--- 4.2 Executive KPI rows (used when auto_derive_kpis = false or for custom KPI labels)
-CREATE TABLE IF NOT EXISTS public.overview_kpis (
-    tenant_id  uuid        NOT NULL,
-    id         text        NOT NULL,
-    label      text        NOT NULL,
-    value      text        NOT NULL,
-    unit       text        NULL,
-    subtext    text        NULL,
-    trend      text        NULL,
-    delta      text        NULL,
-    delta_tone text        NULL,
-    accent     text        NOT NULL DEFAULT 'blue',
-    sort_order smallint    NOT NULL DEFAULT 0,
-    CONSTRAINT overview_kpis_pkey           PRIMARY KEY (tenant_id, id),
-    CONSTRAINT overview_kpis_tenant_id_fk   FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
-    CONSTRAINT overview_kpis_accent_chk     CHECK (accent IN ('primary', 'blue', 'gold')),
-    CONSTRAINT overview_kpis_delta_tone_chk CHECK (delta_tone IS NULL OR delta_tone IN ('positive', 'negative', 'neutral'))
-);
-CREATE INDEX IF NOT EXISTS overview_kpis_tenant_order_idx ON public.overview_kpis (tenant_id, sort_order, id);
-COMMENT ON TABLE public.overview_kpis IS 'Normalized executive KPI strip records per tenant.';
-
--- 4.3 Framework readiness (status derived via GENERATED column — 3NF eliminates transitive dependency)
-CREATE TABLE IF NOT EXISTS public.framework_readiness (
+-- 3.8 public.frameworks — Accreditation & governance frameworks (NAAC, NIRF, ESG / SDG, AQAR / IQAC, Governance)
+CREATE TABLE IF NOT EXISTS public.frameworks (
     tenant_id             uuid        NOT NULL,
     id                    text        NOT NULL,
     name                  text        NOT NULL,
@@ -257,119 +258,61 @@ CREATE TABLE IF NOT EXISTS public.framework_readiness (
     owning_unit           text        NOT NULL,
     last_synced_at        timestamptz NOT NULL DEFAULT now(),
     sort_order            smallint    NOT NULL DEFAULT 0,
-    CONSTRAINT framework_readiness_pkey         PRIMARY KEY (tenant_id, id),
-    CONSTRAINT framework_readiness_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
-    CONSTRAINT framework_readiness_score_chk    CHECK (score_pct BETWEEN 0 AND 100),
-    CONSTRAINT framework_readiness_counts_chk   CHECK (shared_elements_count >= 0 AND open_gaps_count >= 0)
+    CONSTRAINT frameworks_pkey         PRIMARY KEY (tenant_id, id),
+    CONSTRAINT frameworks_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
+    CONSTRAINT frameworks_score_chk    CHECK (score_pct BETWEEN 0 AND 100),
+    CONSTRAINT frameworks_counts_chk   CHECK (shared_elements_count >= 0 AND open_gaps_count >= 0)
 );
-CREATE INDEX IF NOT EXISTS framework_readiness_tenant_order_idx ON public.framework_readiness (tenant_id, sort_order, id);
-COMMENT ON TABLE public.framework_readiness IS 'Normalized per-framework readiness metrics; status is derived deterministically from score_pct.';
+CREATE INDEX IF NOT EXISTS frameworks_tenant_order_idx ON public.frameworks (tenant_id, sort_order, id);
+COMMENT ON TABLE public.frameworks IS 'Accreditation & institutional framework readiness (NAAC, NIRF, ESG/SDG, AQAR/IQAC, Governance) with derived status.';
 
--- 4.4 Executive observations
-CREATE TABLE IF NOT EXISTS public.executive_observations (
-    tenant_id      uuid                        NOT NULL,
-    id             text                        NOT NULL,
-    severity       public.observation_severity NOT NULL,
-    title          text                        NOT NULL,
-    description    text                        NOT NULL,
-    framework_tags text[]                      NOT NULL DEFAULT '{}'::text[],
-    owning_unit    text                        NULL,
-    sort_order     smallint                    NOT NULL DEFAULT 0,
-    created_at     timestamptz                 NOT NULL DEFAULT now(),
-    CONSTRAINT executive_observations_pkey         PRIMARY KEY (tenant_id, id),
-    CONSTRAINT executive_observations_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
-    CONSTRAINT executive_observations_title_chk    CHECK (length(btrim(title)) > 0)
+-- 3.9 public.submissions — Normal user institutional data entries
+CREATE TABLE IF NOT EXISTS public.submissions (
+    id               uuid        NOT NULL DEFAULT gen_random_uuid(),
+    tenant_id        uuid        NOT NULL,
+    framework_code   text        NOT NULL,
+    element_code     text        NOT NULL,
+    metric_label     text        NOT NULL,
+    metric_value     text        NOT NULL,
+    unit             text        NULL,
+    reporting_period text        NOT NULL,
+    evidence_note    text        NOT NULL DEFAULT '',
+    submitted_by     uuid        NOT NULL,
+    status           text        NOT NULL DEFAULT 'submitted',
+    created_at       timestamptz NOT NULL DEFAULT now(),
+    updated_at       timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT submissions_pkey                       PRIMARY KEY (id),
+    CONSTRAINT submissions_tenant_id_fk               FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
+    CONSTRAINT submissions_submitted_by_fk            FOREIGN KEY (tenant_id, submitted_by) REFERENCES public.profiles(tenant_id, id) ON DELETE RESTRICT,
+    CONSTRAINT submissions_framework_code_chk         CHECK (framework_code IN ('NAAC', 'NIRF', 'ESG', 'AQAR', 'IQAC', 'GOVERNANCE')),
+    CONSTRAINT submissions_element_code_nonempty_chk  CHECK (length(btrim(element_code)) > 0),
+    CONSTRAINT submissions_metric_label_nonempty_chk  CHECK (length(btrim(metric_label)) > 0),
+    CONSTRAINT submissions_metric_value_nonempty_chk  CHECK (length(btrim(metric_value)) > 0),
+    CONSTRAINT submissions_reporting_period_nonempty_chk CHECK (length(btrim(reporting_period)) > 0),
+    CONSTRAINT submissions_status_chk                 CHECK (status IN ('submitted', 'verified', 'flagged'))
 );
-CREATE INDEX IF NOT EXISTS executive_observations_tenant_order_idx ON public.executive_observations (tenant_id, sort_order, id);
-COMMENT ON TABLE public.executive_observations IS 'Normalized executive signals and gap observations per tenant.';
+CREATE INDEX IF NOT EXISTS submissions_tenant_created_idx ON public.submissions (tenant_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS submissions_tenant_framework_idx ON public.submissions (tenant_id, framework_code, element_code);
+COMMENT ON TABLE public.submissions IS 'Institutional data entries submitted by department/unit users for verification under NAAC, NIRF, ESG, AQAR, IQAC, and Governance.';
 
--- 4.5 Data confidence counts (percentages computed cleanly from element_count totals)
-CREATE TABLE IF NOT EXISTS public.data_confidence_metrics (
-    tenant_id     uuid     NOT NULL,
-    segment_id    text     NOT NULL,
-    label         text     NOT NULL,
-    element_count integer  NOT NULL DEFAULT 0,
-    sort_order    smallint NOT NULL DEFAULT 0,
-    CONSTRAINT data_confidence_metrics_pkey         PRIMARY KEY (tenant_id, segment_id),
-    CONSTRAINT data_confidence_metrics_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
-    CONSTRAINT data_confidence_metrics_segment_chk  CHECK (segment_id IN ('verified', 'needs_review', 'unverified')),
-    CONSTRAINT data_confidence_metrics_count_chk    CHECK (element_count >= 0)
-);
-CREATE INDEX IF NOT EXISTS data_confidence_metrics_tenant_order_idx ON public.data_confidence_metrics (tenant_id, sort_order);
-COMMENT ON TABLE public.data_confidence_metrics IS 'Normalized verified/needs_review/unverified element counts per tenant.';
-
--- 4.6 Platform module rollout registry per tenant
-CREATE TABLE IF NOT EXISTS public.module_rollouts (
-    tenant_id  uuid                        NOT NULL,
-    module_id  smallint                    NOT NULL,
-    code       text                        NOT NULL,
-    slug       text                        NOT NULL,
-    title      text                        NOT NULL,
-    href       text                        NOT NULL,
-    status     public.module_rollout_status NOT NULL DEFAULT 'queued',
-    owner_unit text                        NOT NULL,
-    notes      text                        NOT NULL DEFAULT '',
-    CONSTRAINT module_rollouts_pkey         PRIMARY KEY (tenant_id, module_id),
-    CONSTRAINT module_rollouts_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
-    CONSTRAINT module_rollouts_id_chk       CHECK (module_id BETWEEN 1 AND 15)
-);
-CREATE INDEX IF NOT EXISTS module_rollouts_tenant_status_idx ON public.module_rollouts (tenant_id, status, module_id);
-COMMENT ON TABLE public.module_rollouts IS 'Per-tenant rollout state and unit ownership for Modules 01-15.';
-
--- 4.7 5-Level validation pipeline settings per tenant
-CREATE TABLE IF NOT EXISTS public.validation_gates (
-    tenant_id     uuid                       NOT NULL,
-    level         smallint                   NOT NULL,
-    name          text                       NOT NULL,
-    cost_order    text                       NOT NULL,
-    rule_text     text                       NOT NULL,
-    example_text  text                       NOT NULL,
-    enabled       boolean                    NOT NULL DEFAULT true,
-    mode          public.validation_gate_mode NOT NULL DEFAULT 'blocking',
-    pass_rate_pct numeric(5,2)               NOT NULL DEFAULT 100.00,
-    CONSTRAINT validation_gates_pkey         PRIMARY KEY (tenant_id, level),
-    CONSTRAINT validation_gates_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
-    CONSTRAINT validation_gates_level_chk    CHECK (level BETWEEN 1 AND 5),
-    CONSTRAINT validation_gates_rate_chk     CHECK (pass_rate_pct >= 0 AND pass_rate_pct <= 100)
-);
-COMMENT ON TABLE public.validation_gates IS 'Normalized 5-level sequential validation gate configuration per tenant.';
-
--- 4.8 Institutional source connectors per tenant
-CREATE TABLE IF NOT EXISTS public.data_connectors (
-    tenant_id      uuid                    NOT NULL,
-    id             text                    NOT NULL,
-    name           text                    NOT NULL,
-    channel        text                    NOT NULL,
-    source_system  text                    NOT NULL,
-    status         public.connector_status NOT NULL DEFAULT 'connected',
-    auto_sync      boolean                 NOT NULL DEFAULT true,
-    last_synced_at timestamptz             NOT NULL DEFAULT now(),
-    records_synced integer                 NOT NULL DEFAULT 0,
-    sort_order     smallint                NOT NULL DEFAULT 0,
-    CONSTRAINT data_connectors_pkey         PRIMARY KEY (tenant_id, id),
-    CONSTRAINT data_connectors_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
-    CONSTRAINT data_connectors_records_chk  CHECK (records_synced >= 0)
-);
-CREATE INDEX IF NOT EXISTS data_connectors_tenant_order_idx ON public.data_connectors (tenant_id, sort_order, id);
-COMMENT ON TABLE public.data_connectors IS 'Normalized institutional data source connectors (SIS, HRMS, LMS, Finance, etc.).';
-
--- 4.9 Domain stewardship channels per tenant
-CREATE TABLE IF NOT EXISTS public.domain_owners (
+-- 3.10 public.dashboard_items — Consolidated UI & control-center configuration lists
+CREATE TABLE IF NOT EXISTS public.dashboard_items (
     tenant_id  uuid     NOT NULL,
-    id         text     NOT NULL,
-    domain     text     NOT NULL,
-    owner      text     NOT NULL,
-    channel    text     NOT NULL,
-    verified   boolean  NOT NULL DEFAULT false,
+    item_type  text     NOT NULL,
+    item_key   text     NOT NULL,
     sort_order smallint NOT NULL DEFAULT 0,
-    CONSTRAINT domain_owners_pkey         PRIMARY KEY (tenant_id, id),
-    CONSTRAINT domain_owners_tenant_id_fk FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE
+    data       jsonb    NOT NULL,
+    CONSTRAINT dashboard_items_pkey             PRIMARY KEY (tenant_id, item_type, item_key),
+    CONSTRAINT dashboard_items_tenant_id_fk     FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
+    CONSTRAINT dashboard_items_item_type_chk    CHECK (item_type IN ('kpi', 'observation', 'confidence', 'module', 'validation_gate', 'connector', 'domain_owner')),
+    CONSTRAINT dashboard_items_item_key_chk     CHECK (length(btrim(item_key)) > 0),
+    CONSTRAINT dashboard_items_data_object_chk  CHECK (jsonb_typeof(data) = 'object')
 );
-CREATE INDEX IF NOT EXISTS domain_owners_tenant_order_idx ON public.domain_owners (tenant_id, sort_order, id);
-COMMENT ON TABLE public.domain_owners IS 'Normalized institutional domain owner accountability directory per tenant.';
+CREATE INDEX IF NOT EXISTS dashboard_items_tenant_type_order_idx ON public.dashboard_items (tenant_id, item_type, sort_order, item_key);
+COMMENT ON TABLE public.dashboard_items IS 'Consolidated per-tenant dashboard & control-center lists (KPIs, observations, confidence mix, modules, validation gates, connectors, domain owners).';
 
 -- -----------------------------------------------------------------------------
--- 5. Security Context & Ownership Helpers (Rules 4 & 5 + Pre-Auth Failure Counter)
+-- 4. Security Context, Ownership & Auth Helpers
 -- -----------------------------------------------------------------------------
 
 CREATE OR REPLACE FUNCTION app.current_tenant_id()
@@ -460,8 +403,74 @@ AS $$
     END;
 $$;
 
+-- Narrow login identifier lookup: resolves active email or (username, optional tenant_slug) for active tenants
+CREATE OR REPLACE FUNCTION app.resolve_login_email(
+    p_identifier  text,
+    p_tenant_slug text DEFAULT NULL
+)
+RETURNS text
+LANGUAGE plpgsql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_ident text := nullif(btrim(p_identifier), '');
+    v_slug  text := nullif(lower(btrim(p_tenant_slug)), '');
+    v_email text;
+    v_cnt   bigint;
+BEGIN
+    IF v_ident IS NULL THEN
+        RETURN NULL;
+    END IF;
+
+    IF position('@' IN v_ident) > 0 THEN
+        SELECT count(*), min(p.email)
+          INTO v_cnt, v_email
+          FROM public.profiles p
+          JOIN public.tenants t ON t.id = p.tenant_id
+         WHERE p.active = true
+           AND t.status = 'active'
+           AND lower(p.email) = lower(v_ident)
+           AND (v_slug IS NULL OR lower(t.slug) = v_slug);
+    ELSE
+        SELECT count(*), min(p.email)
+          INTO v_cnt, v_email
+          FROM public.profiles p
+          JOIN public.tenants t ON t.id = p.tenant_id
+         WHERE p.active = true
+           AND t.status = 'active'
+           AND p.username IS NOT NULL
+           AND lower(p.username) = lower(v_ident)
+           AND (v_slug IS NULL OR lower(t.slug) = v_slug);
+    END IF;
+
+    IF v_cnt = 1 THEN
+        RETURN v_email;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+-- Narrow pre-auth tenant slug lookup for Go API signup only
+CREATE OR REPLACE FUNCTION app.lookup_tenant_for_signup(p_tenant_slug text)
+RETURNS TABLE (
+    id     uuid,
+    status text
+)
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT t.id, t.status::text
+      FROM public.tenants t
+     WHERE lower(t.slug) = nullif(lower(btrim(p_tenant_slug)), '')
+     LIMIT 1;
+$$;
+
 -- -----------------------------------------------------------------------------
--- 6. Lifecycle, Audit & Timestamp Triggers (Rules 1-3)
+-- 5. Lifecycle, Audit & Timestamp Triggers
 -- -----------------------------------------------------------------------------
 
 -- Rule 1: Last-Active-Admin Guard (ACID serializable under READ COMMITTED & REPEATABLE READ)
@@ -555,6 +564,48 @@ CREATE TRIGGER trg_profiles_audit_changes
     AFTER INSERT OR UPDATE OR DELETE ON public.profiles
     FOR EACH ROW EXECUTE FUNCTION app.audit_profile_changes();
 
+-- Submission Audit Trigger (emits 'submission.created' & 'submission.status_changed')
+CREATE OR REPLACE FUNCTION app.audit_submission_changes()
+RETURNS trigger
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = public, app, pg_temp
+AS $$
+DECLARE
+    v_actor uuid := app.current_user_id();
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO public.audit_log (tenant_id, actor_id, action, target_type, target_id, detail)
+        VALUES (
+            NEW.tenant_id,
+            COALESCE(v_actor, NEW.submitted_by),
+            'submission.created',
+            'submission',
+            NEW.id::text,
+            jsonb_build_object('new', to_jsonb(NEW))
+        );
+        RETURN NEW;
+    ELSIF TG_OP = 'UPDATE' AND NEW.status IS DISTINCT FROM OLD.status THEN
+        INSERT INTO public.audit_log (tenant_id, actor_id, action, target_type, target_id, detail)
+        VALUES (
+            NEW.tenant_id,
+            v_actor,
+            'submission.status_changed',
+            'submission',
+            NEW.id::text,
+            jsonb_build_object('old', to_jsonb(OLD), 'new', to_jsonb(NEW))
+        );
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_submissions_audit_changes ON public.submissions;
+CREATE TRIGGER trg_submissions_audit_changes
+    AFTER INSERT OR UPDATE ON public.submissions
+    FOR EACH ROW EXECUTE FUNCTION app.audit_submission_changes();
+
 -- Audit log timestamp guard (closes top-level & ssdf_app pg_temp backdating)
 CREATE OR REPLACE FUNCTION app.enforce_audit_log_timestamp()
 RETURNS trigger
@@ -590,21 +641,26 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_tenants_set_updated_at ON public.tenants;
+CREATE TRIGGER trg_tenants_set_updated_at
+    BEFORE UPDATE ON public.tenants
+    FOR EACH ROW EXECUTE FUNCTION app.set_updated_at();
+
 DROP TRIGGER IF EXISTS trg_profiles_set_updated_at ON public.profiles;
 CREATE TRIGGER trg_profiles_set_updated_at
     BEFORE UPDATE ON public.profiles
     FOR EACH ROW EXECUTE FUNCTION app.set_updated_at();
 
-DROP TRIGGER IF EXISTS trg_tenant_cycle_settings_set_updated_at ON public.tenant_cycle_settings;
-CREATE TRIGGER trg_tenant_cycle_settings_set_updated_at
-    BEFORE UPDATE ON public.tenant_cycle_settings
+DROP TRIGGER IF EXISTS trg_submissions_set_updated_at ON public.submissions;
+CREATE TRIGGER trg_submissions_set_updated_at
+    BEFORE UPDATE ON public.submissions
     FOR EACH ROW EXECUTE FUNCTION app.set_updated_at();
 
 -- -----------------------------------------------------------------------------
--- 7. Single-Roundtrip ACID Helpers for 3NF Module 1 Data (RLS-Enforced)
+-- 6. Single-Roundtrip ACID Helpers for 10-Table Module 1 Data (RLS-Enforced)
 -- -----------------------------------------------------------------------------
 
--- Reads normalized Module 1 Overview as a single consistent MVCC snapshot (returns NULL if tenant not yet initialized)
+-- Reads normalized Module 1 Overview from tenants + frameworks + dashboard_items (returns NULL if uninitialized)
 CREATE OR REPLACE FUNCTION app.get_overview_json()
 RETURNS jsonb
 LANGUAGE sql
@@ -613,57 +669,80 @@ SECURITY INVOKER
 SET search_path = public, app, pg_temp
 AS $$
     SELECT jsonb_build_object(
-        'institution_name', COALESCE(NULLIF(btrim(s.display_name), ''), t.name),
-        'brief_label',      s.brief_label,
-        'data_layer_status', s.data_layer_status,
-        'reporting_cycle',  s.reporting_cycle,
-        'last_updated',     to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+        'institution_name', COALESCE(NULLIF(btrim(t.display_name), ''), t.name),
+        'brief_label',       t.brief_label,
+        'data_layer_status', t.data_layer_status,
+        'reporting_cycle',   t.reporting_cycle,
+        'last_updated',      to_char(t.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
         'kpis', COALESCE((
             SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
-                'id', k.id, 'label', k.label, 'value', k.value, 'unit', k.unit,
-                'subtext', k.subtext, 'trend', k.trend, 'delta', k.delta,
-                'delta_tone', k.delta_tone, 'accent', k.accent
-            )) ORDER BY k.sort_order, k.id)
-            FROM public.overview_kpis k WHERE k.tenant_id = t.id
+                'id', d.item_key,
+                'label', d.data ->> 'label',
+                'value', d.data -> 'value',
+                'unit', d.data ->> 'unit',
+                'subtext', d.data ->> 'subtext',
+                'trend', d.data ->> 'trend',
+                'delta', d.data ->> 'delta',
+                'delta_tone', d.data ->> 'delta_tone',
+                'accent', COALESCE(NULLIF(d.data ->> 'accent', ''), 'blue')
+            )) ORDER BY d.sort_order, d.item_key)
+            FROM public.dashboard_items d
+            WHERE d.tenant_id = t.id AND d.item_type = 'kpi'
         ), '[]'::jsonb),
         'framework_readiness', COALESCE((
             SELECT jsonb_agg(jsonb_build_object(
-                'id', f.id, 'name', f.name, 'short_code', f.short_code,
-                'score_pct', f.score_pct, 'status', f.status,
+                'id', f.id,
+                'name', f.name,
+                'short_code', f.short_code,
+                'score_pct', f.score_pct,
+                'status', f.status,
                 'shared_elements_count', f.shared_elements_count,
                 'open_gaps_count', f.open_gaps_count,
                 'owning_unit', f.owning_unit,
                 'last_synced_at', to_char(f.last_synced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
             ) ORDER BY f.sort_order, f.id)
-            FROM public.framework_readiness f WHERE f.tenant_id = t.id
+            FROM public.frameworks f
+            WHERE f.tenant_id = t.id
         ), '[]'::jsonb),
         'key_observations', COALESCE((
             SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
-                'id', o.id, 'severity', o.severity::text, 'title', o.title,
-                'description', o.description, 'framework_tags', to_jsonb(o.framework_tags),
-                'owning_unit', o.owning_unit
-            )) ORDER BY o.sort_order, o.id)
-            FROM public.executive_observations o WHERE o.tenant_id = t.id
+                'id', d.item_key,
+                'severity', d.data ->> 'severity',
+                'title', d.data ->> 'title',
+                'description', d.data ->> 'description',
+                'framework_tags', COALESCE(d.data -> 'framework_tags', '[]'::jsonb),
+                'owning_unit', d.data ->> 'owning_unit'
+            )) ORDER BY d.sort_order, d.item_key)
+            FROM public.dashboard_items d
+            WHERE d.tenant_id = t.id AND d.item_type = 'observation'
         ), '[]'::jsonb),
         'data_confidence_mix', COALESCE((
             WITH totals AS (
-                SELECT COALESCE(NULLIF(SUM(m.element_count), 0), 1) AS total_cnt
-                FROM public.data_confidence_metrics m WHERE m.tenant_id = t.id
+                SELECT COALESCE(NULLIF(SUM((d.data ->> 'element_count')::numeric), 0), 1) AS total_cnt
+                FROM public.dashboard_items d
+                WHERE d.tenant_id = t.id AND d.item_type = 'confidence'
             )
             SELECT jsonb_agg(jsonb_build_object(
-                'id', m.segment_id,
-                'label', m.label,
-                'percentage', round((m.element_count::numeric * 100.0) / totals.total_cnt)::int,
-                'color', CASE m.segment_id WHEN 'verified' THEN '#011F7B' WHEN 'needs_review' THEN '#FFBA09' ELSE '#64748B' END,
-                'element_count', m.element_count
-            ) ORDER BY m.sort_order, m.segment_id)
-            FROM public.data_confidence_metrics m CROSS JOIN totals
-            WHERE m.tenant_id = t.id
+                'id', d.item_key,
+                'label', d.data ->> 'label',
+                'percentage', round((((d.data ->> 'element_count')::numeric) * 100.0) / totals.total_cnt)::int,
+                'color', CASE d.item_key WHEN 'verified' THEN '#011F7B' WHEN 'needs_review' THEN '#FFBA09' ELSE '#64748B' END,
+                'element_count', (d.data ->> 'element_count')::int
+            ) ORDER BY d.sort_order, d.item_key)
+            FROM public.dashboard_items d
+            CROSS JOIN totals
+            WHERE d.tenant_id = t.id AND d.item_type = 'confidence'
         ), '[]'::jsonb)
     )
     FROM public.tenants t
-    JOIN public.tenant_cycle_settings s ON s.tenant_id = t.id
-    WHERE t.id = (SELECT app.current_tenant_id());
+    WHERE t.id = (SELECT app.current_tenant_id())
+      AND (
+          t.display_name IS NOT NULL
+          OR t.updated_by IS NOT NULL
+          OR EXISTS (SELECT 1 FROM public.frameworks f WHERE f.tenant_id = t.id)
+          OR EXISTS (SELECT 1 FROM public.dashboard_items d WHERE d.tenant_id = t.id)
+          OR EXISTS (SELECT 1 FROM public.audit_log al WHERE al.tenant_id = t.id AND al.action = 'control_state.updated')
+      );
 $$;
 
 -- Reads full normalized AcadIQControlState in one query (returns NULL if tenant not yet initialized)
@@ -676,86 +755,125 @@ SET search_path = public, app, pg_temp
 AS $$
     SELECT jsonb_build_object(
         'version', 1,
-        'autoDeriveKpis', s.auto_derive_kpis,
+        'autoDeriveKpis', t.auto_derive_kpis,
         'overview', jsonb_build_object(
-            'institutionName', COALESCE(NULLIF(btrim(s.display_name), ''), t.name),
-            'briefLabel',      s.brief_label,
-            'dataLayerStatus', s.data_layer_status,
-            'reportingCycle',  s.reporting_cycle,
-            'lastUpdated',     to_char(s.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+            'institutionName', COALESCE(NULLIF(btrim(t.display_name), ''), t.name),
+            'briefLabel',      t.brief_label,
+            'dataLayerStatus', t.data_layer_status,
+            'reportingCycle',  t.reporting_cycle,
+            'lastUpdated',     to_char(t.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
             'kpis', COALESCE((
                 SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
-                    'id', k.id, 'label', k.label, 'value', k.value, 'unit', k.unit,
-                    'subtext', k.subtext, 'trend', k.trend, 'delta', k.delta,
-                    'deltaTone', k.delta_tone, 'accent', k.accent
-                )) ORDER BY k.sort_order, k.id)
-                FROM public.overview_kpis k WHERE k.tenant_id = t.id
+                    'id', d.item_key,
+                    'label', d.data ->> 'label',
+                    'value', d.data -> 'value',
+                    'unit', d.data ->> 'unit',
+                    'subtext', d.data ->> 'subtext',
+                    'trend', d.data ->> 'trend',
+                    'delta', d.data ->> 'delta',
+                    'deltaTone', d.data ->> 'delta_tone',
+                    'accent', COALESCE(NULLIF(d.data ->> 'accent', ''), 'blue')
+                )) ORDER BY d.sort_order, d.item_key)
+                FROM public.dashboard_items d
+                WHERE d.tenant_id = t.id AND d.item_type = 'kpi'
             ), '[]'::jsonb),
             'frameworkReadiness', COALESCE((
                 SELECT jsonb_agg(jsonb_build_object(
-                    'id', f.id, 'name', f.name, 'shortCode', f.short_code,
-                    'scorePct', f.score_pct, 'status', f.status,
+                    'id', f.id,
+                    'name', f.name,
+                    'shortCode', f.short_code,
+                    'scorePct', f.score_pct,
+                    'status', f.status,
                     'sharedElementsCount', f.shared_elements_count,
                     'openGapsCount', f.open_gaps_count,
                     'owningUnit', f.owning_unit,
                     'lastSyncedAt', to_char(f.last_synced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
                 ) ORDER BY f.sort_order, f.id)
-                FROM public.framework_readiness f WHERE f.tenant_id = t.id
+                FROM public.frameworks f
+                WHERE f.tenant_id = t.id
             ), '[]'::jsonb),
             'keyObservations', COALESCE((
                 SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
-                    'id', o.id, 'severity', o.severity::text, 'title', o.title,
-                    'description', o.description, 'frameworkTags', to_jsonb(o.framework_tags),
-                    'owningUnit', o.owning_unit
-                )) ORDER BY o.sort_order, o.id)
-                FROM public.executive_observations o WHERE o.tenant_id = t.id
+                    'id', d.item_key,
+                    'severity', d.data ->> 'severity',
+                    'title', d.data ->> 'title',
+                    'description', d.data ->> 'description',
+                    'frameworkTags', COALESCE(d.data -> 'framework_tags', '[]'::jsonb),
+                    'owningUnit', d.data ->> 'owning_unit'
+                )) ORDER BY d.sort_order, d.item_key)
+                FROM public.dashboard_items d
+                WHERE d.tenant_id = t.id AND d.item_type = 'observation'
             ), '[]'::jsonb),
             'dataConfidenceMix', COALESCE((
                 WITH totals AS (
-                    SELECT COALESCE(NULLIF(SUM(m.element_count), 0), 1) AS total_cnt
-                    FROM public.data_confidence_metrics m WHERE m.tenant_id = t.id
+                    SELECT COALESCE(NULLIF(SUM((d.data ->> 'element_count')::numeric), 0), 1) AS total_cnt
+                    FROM public.dashboard_items d
+                    WHERE d.tenant_id = t.id AND d.item_type = 'confidence'
                 )
                 SELECT jsonb_agg(jsonb_build_object(
-                    'id', m.segment_id,
-                    'label', m.label,
-                    'percentage', round((m.element_count::numeric * 100.0) / totals.total_cnt)::int,
-                    'color', CASE m.segment_id WHEN 'verified' THEN '#011F7B' WHEN 'needs_review' THEN '#FFBA09' ELSE '#64748B' END,
-                    'elementCount', m.element_count
-                ) ORDER BY m.sort_order, m.segment_id)
-                FROM public.data_confidence_metrics m CROSS JOIN totals
-                WHERE m.tenant_id = t.id
+                    'id', d.item_key,
+                    'label', d.data ->> 'label',
+                    'percentage', round((((d.data ->> 'element_count')::numeric) * 100.0) / totals.total_cnt)::int,
+                    'color', CASE d.item_key WHEN 'verified' THEN '#011F7B' WHEN 'needs_review' THEN '#FFBA09' ELSE '#64748B' END,
+                    'elementCount', (d.data ->> 'element_count')::int
+                ) ORDER BY d.sort_order, d.item_key)
+                FROM public.dashboard_items d
+                CROSS JOIN totals
+                WHERE d.tenant_id = t.id AND d.item_type = 'confidence'
             ), '[]'::jsonb)
         ),
         'modules', COALESCE((
             SELECT jsonb_agg(jsonb_build_object(
-                'id', m.module_id, 'code', m.code, 'slug', m.slug, 'title', m.title,
-                'href', m.href, 'status', m.status::text, 'owner', m.owner_unit, 'notes', m.notes
-            ) ORDER BY m.module_id)
-            FROM public.module_rollouts m WHERE m.tenant_id = t.id
+                'id', (d.data ->> 'id')::smallint,
+                'code', d.data ->> 'code',
+                'slug', d.data ->> 'slug',
+                'title', d.data ->> 'title',
+                'href', d.data ->> 'href',
+                'status', d.data ->> 'status',
+                'owner', d.data ->> 'owner',
+                'notes', COALESCE(d.data ->> 'notes', '')
+            ) ORDER BY d.sort_order, d.item_key)
+            FROM public.dashboard_items d
+            WHERE d.tenant_id = t.id AND d.item_type = 'module'
         ), '[]'::jsonb),
         'validationGates', COALESCE((
             SELECT jsonb_agg(jsonb_build_object(
-                'level', g.level, 'name', g.name, 'costOrder', g.cost_order,
-                'rule', g.rule_text, 'example', g.example_text,
-                'enabled', g.enabled, 'mode', g.mode::text, 'passRatePct', g.pass_rate_pct
-            ) ORDER BY g.level)
-            FROM public.validation_gates g WHERE g.tenant_id = t.id
+                'level', (d.data ->> 'level')::smallint,
+                'name', d.data ->> 'name',
+                'costOrder', d.data ->> 'cost_order',
+                'rule', d.data ->> 'rule',
+                'example', d.data ->> 'example',
+                'enabled', (d.data ->> 'enabled')::boolean,
+                'mode', d.data ->> 'mode',
+                'passRatePct', (d.data ->> 'pass_rate_pct')::numeric(5,2)
+            ) ORDER BY d.sort_order, d.item_key)
+            FROM public.dashboard_items d
+            WHERE d.tenant_id = t.id AND d.item_type = 'validation_gate'
         ), '[]'::jsonb),
         'connectors', COALESCE((
             SELECT jsonb_agg(jsonb_build_object(
-                'id', c.id, 'name', c.name, 'channel', c.channel,
-                'sourceSystem', c.source_system, 'status', c.status::text, 'autoSync', c.auto_sync,
-                'lastSyncedAt', to_char(c.last_synced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
-                'recordsSynced', c.records_synced
-            ) ORDER BY c.sort_order, c.id)
-            FROM public.data_connectors c WHERE c.tenant_id = t.id
+                'id', d.item_key,
+                'name', d.data ->> 'name',
+                'channel', d.data ->> 'channel',
+                'sourceSystem', d.data ->> 'source_system',
+                'status', d.data ->> 'status',
+                'autoSync', (d.data ->> 'auto_sync')::boolean,
+                'lastSyncedAt', d.data ->> 'last_synced_at',
+                'recordsSynced', (d.data ->> 'records_synced')::int
+            ) ORDER BY d.sort_order, d.item_key)
+            FROM public.dashboard_items d
+            WHERE d.tenant_id = t.id AND d.item_type = 'connector'
         ), '[]'::jsonb),
         'domainOwners', COALESCE((
             SELECT jsonb_agg(jsonb_build_object(
-                'id', d.id, 'domain', d.domain, 'owner', d.owner,
-                'channel', d.channel, 'verified', d.verified
-            ) ORDER BY d.sort_order, d.id)
-            FROM public.domain_owners d WHERE d.tenant_id = t.id
+                'id', d.item_key,
+                'domain', d.data ->> 'domain',
+                'owner', d.data ->> 'owner',
+                'channel', d.data ->> 'channel',
+                'verified', (d.data ->> 'verified')::boolean
+            ) ORDER BY d.sort_order, d.item_key)
+            FROM public.dashboard_items d
+            WHERE d.tenant_id = t.id AND d.item_type = 'domain_owner'
         ), '[]'::jsonb),
         'auditLog', COALESCE((
             SELECT jsonb_agg(jsonb_build_object(
@@ -776,11 +894,17 @@ AS $$
         ), '[]'::jsonb)
     )
     FROM public.tenants t
-    JOIN public.tenant_cycle_settings s ON s.tenant_id = t.id
-    WHERE t.id = (SELECT app.current_tenant_id());
+    WHERE t.id = (SELECT app.current_tenant_id())
+      AND (
+          t.display_name IS NOT NULL
+          OR t.updated_by IS NOT NULL
+          OR EXISTS (SELECT 1 FROM public.frameworks f WHERE f.tenant_id = t.id)
+          OR EXISTS (SELECT 1 FROM public.dashboard_items d WHERE d.tenant_id = t.id)
+          OR EXISTS (SELECT 1 FROM public.audit_log al WHERE al.tenant_id = t.id AND al.action = 'control_state.updated')
+      );
 $$;
 
--- Atomically saves normalized AcadIQControlState across all 3NF tables in one ACID transaction
+-- Atomically saves normalized AcadIQControlState across tenants, frameworks, and dashboard_items in one ACID transaction
 CREATE OR REPLACE FUNCTION app.save_module1_control_state(
     p_state      jsonb,
     p_tenant_id  uuid DEFAULT NULL,
@@ -804,87 +928,177 @@ BEGIN
         RAISE EXCEPTION 'Control state must be a JSON object' USING ERRCODE = '22023';
     END IF;
 
-    INSERT INTO public.tenant_cycle_settings (
-        tenant_id, display_name, brief_label, data_layer_status, reporting_cycle, auto_derive_kpis, updated_by
+    UPDATE public.tenants
+       SET display_name      = COALESCE(NULLIF(btrim(v_overview ->> 'institutionName'), ''), display_name),
+           brief_label       = COALESCE(NULLIF(btrim(v_overview ->> 'briefLabel'), ''), 'Institutional Intelligence Platform — Confidential working brief'),
+           data_layer_status = COALESCE(NULLIF(btrim(v_overview ->> 'dataLayerStatus'), ''), 'Live Data Layer'),
+           reporting_cycle   = COALESCE(NULLIF(btrim(v_overview ->> 'reportingCycle'), ''), 'AY 2025-26 · Q4 Snapshot'),
+           auto_derive_kpis  = COALESCE((p_state ->> 'autoDeriveKpis')::boolean, true),
+           updated_by        = v_actor_id
+     WHERE id = v_tenant_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Tenant % not found or not accessible', v_tenant_id USING ERRCODE = '42501';
+    END IF;
+
+    -- Replace frameworks
+    DELETE FROM public.frameworks WHERE tenant_id = v_tenant_id;
+    INSERT INTO public.frameworks (
+        tenant_id, id, name, short_code, score_pct,
+        shared_elements_count, open_gaps_count, owning_unit, last_synced_at, sort_order
     )
-    VALUES (
+    SELECT
         v_tenant_id,
-        NULLIF(btrim(v_overview ->> 'institutionName'), ''),
-        COALESCE(NULLIF(btrim(v_overview ->> 'briefLabel'), ''), 'Institutional Intelligence Platform — Confidential working brief'),
-        COALESCE(NULLIF(btrim(v_overview ->> 'dataLayerStatus'), ''), 'Live Data Layer'),
-        COALESCE(NULLIF(btrim(v_overview ->> 'reportingCycle'), ''), 'AY 2025-26 · Q4 Snapshot'),
-        COALESCE((p_state ->> 'autoDeriveKpis')::boolean, true),
-        v_actor_id
-    )
-    ON CONFLICT (tenant_id) DO UPDATE
-      SET display_name      = COALESCE(EXCLUDED.display_name, tenant_cycle_settings.display_name),
-          brief_label       = EXCLUDED.brief_label,
-          data_layer_status = EXCLUDED.data_layer_status,
-          reporting_cycle   = EXCLUDED.reporting_cycle,
-          auto_derive_kpis  = EXCLUDED.auto_derive_kpis,
-          updated_by        = EXCLUDED.updated_by;
-
-    DELETE FROM public.overview_kpis WHERE tenant_id = v_tenant_id;
-    INSERT INTO public.overview_kpis (tenant_id, id, label, value, unit, subtext, trend, delta, delta_tone, accent, sort_order)
-    SELECT v_tenant_id, elem.val ->> 'id', elem.val ->> 'label', elem.val ->> 'value',
-           elem.val ->> 'unit', elem.val ->> 'subtext', elem.val ->> 'trend', elem.val ->> 'delta',
-           elem.val ->> 'deltaTone', COALESCE(NULLIF(elem.val ->> 'accent', ''), 'blue'), (elem.ord - 1)::smallint
-    FROM jsonb_array_elements(COALESCE(v_overview -> 'kpis', '[]'::jsonb)) WITH ORDINALITY AS elem(val, ord);
-
-    DELETE FROM public.framework_readiness WHERE tenant_id = v_tenant_id;
-    INSERT INTO public.framework_readiness (tenant_id, id, name, short_code, score_pct, shared_elements_count, open_gaps_count, owning_unit, last_synced_at, sort_order)
-    SELECT v_tenant_id, elem.val ->> 'id', elem.val ->> 'name', elem.val ->> 'shortCode',
-           (elem.val ->> 'scorePct')::smallint,
-           COALESCE((elem.val ->> 'sharedElementsCount')::int, 0),
-           COALESCE((elem.val ->> 'openGapsCount')::int, 0),
-           elem.val ->> 'owningUnit',
-           COALESCE(NULLIF(elem.val ->> 'lastSyncedAt', '')::timestamptz, now()),
-           (elem.ord - 1)::smallint
+        elem.val ->> 'id',
+        elem.val ->> 'name',
+        elem.val ->> 'shortCode',
+        (elem.val ->> 'scorePct')::smallint,
+        COALESCE((elem.val ->> 'sharedElementsCount')::int, 0),
+        COALESCE((elem.val ->> 'openGapsCount')::int, 0),
+        elem.val ->> 'owningUnit',
+        COALESCE(NULLIF(elem.val ->> 'lastSyncedAt', '')::timestamptz, now()),
+        (elem.ord - 1)::smallint
     FROM jsonb_array_elements(COALESCE(v_overview -> 'frameworkReadiness', '[]'::jsonb)) WITH ORDINALITY AS elem(val, ord);
 
-    DELETE FROM public.executive_observations WHERE tenant_id = v_tenant_id;
-    INSERT INTO public.executive_observations (tenant_id, id, severity, title, description, framework_tags, owning_unit, sort_order)
-    SELECT v_tenant_id, elem.val ->> 'id', (elem.val ->> 'severity')::public.observation_severity,
-           elem.val ->> 'title', elem.val ->> 'description',
-           COALESCE(ARRAY(SELECT jsonb_array_elements_text(elem.val -> 'frameworkTags')), '{}'::text[]),
-           elem.val ->> 'owningUnit', (elem.ord - 1)::smallint
+    -- Replace consolidated dashboard_items atomically
+    DELETE FROM public.dashboard_items WHERE tenant_id = v_tenant_id;
+
+    -- 1. KPIs
+    INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+    SELECT
+        v_tenant_id,
+        'kpi',
+        elem.val ->> 'id',
+        (elem.ord - 1)::smallint,
+        jsonb_strip_nulls(jsonb_build_object(
+            'label', elem.val ->> 'label',
+            'value', COALESCE(elem.val -> 'value', '""'::jsonb),
+            'unit', NULLIF(elem.val ->> 'unit', ''),
+            'subtext', NULLIF(elem.val ->> 'subtext', ''),
+            'trend', NULLIF(elem.val ->> 'trend', ''),
+            'delta', NULLIF(elem.val ->> 'delta', ''),
+            'delta_tone', CASE
+                WHEN NULLIF(elem.val ->> 'deltaTone', '') IS NULL THEN NULL
+                WHEN (elem.val ->> 'deltaTone') IN ('positive', 'negative', 'neutral') THEN elem.val ->> 'deltaTone'
+                ELSE NULL
+            END,
+            'accent', CASE
+                WHEN (elem.val ->> 'accent') IN ('primary', 'blue', 'gold') THEN elem.val ->> 'accent'
+                ELSE 'blue'
+            END
+        ))
+    FROM jsonb_array_elements(COALESCE(v_overview -> 'kpis', '[]'::jsonb)) WITH ORDINALITY AS elem(val, ord);
+
+    -- 2. Executive observations
+    INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+    SELECT
+        v_tenant_id,
+        'observation',
+        elem.val ->> 'id',
+        (elem.ord - 1)::smallint,
+        jsonb_strip_nulls(jsonb_build_object(
+            'severity', CASE
+                WHEN (elem.val ->> 'severity') IN ('positive', 'warning', 'critical') THEN elem.val ->> 'severity'
+                ELSE 'warning'
+            END,
+            'title', elem.val ->> 'title',
+            'description', elem.val ->> 'description',
+            'framework_tags', COALESCE(elem.val -> 'frameworkTags', '[]'::jsonb),
+            'owning_unit', NULLIF(elem.val ->> 'owningUnit', '')
+        ))
     FROM jsonb_array_elements(COALESCE(v_overview -> 'keyObservations', '[]'::jsonb)) WITH ORDINALITY AS elem(val, ord);
 
-    DELETE FROM public.data_confidence_metrics WHERE tenant_id = v_tenant_id;
-    INSERT INTO public.data_confidence_metrics (tenant_id, segment_id, label, element_count, sort_order)
-    SELECT v_tenant_id, elem.val ->> 'id', elem.val ->> 'label',
-           COALESCE((elem.val ->> 'elementCount')::int, (elem.val ->> 'percentage')::int, 0),
-           (elem.ord - 1)::smallint
+    -- 3. Data confidence mix
+    INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+    SELECT
+        v_tenant_id,
+        'confidence',
+        elem.val ->> 'id',
+        (elem.ord - 1)::smallint,
+        jsonb_build_object(
+            'label', elem.val ->> 'label',
+            'element_count', GREATEST(0, COALESCE((elem.val ->> 'elementCount')::int, (elem.val ->> 'percentage')::int, 0))
+        )
     FROM jsonb_array_elements(COALESCE(v_overview -> 'dataConfidenceMix', '[]'::jsonb)) WITH ORDINALITY AS elem(val, ord);
 
-    DELETE FROM public.module_rollouts WHERE tenant_id = v_tenant_id;
-    INSERT INTO public.module_rollouts (tenant_id, module_id, code, slug, title, href, status, owner_unit, notes)
-    SELECT v_tenant_id, (elem.val ->> 'id')::smallint, elem.val ->> 'code', elem.val ->> 'slug',
-           elem.val ->> 'title', elem.val ->> 'href', (elem.val ->> 'status')::public.module_rollout_status,
-           elem.val ->> 'owner', COALESCE(elem.val ->> 'notes', '')
+    -- 4. Modules (01-15)
+    INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+    SELECT
+        v_tenant_id,
+        'module',
+        (elem.val ->> 'id'),
+        (elem.val ->> 'id')::smallint,
+        jsonb_build_object(
+            'id', (elem.val ->> 'id')::smallint,
+            'code', elem.val ->> 'code',
+            'slug', elem.val ->> 'slug',
+            'title', elem.val ->> 'title',
+            'href', elem.val ->> 'href',
+            'status', CASE
+                WHEN (elem.val ->> 'status') IN ('live', 'queued', 'maintenance') THEN elem.val ->> 'status'
+                ELSE 'queued'
+            END,
+            'owner', elem.val ->> 'owner',
+            'notes', COALESCE(elem.val ->> 'notes', '')
+        )
     FROM jsonb_array_elements(COALESCE(p_state -> 'modules', '[]'::jsonb)) AS elem(val);
 
-    DELETE FROM public.validation_gates WHERE tenant_id = v_tenant_id;
-    INSERT INTO public.validation_gates (tenant_id, level, name, cost_order, rule_text, example_text, enabled, mode, pass_rate_pct)
-    SELECT v_tenant_id, (elem.val ->> 'level')::smallint, elem.val ->> 'name', elem.val ->> 'costOrder',
-           elem.val ->> 'rule', elem.val ->> 'example', COALESCE((elem.val ->> 'enabled')::boolean, true),
-           (elem.val ->> 'mode')::public.validation_gate_mode, (elem.val ->> 'passRatePct')::numeric(5,2)
+    -- 5. Validation gates (levels 1-5)
+    INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+    SELECT
+        v_tenant_id,
+        'validation_gate',
+        (elem.val ->> 'level'),
+        (elem.val ->> 'level')::smallint,
+        jsonb_build_object(
+            'level', (elem.val ->> 'level')::smallint,
+            'name', elem.val ->> 'name',
+            'cost_order', elem.val ->> 'costOrder',
+            'rule', elem.val ->> 'rule',
+            'example', elem.val ->> 'example',
+            'enabled', COALESCE((elem.val ->> 'enabled')::boolean, true),
+            'mode', CASE
+                WHEN (elem.val ->> 'mode') IN ('blocking', 'advisory') THEN elem.val ->> 'mode'
+                ELSE 'blocking'
+            END,
+            'pass_rate_pct', LEAST(100.00, GREATEST(0.00, COALESCE((elem.val ->> 'passRatePct')::numeric(5,2), 100.00)))
+        )
     FROM jsonb_array_elements(COALESCE(p_state -> 'validationGates', '[]'::jsonb)) AS elem(val);
 
-    DELETE FROM public.data_connectors WHERE tenant_id = v_tenant_id;
-    INSERT INTO public.data_connectors (tenant_id, id, name, channel, source_system, status, auto_sync, last_synced_at, records_synced, sort_order)
-    SELECT v_tenant_id, elem.val ->> 'id', elem.val ->> 'name', elem.val ->> 'channel',
-           elem.val ->> 'sourceSystem', (elem.val ->> 'status')::public.connector_status,
-           COALESCE((elem.val ->> 'autoSync')::boolean, true),
-           COALESCE(NULLIF(elem.val ->> 'lastSyncedAt', '')::timestamptz, now()),
-           COALESCE((elem.val ->> 'recordsSynced')::int, 0),
-           (elem.ord - 1)::smallint
+    -- 6. Connectors
+    INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+    SELECT
+        v_tenant_id,
+        'connector',
+        elem.val ->> 'id',
+        (elem.ord - 1)::smallint,
+        jsonb_build_object(
+            'name', elem.val ->> 'name',
+            'channel', elem.val ->> 'channel',
+            'source_system', elem.val ->> 'sourceSystem',
+            'status', CASE
+                WHEN (elem.val ->> 'status') IN ('connected', 'syncing', 'attention') THEN elem.val ->> 'status'
+                ELSE 'connected'
+            END,
+            'auto_sync', COALESCE((elem.val ->> 'autoSync')::boolean, true),
+            'last_synced_at', to_char(COALESCE(NULLIF(elem.val ->> 'lastSyncedAt', '')::timestamptz, now()) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+            'records_synced', GREATEST(0, COALESCE((elem.val ->> 'recordsSynced')::int, 0))
+        )
     FROM jsonb_array_elements(COALESCE(p_state -> 'connectors', '[]'::jsonb)) WITH ORDINALITY AS elem(val, ord);
 
-    DELETE FROM public.domain_owners WHERE tenant_id = v_tenant_id;
-    INSERT INTO public.domain_owners (tenant_id, id, domain, owner, channel, verified, sort_order)
-    SELECT v_tenant_id, elem.val ->> 'id', elem.val ->> 'domain', elem.val ->> 'owner',
-           elem.val ->> 'channel', COALESCE((elem.val ->> 'verified')::boolean, false), (elem.ord - 1)::smallint
+    -- 7. Domain owners
+    INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+    SELECT
+        v_tenant_id,
+        'domain_owner',
+        elem.val ->> 'id',
+        (elem.ord - 1)::smallint,
+        jsonb_build_object(
+            'domain', elem.val ->> 'domain',
+            'owner', elem.val ->> 'owner',
+            'channel', elem.val ->> 'channel',
+            'verified', COALESCE((elem.val ->> 'verified')::boolean, false)
+        )
     FROM jsonb_array_elements(COALESCE(p_state -> 'domainOwners', '[]'::jsonb)) WITH ORDINALITY AS elem(val, ord);
 
     INSERT INTO public.audit_log (tenant_id, actor_id, action, target_type, target_id, detail)
@@ -905,7 +1119,7 @@ END;
 $$;
 
 -- -----------------------------------------------------------------------------
--- 8. Custom Access Token Hook (Rule 6)
+-- 7. Custom Access Token Hook (Rule 6)
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.custom_access_token_hook(event jsonb)
 RETURNS jsonb
@@ -955,23 +1169,203 @@ END;
 $$;
 
 -- -----------------------------------------------------------------------------
--- 9. Seamless Upgrade from Legacy Un-Normalized module1_control_states (if present)
+-- 8. Seamless Upgrade Migration from Prior Layouts (16-Table or Legacy JSONB)
 -- -----------------------------------------------------------------------------
 DO $$
 DECLARE
     r RECORD;
 BEGIN
+    -- A. Legacy JSONB blob table (if present)
     IF to_regclass('public.module1_control_states') IS NOT NULL THEN
         FOR r IN SELECT tenant_id, state, updated_by FROM public.module1_control_states LOOP
             PERFORM app.save_module1_control_state(r.state, r.tenant_id, r.updated_by);
         END LOOP;
-        DROP TABLE public.module1_control_states CASCADE;
     END IF;
+
+    -- B. Previous 16-table normalized layout (if present)
+    IF to_regclass('public.tenant_cycle_settings') IS NOT NULL THEN
+        UPDATE public.tenants t
+           SET display_name      = COALESCE(s.display_name, t.display_name),
+               brief_label       = s.brief_label,
+               data_layer_status = s.data_layer_status,
+               reporting_cycle   = s.reporting_cycle,
+               auto_derive_kpis  = s.auto_derive_kpis,
+               updated_by        = COALESCE(s.updated_by, t.updated_by),
+               updated_at        = GREATEST(s.updated_at, t.updated_at)
+          FROM public.tenant_cycle_settings s
+         WHERE s.tenant_id = t.id;
+    END IF;
+
+    IF to_regclass('public.framework_readiness') IS NOT NULL THEN
+        INSERT INTO public.frameworks (
+            tenant_id, id, name, short_code, score_pct,
+            shared_elements_count, open_gaps_count, owning_unit, last_synced_at, sort_order
+        )
+        SELECT
+            f.tenant_id, f.id, f.name, f.short_code, f.score_pct,
+            f.shared_elements_count, f.open_gaps_count, f.owning_unit, f.last_synced_at, f.sort_order
+          FROM public.framework_readiness f
+        ON CONFLICT (tenant_id, id) DO NOTHING;
+    END IF;
+
+    IF to_regclass('public.overview_kpis') IS NOT NULL THEN
+        INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+        SELECT
+            k.tenant_id,
+            'kpi',
+            k.id,
+            k.sort_order,
+            jsonb_strip_nulls(jsonb_build_object(
+                'label', k.label,
+                'value', to_jsonb(k.value),
+                'unit', k.unit,
+                'subtext', k.subtext,
+                'trend', k.trend,
+                'delta', k.delta,
+                'delta_tone', k.delta_tone,
+                'accent', k.accent
+            ))
+          FROM public.overview_kpis k
+        ON CONFLICT (tenant_id, item_type, item_key) DO NOTHING;
+    END IF;
+
+    IF to_regclass('public.executive_observations') IS NOT NULL THEN
+        INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+        SELECT
+            o.tenant_id,
+            'observation',
+            o.id,
+            o.sort_order,
+            jsonb_strip_nulls(jsonb_build_object(
+                'severity', o.severity::text,
+                'title', o.title,
+                'description', o.description,
+                'framework_tags', to_jsonb(o.framework_tags),
+                'owning_unit', o.owning_unit
+            ))
+          FROM public.executive_observations o
+        ON CONFLICT (tenant_id, item_type, item_key) DO NOTHING;
+    END IF;
+
+    IF to_regclass('public.data_confidence_metrics') IS NOT NULL THEN
+        INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+        SELECT
+            m.tenant_id,
+            'confidence',
+            m.segment_id,
+            m.sort_order,
+            jsonb_build_object(
+                'label', m.label,
+                'element_count', m.element_count
+            )
+          FROM public.data_confidence_metrics m
+        ON CONFLICT (tenant_id, item_type, item_key) DO NOTHING;
+    END IF;
+
+    IF to_regclass('public.module_rollouts') IS NOT NULL THEN
+        INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+        SELECT
+            m.tenant_id,
+            'module',
+            m.module_id::text,
+            m.module_id,
+            jsonb_build_object(
+                'id', m.module_id,
+                'code', m.code,
+                'slug', m.slug,
+                'title', m.title,
+                'href', m.href,
+                'status', m.status::text,
+                'owner', m.owner_unit,
+                'notes', m.notes
+            )
+          FROM public.module_rollouts m
+        ON CONFLICT (tenant_id, item_type, item_key) DO NOTHING;
+    END IF;
+
+    IF to_regclass('public.validation_gates') IS NOT NULL THEN
+        INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+        SELECT
+            g.tenant_id,
+            'validation_gate',
+            g.level::text,
+            g.level,
+            jsonb_build_object(
+                'level', g.level,
+                'name', g.name,
+                'cost_order', g.cost_order,
+                'rule', g.rule_text,
+                'example', g.example_text,
+                'enabled', g.enabled,
+                'mode', g.mode::text,
+                'pass_rate_pct', g.pass_rate_pct
+            )
+          FROM public.validation_gates g
+        ON CONFLICT (tenant_id, item_type, item_key) DO NOTHING;
+    END IF;
+
+    IF to_regclass('public.data_connectors') IS NOT NULL THEN
+        INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+        SELECT
+            c.tenant_id,
+            'connector',
+            c.id,
+            c.sort_order,
+            jsonb_build_object(
+                'name', c.name,
+                'channel', c.channel,
+                'source_system', c.source_system,
+                'status', c.status::text,
+                'auto_sync', c.auto_sync,
+                'last_synced_at', to_char(c.last_synced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                'records_synced', c.records_synced
+            )
+          FROM public.data_connectors c
+        ON CONFLICT (tenant_id, item_type, item_key) DO NOTHING;
+    END IF;
+
+    IF to_regclass('public.domain_owners') IS NOT NULL THEN
+        INSERT INTO public.dashboard_items (tenant_id, item_type, item_key, sort_order, data)
+        SELECT
+            d.tenant_id,
+            'domain_owner',
+            d.id,
+            d.sort_order,
+            jsonb_build_object(
+                'domain', d.domain,
+                'owner', d.owner,
+                'channel', d.channel,
+                'verified', d.verified
+            )
+          FROM public.domain_owners d
+        ON CONFLICT (tenant_id, item_type, item_key) DO NOTHING;
+    END IF;
+
+    -- Drop all 10 legacy/redundant tables so ONLY the 10 clean humanized tables remain in public
+    DROP TABLE IF EXISTS
+        public.module1_control_states,
+        public.tenant_cycle_settings,
+        public.framework_readiness,
+        public.overview_kpis,
+        public.executive_observations,
+        public.data_confidence_metrics,
+        public.module_rollouts,
+        public.validation_gates,
+        public.data_connectors,
+        public.domain_owners
+    CASCADE;
+
     DROP FUNCTION IF EXISTS app.audit_module1_control_state();
+
+    DROP TYPE IF EXISTS
+        public.observation_severity,
+        public.module_rollout_status,
+        public.connector_status,
+        public.validation_gate_mode;
 END $$;
 
 -- -----------------------------------------------------------------------------
--- 10. Roles, Revocations, Least-Privilege Grants & RLS Policies
+-- 9. Roles, Revocations, Least-Privilege Grants & RLS Policies
 -- -----------------------------------------------------------------------------
 DO $$
 BEGIN
@@ -986,6 +1380,8 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA app FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.custom_access_token_hook(jsonb) FROM PUBLIC, anon, authenticated, ssdf_app;
+REVOKE ALL ON FUNCTION app.resolve_login_email(text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION app.lookup_tenant_for_signup(text) FROM PUBLIC, anon, authenticated;
 
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC, anon, authenticated;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC, anon, authenticated;
@@ -994,13 +1390,20 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA app REVOKE ALL ON FUNCTIONS FROM PUBLIC, anon
 
 -- Minimum grants for ssdf_app
 GRANT USAGE ON SCHEMA public, app TO ssdf_app;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.tenants FROM ssdf_app;
 GRANT SELECT ON public.tenants, public.role_permissions TO ssdf_app;
+GRANT UPDATE (
+    display_name, brief_label, data_layer_status, reporting_cycle,
+    auto_derive_kpis, updated_by, updated_at
+) ON public.tenants TO ssdf_app;
 GRANT SELECT, INSERT ON public.login_events, public.audit_log TO ssdf_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON
-    public.profiles, public.element_owners, public.guest_grants,
-    public.tenant_cycle_settings, public.overview_kpis, public.framework_readiness,
-    public.executive_observations, public.data_confidence_metrics,
-    public.module_rollouts, public.validation_gates, public.data_connectors, public.domain_owners
+    public.profiles,
+    public.element_owners,
+    public.guest_grants,
+    public.frameworks,
+    public.submissions,
+    public.dashboard_items
 TO ssdf_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ssdf_app;
 GRANT EXECUTE ON FUNCTION
@@ -1008,6 +1411,8 @@ GRANT EXECUTE ON FUNCTION
     app.current_user_id(),
     app.is_owner_of(text),
     app.count_recent_login_failures(text, interval),
+    app.resolve_login_email(text, text),
+    app.lookup_tenant_for_signup(text),
     app.get_overview_json(),
     app.get_control_state_json(),
     app.save_module1_control_state(jsonb, uuid, uuid)
@@ -1025,9 +1430,7 @@ DECLARE
     v_tbl text;
     v_crud_tables text[] := ARRAY[
         'profiles', 'element_owners', 'guest_grants',
-        'tenant_cycle_settings', 'overview_kpis', 'framework_readiness',
-        'executive_observations', 'data_confidence_metrics',
-        'module_rollouts', 'validation_gates', 'data_connectors', 'domain_owners'
+        'frameworks', 'submissions', 'dashboard_items'
     ];
 BEGIN
     FOREACH v_tbl IN ARRAY v_crud_tables LOOP
@@ -1046,6 +1449,10 @@ END $$;
 ALTER TABLE public.tenants ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS tenants_ssdf_select ON public.tenants;
 CREATE POLICY tenants_ssdf_select ON public.tenants FOR SELECT TO ssdf_app USING (id = (select app.current_tenant_id()));
+DROP POLICY IF EXISTS tenants_ssdf_update ON public.tenants;
+CREATE POLICY tenants_ssdf_update ON public.tenants FOR UPDATE TO ssdf_app
+    USING (id = (select app.current_tenant_id()))
+    WITH CHECK (id = (select app.current_tenant_id()));
 DROP POLICY IF EXISTS tenants_supabase_auth_admin_select ON public.tenants;
 CREATE POLICY tenants_supabase_auth_admin_select ON public.tenants FOR SELECT TO supabase_auth_admin USING (true);
 
@@ -1071,7 +1478,7 @@ DROP POLICY IF EXISTS audit_log_ssdf_insert ON public.audit_log;
 CREATE POLICY audit_log_ssdf_insert ON public.audit_log FOR INSERT TO ssdf_app WITH CHECK (tenant_id = (select app.current_tenant_id()) AND (actor_id IS NULL OR actor_id = (select app.current_user_id())));
 
 -- -----------------------------------------------------------------------------
--- 11. Default RBAC Seed Matrix (Reconcile with Requirements Document)
+-- 10. Default RBAC Seed Matrix (Reconcile with Requirements Document)
 -- -----------------------------------------------------------------------------
 INSERT INTO public.role_permissions (role, action, resource)
 VALUES
@@ -1109,17 +1516,19 @@ WITH first_tenant AS (
     VALUES ('CHRIST (Deemed to be University), Bengaluru', 'christ-blr', 'standard', 'active')
     ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name
     RETURNING id
-),
-first_admin AS (
-    INSERT INTO public.profiles (id, tenant_id, full_name, email, role, active)
-    SELECT '00000000-0000-0000-0000-000000000000'::uuid, first_tenant.id, 'Initial Administrator', 'admin@example.edu', 'admin'::public.app_role, true
-    FROM first_tenant
-    ON CONFLICT (id) DO NOTHING
-    RETURNING tenant_id
 )
-INSERT INTO public.tenant_cycle_settings (tenant_id, updated_by)
-SELECT id, '00000000-0000-0000-0000-000000000000'::uuid FROM first_tenant
-ON CONFLICT (tenant_id) DO NOTHING;
+INSERT INTO public.profiles (id, tenant_id, full_name, username, email, role, is_apex_admin, active)
+SELECT
+    '00000000-0000-0000-0000-000000000000'::uuid,
+    first_tenant.id,
+    'Initial Administrator',
+    'apex.admin',
+    'admin@example.edu',
+    'admin'::public.app_role,
+    true,
+    true
+FROM first_tenant
+ON CONFLICT (id) DO NOTHING;
 
 COMMIT;
 */

@@ -7,6 +7,7 @@ import { KpiSummaryStrip } from "./KpiSummaryStrip";
 import { FrameworkReadinessCard } from "./FrameworkReadinessCard";
 import { KeyObservationsCard } from "./KeyObservationsCard";
 import { DataConfidenceMixCard } from "./DataConfidenceMixCard";
+import { DataSubmissionPanel } from "./DataSubmissionPanel";
 import { useSyncedOverviewData } from "@/lib/admin/controlStore";
 import {
   fetchOverviewFromApi,
@@ -167,6 +168,8 @@ export function InstitutionalOverviewView({
       </div>
 
       <KeyObservationsCard observations={liveData.keyObservations} />
+
+      <DataSubmissionPanel />
     </div>
   );
 }

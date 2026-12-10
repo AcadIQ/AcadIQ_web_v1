@@ -1,13 +1,20 @@
 import type { ReactNode } from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
 import { PLATFORMS_MODULES } from "@/data/modulesRegistry";
+import * as supabaseClient from "@/lib/supabase/client";
 
 const mockUsePathname = vi.fn(() => "/dashboard");
+const mockPush = vi.fn();
+const mockRefresh = vi.fn();
 
 vi.mock("next/navigation", () => ({
   usePathname: () => mockUsePathname(),
+  useRouter: () => ({
+    push: mockPush,
+    refresh: mockRefresh,
+  }),
 }));
 
 vi.mock("next/link", () => ({
@@ -27,6 +34,14 @@ vi.mock("next/link", () => ({
 }));
 
 describe("SidebarNav", () => {
+  beforeEach(() => {
+    mockPush.mockReset();
+    mockRefresh.mockReset();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
   it("renders all 15 platform modules in the navigation list", () => {
     render(<SidebarNav activeModuleId={1} />);
 
@@ -83,5 +98,30 @@ describe("SidebarNav", () => {
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onCloseMobile).toHaveBeenCalledTimes(2);
+  });
+
+  it("links brand logo to /dashboard and returns to / on sign-out", async () => {
+    const mockSignOut = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(supabaseClient, "useSupabaseAuthStatus").mockReturnValue({
+      configured: true,
+      loading: false,
+      user: { id: "u-1", email: "user@university.edu" } as never,
+      email: "user@university.edu",
+      signOut: mockSignOut,
+    });
+
+    render(<SidebarNav activeModuleId={1} />);
+
+    const brandLink = screen.getByRole("link", {
+      name: /AcadIQ\s*Institutional Intelligence/i,
+    });
+    expect(brandLink).toHaveAttribute("href", "/dashboard");
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+
+    await waitFor(() => {
+      expect(mockSignOut).toHaveBeenCalledTimes(1);
+      expect(mockPush).toHaveBeenCalledWith("/");
+    });
   });
 });

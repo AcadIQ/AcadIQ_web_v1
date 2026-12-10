@@ -37,6 +37,12 @@ type TxRunner interface {
 	WithTenantTx(ctx context.Context, tenantID, userID string, fn func(pgx.Tx) error) error
 }
 
+// PreAuthTxRunner executes a callback inside a bounded transaction without
+// preset tenant/user GUCs (for pre-authentication login resolution and signup).
+type PreAuthTxRunner interface {
+	WithTx(ctx context.Context, fn func(pgx.Tx) error) error
+}
+
 // PoolRunner binds a *pgxpool.Pool with a query timeout to implement TxRunner.
 type PoolRunner struct {
 	pool         *pgxpool.Pool
@@ -65,6 +71,19 @@ func (r *PoolRunner) WithTenantTx(ctx context.Context, tenantID, userID string, 
 		defer cancel()
 	}
 	return WithTenantTx(ctx, r.pool, tenantID, userID, fn)
+}
+
+// WithTx runs fn inside a bounded transaction without preset tenant/user GUCs.
+func (r *PoolRunner) WithTx(ctx context.Context, fn func(pgx.Tx) error) error {
+	if r == nil || r.pool == nil {
+		return ErrPoolUnavailable
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.queryTimeout)
+		defer cancel()
+	}
+	return WithTx(ctx, r.pool, fn)
 }
 
 // Ping verifies database connectivity within the caller context.
@@ -138,6 +157,36 @@ func WithTenantTx(ctx context.Context, pool *pgxpool.Pool, tenantID, userID stri
 	); err != nil {
 		return err
 	}
+
+	if err := fn(tx); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+// WithTx opens a bounded transaction without preset tenant/user GUCs, executes fn, and commits.
+func WithTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error {
+	if pool == nil {
+		return ErrPoolUnavailable
+	}
+	if fn == nil {
+		return errors.New("transaction callback must not be nil")
+	}
+
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, DefaultQueryTimeout)
+		defer cancel()
+	}
+
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = tx.Rollback(ctx)
+	}()
 
 	if err := fn(tx); err != nil {
 		return err

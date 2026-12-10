@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
-import { DOMAIN_OWNERS, VALIDATION_LEVELS } from "@/data/acadiqData";
+import { DOMAIN_OWNERS, VALIDATION_LEVELS } from "@/data/controlDefaults";
 import { PLATFORMS_MODULES } from "@/data/modulesRegistry";
 import { OVERVIEW_MOCK_DATA } from "@/data/overviewMock";
 import {

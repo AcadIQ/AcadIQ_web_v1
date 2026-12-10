@@ -1,11 +1,42 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { AdminControlCenterView } from "@/components/dashboard/admin/AdminControlCenterView";
 import { readStoredControlState } from "@/lib/admin/controlStore";
+import * as supabaseClient from "@/lib/supabase/client";
+import * as authApi from "@/lib/api/auth";
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...props
+  }: {
+    href: string;
+    children: ReactNode;
+    [key: string]: unknown;
+  }) => (
+    <a href={href} {...props}>
+      {children}
+    </a>
+  ),
+}));
 
 describe("AdminControlCenterView", () => {
+  const originalBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+
   beforeEach(() => {
     window.localStorage.clear();
+    delete process.env.NEXT_PUBLIC_API_BASE_URL;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (originalBaseUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    } else {
+      process.env.NEXT_PUBLIC_API_BASE_URL = originalBaseUrl;
+    }
   });
 
   it("renders all 5 control tabs and persists institution & cycle changes", () => {
@@ -92,5 +123,51 @@ describe("AdminControlCenterView", () => {
 
     expect(readStoredControlState()).toBeNull();
     expect(screen.getByText("Baseline Snapshot")).toBeInTheDocument();
+  });
+
+  it("blocks editing and renders 403 Apex Admin Access Required card for authenticated non-admin users", async () => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
+    vi.spyOn(supabaseClient, "useSupabaseAuthStatus").mockReturnValue({
+      configured: true,
+      loading: false,
+      user: { id: "user-owner-1", email: "owner@university.edu" } as never,
+      email: "owner@university.edu",
+      signOut: vi.fn(),
+    });
+    vi.spyOn(supabaseClient, "getSupabaseAccessToken").mockResolvedValue(
+      "jwt-owner",
+    );
+    vi.spyOn(authApi, "fetchAuthMe").mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        user_id: "user-owner-1",
+        tenant_id: "t-1",
+        tenant_name: "Christ University",
+        tenant_slug: "christ-university",
+        tenant_tier: "standard",
+        tenant_status: "active",
+        full_name: "Domain Owner",
+        email: "owner@university.edu",
+        role: "owner",
+        active: true,
+        permissions: [],
+      },
+    });
+
+    render(<AdminControlCenterView />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "403 Apex Admin Access Required" }),
+      ).toBeInTheDocument();
+    });
+
+    expect(
+      screen.queryByRole("tablist", { name: "Admin control sections" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Back to Institutional Overview/i }),
+    ).toHaveAttribute("href", "/dashboard");
   });
 });

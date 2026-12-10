@@ -33,7 +33,8 @@ func TestLoadFromDefaults(t *testing.T) {
 	if cfg.DBQueryTimeout != 5*time.Second {
 		t.Errorf("DBQueryTimeout = %v, want %v", cfg.DBQueryTimeout, 5*time.Second)
 	}
-	if cfg.DatabaseURL != "" || cfg.SupabaseURL != "" || cfg.SupabaseJWKSURL != "" || cfg.SupabaseJWTSecret != "" {
+	if cfg.DatabaseURL != "" || cfg.SupabaseURL != "" || cfg.SupabaseJWKSURL != "" || cfg.SupabaseJWTSecret != "" ||
+		cfg.SupabaseServiceRoleKey != "" || cfg.TurnstileSecretKey != "" || cfg.AdminProvisionSecret != "" {
 		t.Errorf("expected empty optional credentials by default, got %+v", cfg)
 	}
 }
@@ -85,14 +86,17 @@ func TestLoadFromAllowedOriginsParsingAndNormalization(t *testing.T) {
 
 func TestLoadFromCustomValidValues(t *testing.T) {
 	cfg, err := LoadFrom(mapLookup(map[string]string{
-		"PORT":                " 9090 ",
-		"ENV":                 " Development ",
-		"ALLOWED_ORIGIN":      "https://example.edu/",
-		"DB_QUERY_TIMEOUT":    "15s",
-		"DATABASE_URL":        " postgres://user:pass@localhost:5432/db ",
-		"SUPABASE_URL":        " https://proj.supabase.co/ ",
-		"SUPABASE_JWKS_URL":   " https://proj.supabase.co/auth/v1/.well-known/jwks.json ",
-		"SUPABASE_JWT_SECRET": "super-secret",
+		"PORT":                      " 9090 ",
+		"ENV":                       " Development ",
+		"ALLOWED_ORIGIN":            "https://example.edu/",
+		"DB_QUERY_TIMEOUT":          "15s",
+		"DATABASE_URL":              " postgres://user:pass@localhost:5432/db ",
+		"SUPABASE_URL":              " https://proj.supabase.co/ ",
+		"SUPABASE_JWKS_URL":         " https://proj.supabase.co/auth/v1/.well-known/jwks.json ",
+		"SUPABASE_JWT_SECRET":       "super-secret",
+		"SUPABASE_SERVICE_ROLE_KEY": " service-role-key ",
+		"TURNSTILE_SECRET_KEY":      " turnstile-secret ",
+		"ADMIN_PROVISION_SECRET":    " apex-admin-code ",
 	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -118,6 +122,15 @@ func TestLoadFromCustomValidValues(t *testing.T) {
 	}
 	if cfg.SupabaseJWTSecret != "super-secret" {
 		t.Errorf("SupabaseJWTSecret = %q", cfg.SupabaseJWTSecret)
+	}
+	if cfg.SupabaseServiceRoleKey != "service-role-key" {
+		t.Errorf("SupabaseServiceRoleKey = %q", cfg.SupabaseServiceRoleKey)
+	}
+	if cfg.TurnstileSecretKey != "turnstile-secret" {
+		t.Errorf("TurnstileSecretKey = %q", cfg.TurnstileSecretKey)
+	}
+	if cfg.AdminProvisionSecret != "apex-admin-code" {
+		t.Errorf("AdminProvisionSecret = %q", cfg.AdminProvisionSecret)
 	}
 }
 

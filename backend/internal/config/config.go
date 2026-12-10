@@ -18,14 +18,17 @@ const (
 
 // Config holds validated runtime configuration for the AcadIQ Go backend.
 type Config struct {
-	Port              string
-	Env               string
-	AllowedOrigins    []string
-	DatabaseURL       string
-	SupabaseURL       string
-	SupabaseJWKSURL   string
-	SupabaseJWTSecret string
-	DBQueryTimeout    time.Duration
+	Port                   string
+	Env                    string
+	AllowedOrigins         []string
+	DatabaseURL            string
+	SupabaseURL            string
+	SupabaseJWKSURL        string
+	SupabaseJWTSecret      string
+	SupabaseServiceRoleKey string
+	TurnstileSecretKey     string
+	AdminProvisionSecret   string
+	DBQueryTimeout         time.Duration
 }
 
 // Load reads configuration from process environment variables.
@@ -76,16 +79,22 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 	supabaseURL, _ := lookup("SUPABASE_URL")
 	jwksURL, _ := lookup("SUPABASE_JWKS_URL")
 	jwtSecret, _ := lookup("SUPABASE_JWT_SECRET")
+	serviceRoleKey, _ := lookup("SUPABASE_SERVICE_ROLE_KEY")
+	turnstileSecret, _ := lookup("TURNSTILE_SECRET_KEY")
+	adminProvisionSecret, _ := lookup("ADMIN_PROVISION_SECRET")
 
 	return Config{
-		Port:              port,
-		Env:               env,
-		AllowedOrigins:    allowedOrigins,
-		DatabaseURL:       strings.TrimSpace(dbURL),
-		SupabaseURL:       strings.TrimRight(strings.TrimSpace(supabaseURL), "/"),
-		SupabaseJWKSURL:   strings.TrimSpace(jwksURL),
-		SupabaseJWTSecret: jwtSecret,
-		DBQueryTimeout:    queryTimeout,
+		Port:                   port,
+		Env:                    env,
+		AllowedOrigins:         allowedOrigins,
+		DatabaseURL:            strings.TrimSpace(dbURL),
+		SupabaseURL:            strings.TrimRight(strings.TrimSpace(supabaseURL), "/"),
+		SupabaseJWKSURL:        strings.TrimSpace(jwksURL),
+		SupabaseJWTSecret:      jwtSecret,
+		SupabaseServiceRoleKey: strings.TrimSpace(serviceRoleKey),
+		TurnstileSecretKey:     strings.TrimSpace(turnstileSecret),
+		AdminProvisionSecret:   strings.TrimSpace(adminProvisionSecret),
+		DBQueryTimeout:         queryTimeout,
 	}, nil
 }
 
