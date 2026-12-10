@@ -9,8 +9,18 @@ import type { FrameworkReadinessItem, ReadinessStatus } from "@/types/institutio
 const PROGRESS_BAR_CLASSES: Record<ReadinessStatus, string> = {
   on_track: "bg-gradient-to-r from-[#011F7B] to-[#154CB3]",
   watch: "bg-[#FFBA09]",
-  at_risk: "bg-rose-600",
+  at_risk: "bg-red-600",
 };
+
+const SYNC_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "UTC",
+});
 
 export interface FrameworkReadinessCardProps {
   items: FrameworkReadinessItem[];
@@ -23,15 +33,7 @@ function formatSyncedTimestamp(isoString: string): string {
     return isoString;
   }
 
-  return `${new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "UTC",
-  }).format(date)} UTC`;
+  return `${SYNC_TIMESTAMP_FORMATTER.format(date)} UTC`;
 }
 
 /**
@@ -204,7 +206,7 @@ export function FrameworkReadinessCard({
         </span>
         <span className="inline-flex items-center gap-1.5 tabular-nums">
           <span
-            className="h-2 w-2 rounded-full bg-rose-600 shrink-0"
+            className="h-2 w-2 rounded-full bg-red-600 shrink-0"
             aria-hidden="true"
           />
           At risk &lt; 60%

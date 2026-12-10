@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { AlertTriangle, BellRing, Check, X } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import type {
@@ -41,7 +41,7 @@ const SEVERITY_BADGE_CONFIG: Record<
     srLabel: "Watch",
   },
   critical: {
-    wrapperClasses: "bg-rose-50 text-rose-700 border-rose-200",
+    wrapperClasses: "bg-red-50 text-red-700 border-red-200",
     Icon: X,
     srLabel: "Critical",
   },
@@ -57,10 +57,13 @@ export function KeyObservationsCard({
 }: KeyObservationsCardProps) {
   const [activeFilter, setActiveFilter] = useState<ObservationFilter>("all");
 
-  const filteredObservations =
-    activeFilter === "all"
-      ? observations
-      : observations.filter((item) => item.severity === activeFilter);
+  const filteredObservations = useMemo(
+    () =>
+      activeFilter === "all"
+        ? observations
+        : observations.filter((item) => item.severity === activeFilter),
+    [observations, activeFilter],
+  );
 
   return (
     <Card accentColor="blue" className={className}>

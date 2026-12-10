@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { BarChart3, Gauge, PieChart } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -43,11 +44,32 @@ const DERIVED_KPI_IDS = new Set([
   "data-confidence",
 ]);
 
+const CONFIDENCE_SEGMENT_COLORS: Record<DataConfidenceSegmentId, string> = {
+  verified: "#011F7B",
+  needs_review: "#FFBA09",
+  unverified: "#64748B",
+};
+
+const ALLOWED_CONFIDENCE_COLORS = new Set<string>(
+  Object.values(CONFIDENCE_SEGMENT_COLORS),
+);
+
+function resolveConfidenceColor(
+  id: DataConfidenceSegmentId,
+  color: string,
+): string {
+  const normalized = color.trim().toUpperCase();
+  if (ALLOWED_CONFIDENCE_COLORS.has(normalized)) {
+    return normalized;
+  }
+  return CONFIDENCE_SEGMENT_COLORS[id] ?? "#64748B";
+}
+
 /**
  * Live editor for Overview KPI metrics, Framework Readiness scores & gaps,
  * and Data Confidence element distribution.
  */
-export function KpisReadinessTab({
+export const KpisReadinessTab = memo(function KpisReadinessTab({
   state,
   onUpdateKpi,
   onUpdateFramework,
@@ -320,7 +342,7 @@ export function KpisReadinessTab({
                     key={seg.id}
                     style={{
                       width: `${seg.percentage}%`,
-                      backgroundColor: seg.color,
+                      backgroundColor: resolveConfidenceColor(seg.id, seg.color),
                     }}
                     title={`${seg.label}: ${seg.percentage}%`}
                     className="h-full transition-all duration-300"
@@ -337,7 +359,12 @@ export function KpisReadinessTab({
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
                         className="h-3 w-3 rounded-full shrink-0"
-                        style={{ backgroundColor: seg.color }}
+                        style={{
+                          backgroundColor: resolveConfidenceColor(
+                            seg.id,
+                            seg.color,
+                          ),
+                        }}
                         aria-hidden="true"
                       />
                       <div>
@@ -381,4 +408,4 @@ export function KpisReadinessTab({
       </div>
     </div>
   );
-}
+});

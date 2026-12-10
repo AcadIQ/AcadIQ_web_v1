@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Layers, Search, Users } from "lucide-react";
 import { Card } from "@/components/ui/Card";
@@ -43,7 +43,7 @@ const ROLLOUT_STATUS_OPTIONS: { id: ModuleRolloutStatus; label: string }[] = [
  * Controls rollout status, accountable owners, and channel assignments across
  * all 15 platform modules and 8 institutional data domains.
  */
-export function ModulesOwnersTab({
+export const ModulesOwnersTab = memo(function ModulesOwnersTab({
   modules,
   domainOwners,
   onUpdateModule,
@@ -52,16 +52,23 @@ export function ModulesOwnersTab({
   const [query, setQuery] = useState("");
   const normalizedQuery = query.trim().toLowerCase();
 
-  const filteredModules = normalizedQuery
-    ? modules.filter(
-        (mod) =>
-          mod.title.toLowerCase().includes(normalizedQuery) ||
-          mod.code.includes(normalizedQuery) ||
-          mod.owner.toLowerCase().includes(normalizedQuery),
-      )
-    : modules;
+  const filteredModules = useMemo(
+    () =>
+      normalizedQuery
+        ? modules.filter(
+            (mod) =>
+              mod.title.toLowerCase().includes(normalizedQuery) ||
+              mod.code.includes(normalizedQuery) ||
+              mod.owner.toLowerCase().includes(normalizedQuery),
+          )
+        : modules,
+    [modules, normalizedQuery],
+  );
 
-  const liveCount = modules.filter((m) => m.status === "live").length;
+  const liveCount = useMemo(
+    () => modules.filter((m) => m.status === "live").length,
+    [modules],
+  );
 
   return (
     <div className="space-y-6">
@@ -272,4 +279,4 @@ export function ModulesOwnersTab({
       </Card>
     </div>
   );
-}
+});

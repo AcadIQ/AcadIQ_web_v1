@@ -3,8 +3,9 @@
 import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { SlidersHorizontal, X } from "lucide-react";
+import { LogIn, LogOut, SlidersHorizontal, UserCheck, X } from "lucide-react";
 import { PLATFORMS_MODULES } from "@/data/modulesRegistry";
+import { useSupabaseAuthStatus } from "@/lib/supabase/client";
 
 export interface SidebarNavProps {
   activeModuleId: number;
@@ -19,6 +20,9 @@ interface SidebarContentProps {
   pathname: string | null;
   institutionName: string;
   briefLabel: string;
+  authEmail: string | null;
+  authConfigured: boolean;
+  onSignOut: () => void;
   showCloseButton?: boolean;
   onCloseMobile?: () => void;
 }
@@ -28,6 +32,9 @@ function SidebarContent({
   pathname,
   institutionName,
   briefLabel,
+  authEmail,
+  authConfigured,
+  onSignOut,
   showCloseButton = false,
   onCloseMobile,
 }: SidebarContentProps) {
@@ -50,7 +57,7 @@ function SidebarContent({
             <span className="text-sm font-bold tracking-tight text-white leading-tight">
               AcadIQ
             </span>
-            <span className="truncate text-[10px] font-semibold uppercase tracking-[0.08em] text-[#FFBA09]">
+            <span className="truncate text-[11px] font-semibold uppercase tracking-[0.08em] text-[#FFBA09]">
               Institutional Intelligence
             </span>
           </span>
@@ -61,7 +68,7 @@ function SidebarContent({
             type="button"
             onClick={onCloseMobile}
             aria-label="Close navigation menu"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/80 transition-colors hover:bg-white/12 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -114,9 +121,9 @@ function SidebarContent({
         </ul>
       </nav>
 
-      {/* Platform Administration Link */}
-      <div className="border-t border-white/15 px-2 py-2.5">
-        <div className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/65">
+      {/* Platform Administration & Session Links */}
+      <div className="border-t border-white/15 px-2 py-2.5 space-y-1">
+        <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/70">
           ADMINISTRATION
         </div>
         <Link
@@ -130,13 +137,59 @@ function SidebarContent({
           }`}
         >
           <span
-            className="flex h-5 w-6 shrink-0 items-center justify-center rounded bg-[#FFBA09]/18 text-[#FFBA09]"
+            className="flex h-5 w-6 shrink-0 items-center justify-center rounded bg-[#FFBA09]/20 text-[#FFBA09]"
             aria-hidden="true"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </span>
           <span className="truncate font-medium">Control Center</span>
         </Link>
+
+        {authEmail ? (
+          <div className="flex items-center justify-between gap-2 rounded-md bg-white/10 px-3 py-2 text-xs">
+            <Link
+              href="/login"
+              onClick={onCloseMobile}
+              className="flex min-w-0 items-center gap-2 text-white/95 hover:text-[#FFBA09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09] rounded"
+            >
+              <UserCheck className="h-3.5 w-3.5 shrink-0 text-[#FFBA09]" aria-hidden="true" />
+              <span className="truncate font-medium">{authEmail}</span>
+            </Link>
+            <button
+              type="button"
+              onClick={onSignOut}
+              aria-label="Sign out"
+              title="Sign out"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-white/80 hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        ) : (
+          <Link
+            href="/login"
+            onClick={onCloseMobile}
+            aria-current={pathname === "/login" ? "page" : undefined}
+            className={`flex items-center justify-between gap-2 rounded-md px-3 py-2 text-[13px] leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FFBA09] ${
+              pathname === "/login"
+                ? "bg-[#154CB3] font-semibold text-white shadow-xs ring-1 ring-[#FFBA09]/65"
+                : "text-white/90 hover:bg-[#154CB3]/45 hover:text-white"
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-2.5">
+              <span
+                className="flex h-5 w-6 shrink-0 items-center justify-center rounded bg-white/10 text-[#FFBA09]"
+                aria-hidden="true"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+              </span>
+              <span className="truncate font-medium">Sign In</span>
+            </span>
+            <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white/80">
+              {authConfigured ? "Auth" : "Preview"}
+            </span>
+          </Link>
+        )}
       </div>
 
       {/* Bottom Institution Footer */}
@@ -160,6 +213,8 @@ export function SidebarNav({
   onCloseMobile,
 }: SidebarNavProps) {
   const pathname = usePathname();
+  const { email: authEmail, configured: authConfigured, signOut } =
+    useSupabaseAuthStatus();
 
   useEffect(() => {
     if (!mobileOpen || !onCloseMobile) {
@@ -190,6 +245,9 @@ export function SidebarNav({
           pathname={pathname}
           institutionName={institutionName}
           briefLabel={briefLabel}
+          authEmail={authEmail}
+          authConfigured={authConfigured}
+          onSignOut={signOut}
         />
       </aside>
 
@@ -213,6 +271,9 @@ export function SidebarNav({
               pathname={pathname}
               institutionName={institutionName}
               briefLabel={briefLabel}
+              authEmail={authEmail}
+              authConfigured={authConfigured}
+              onSignOut={signOut}
               showCloseButton
               onCloseMobile={onCloseMobile}
             />

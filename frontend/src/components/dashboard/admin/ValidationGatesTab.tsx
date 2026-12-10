@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { Play, ShieldCheck } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -21,7 +22,7 @@ export interface ValidationGatesTabProps {
  * Controls for the 5-level sequential quality pipeline (Format, Plausibility,
  * Cross-System Agreement, Historical Consistency, Evidence Sufficiency).
  */
-export function ValidationGatesTab({
+export const ValidationGatesTab = memo(function ValidationGatesTab({
   gates,
   onUpdateGate,
   onRunSweep,
@@ -154,4 +155,4 @@ export function ValidationGatesTab({
       </div>
     </Card>
   );
-}
+});

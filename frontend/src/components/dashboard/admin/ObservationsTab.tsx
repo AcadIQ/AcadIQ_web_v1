@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { memo, useState, type FormEvent } from "react";
 import { AlertTriangle, BellRing, Check, Plus, Trash2, X } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import type {
@@ -34,7 +34,7 @@ const SEVERITY_PILL: Record<
   },
   critical: {
     label: "Critical",
-    classes: "bg-rose-50 text-rose-700 border-rose-200",
+    classes: "bg-red-50 text-red-700 border-red-200",
     Icon: X,
   },
 };
@@ -42,7 +42,7 @@ const SEVERITY_PILL: Record<
 /**
  * Create, edit, reclassify, and resolve Key Observations surfaced in Module 01.
  */
-export function ObservationsTab({
+export const ObservationsTab = memo(function ObservationsTab({
   observations,
   onAddObservation,
   onUpdateObservation,
@@ -286,7 +286,7 @@ export function ObservationsTab({
                           type="button"
                           onClick={() => onDeleteObservation(obs.id)}
                           aria-label={`Delete ${obs.title}`}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#E2E8F0] text-[#64748B] transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-[#E2E8F0] text-[#64748B] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         </button>
@@ -301,4 +301,4 @@ export function ObservationsTab({
       </div>
     </div>
   );
-}
+});

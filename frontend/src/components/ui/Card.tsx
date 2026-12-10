@@ -25,7 +25,7 @@ export function Card({
   ...props
 }: CardProps) {
   const classes = [
-    "bg-[#FFFFFF] border border-[#E2E8F0] rounded-xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] overflow-hidden",
+    "bg-[#FFFFFF] border border-[#E2E8F0] rounded-xl shadow-card overflow-hidden",
     className,
   ]
     .filter(Boolean)

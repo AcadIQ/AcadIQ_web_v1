@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Clock, FileCheck2 } from "lucide-react";
 import { KpiSummaryStrip } from "./KpiSummaryStrip";
@@ -7,6 +8,12 @@ import { FrameworkReadinessCard } from "./FrameworkReadinessCard";
 import { KeyObservationsCard } from "./KeyObservationsCard";
 import { DataConfidenceMixCard } from "./DataConfidenceMixCard";
 import { useSyncedOverviewData } from "@/lib/admin/controlStore";
+import {
+  fetchOverviewFromApi,
+  getApiBaseUrl,
+  type OverviewApiStatus,
+} from "@/lib/api/overview";
+import { getSupabaseAccessToken } from "@/lib/supabase/client";
 import type { InstitutionalOverviewPayload } from "@/types/institutional";
 
 export interface InstitutionalOverviewViewProps {
@@ -14,21 +21,23 @@ export interface InstitutionalOverviewViewProps {
   className?: string;
 }
 
+const UPDATED_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "UTC",
+});
+
 function formatUpdatedTimestamp(isoString: string): string {
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) {
     return isoString;
   }
 
-  return `${new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "UTC",
-  }).format(date)} UTC`;
+  return `${UPDATED_TIMESTAMP_FORMATTER.format(date)} UTC`;
 }
 
 /**
@@ -39,14 +48,65 @@ export function InstitutionalOverviewView({
   data,
   className,
 }: InstitutionalOverviewViewProps) {
-  const liveData = useSyncedOverviewData(data);
+  const [apiOverview, setApiOverview] =
+    useState<InstitutionalOverviewPayload | null>(null);
+  const [apiStatus, setApiStatus] = useState<OverviewApiStatus>("mock_offline");
+
+  useEffect(() => {
+    const baseUrl = getApiBaseUrl();
+    if (!baseUrl) {
+      return;
+    }
+
+    let cancelled = false;
+    void (async () => {
+      const token = await getSupabaseAccessToken();
+      if (!token || cancelled) {
+        return;
+      }
+
+      const result = await fetchOverviewFromApi(token);
+      if (cancelled) {
+        return;
+      }
+
+      setApiStatus(result.apiStatus);
+      if (result.apiStatus === "live") {
+        setApiOverview(result.data);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const liveData = useSyncedOverviewData(apiOverview ?? data);
   const wrapperClasses = ["flex flex-col gap-6", className]
     .filter(Boolean)
     .join(" ");
 
   return (
     <div className={wrapperClasses}>
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-3 text-xs text-[#64748B] shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+      {(apiStatus === "unauthorized" || apiStatus === "forbidden") && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FFBA09]/65 bg-[#FFBA09]/15 px-4 py-2.5 text-xs font-medium text-[#0F172A]"
+        >
+          <span>
+            {apiStatus === "unauthorized"
+              ? "Your session is not authorized for the live Go API. Showing baseline preview data."
+              : "Your current role does not have access to this tenant overview endpoint."}
+          </span>
+          <Link
+            href="/login"
+            className="font-semibold text-[#011F7B] underline underline-offset-2 hover:text-[#154CB3]"
+          >
+            Sign In / Switch Account
+          </Link>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-3 text-xs text-[#64748B] shadow-card">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <span className="font-semibold text-[#0F172A]">
             {liveData.institutionName}

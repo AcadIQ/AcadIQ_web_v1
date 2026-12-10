@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useMemo, type ReactNode } from "react";
 import {
   AlertCircle,
   Gauge,
@@ -43,51 +45,66 @@ export function KpiSummaryStrip({ kpis, className }: KpiSummaryStripProps) {
     .filter(Boolean)
     .join(" ");
 
+  const kpiCards = useMemo(
+    () =>
+      kpis.map((metric) => {
+        const rawTrendSource = metric.trend ?? metric.delta;
+        const cleanedTrendText = rawTrendSource
+          ? stripLeadingIndicator(rawTrendSource)
+          : "";
+
+        const trend: KpiTrend | undefined =
+          metric.deltaTone && cleanedTrendText
+            ? {
+                direction: DELTA_DIRECTION_MAP[metric.deltaTone],
+                text: cleanedTrendText,
+              }
+            : undefined;
+
+        const trimmedSubtext = metric.subtext?.trim();
+        const normalizedSubtext = trimmedSubtext
+          ? stripLeadingIndicator(trimmedSubtext)
+          : "";
+
+        const isDuplicateOfTrend =
+          Boolean(trimmedSubtext) &&
+          Boolean(rawTrendSource) &&
+          (trimmedSubtext === rawTrendSource?.trim() ||
+            normalizedSubtext === cleanedTrendText);
+
+        const subtext =
+          trimmedSubtext && !isDuplicateOfTrend ? trimmedSubtext : undefined;
+
+        return {
+          id: metric.id,
+          label: metric.label,
+          value: metric.value,
+          unit: metric.unit,
+          trend,
+          subtext,
+          accent: metric.accent,
+          icon: KPI_ICON_MAP[metric.id],
+        };
+      }),
+    [kpis],
+  );
+
   return (
     <section aria-label="Institutional key performance indicators">
       <div className={gridClasses}>
-        {kpis.map((metric) => {
-          const rawTrendSource = metric.trend ?? metric.delta;
-          const cleanedTrendText = rawTrendSource
-            ? stripLeadingIndicator(rawTrendSource)
-            : "";
-
-          const trend: KpiTrend | undefined =
-            metric.deltaTone && cleanedTrendText
-              ? {
-                  direction: DELTA_DIRECTION_MAP[metric.deltaTone],
-                  text: cleanedTrendText,
-                }
-              : undefined;
-
-          const trimmedSubtext = metric.subtext?.trim();
-          const normalizedSubtext = trimmedSubtext
-            ? stripLeadingIndicator(trimmedSubtext)
-            : "";
-
-          const isDuplicateOfTrend =
-            Boolean(trimmedSubtext) &&
-            Boolean(rawTrendSource) &&
-            (trimmedSubtext === rawTrendSource?.trim() ||
-              normalizedSubtext === cleanedTrendText);
-
-          const subtext =
-            trimmedSubtext && !isDuplicateOfTrend ? trimmedSubtext : undefined;
-
-          return (
-            <KpiCard
-              key={metric.id}
-              label={metric.label}
-              value={metric.value}
-              unit={metric.unit}
-              trend={trend}
-              subtext={subtext}
-              accent={metric.accent}
-              icon={KPI_ICON_MAP[metric.id]}
-              className="h-full"
-            />
-          );
-        })}
+        {kpiCards.map((card) => (
+          <KpiCard
+            key={card.id}
+            label={card.label}
+            value={card.value}
+            unit={card.unit}
+            trend={card.trend}
+            subtext={card.subtext}
+            accent={card.accent}
+            icon={card.icon}
+            className="h-full"
+          />
+        ))}
       </div>
     </section>
   );

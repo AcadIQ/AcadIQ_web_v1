@@ -1,7 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OVERVIEW_MOCK_DATA } from "@/data/overviewMock";
 import {
+  buildAuthHeaders,
   deriveReadinessStatus,
+  fetchOverviewFromApi,
   getInstitutionalOverview,
   mapGoOverviewDtoToDomain,
 } from "@/lib/api/overview";
@@ -97,7 +99,7 @@ describe("mapGoOverviewDtoToDomain", () => {
           id: "unverified",
           label: "Unverified",
           percentage: 10,
-          color: "#CBD5E1",
+          color: "#64748B",
           element_count: 20,
         },
       ],
@@ -180,7 +182,7 @@ describe("mapGoOverviewDtoToDomain", () => {
         id: "unverified",
         label: "Unverified",
         percentage: 10,
-        color: "#CBD5E1",
+        color: "#64748B",
         elementCount: 20,
       },
     ]);
@@ -191,6 +193,7 @@ describe("getInstitutionalOverview", () => {
   const originalBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
 
   afterEach(() => {
+    vi.restoreAllMocks();
     if (originalBaseUrl === undefined) {
       delete process.env.NEXT_PUBLIC_API_BASE_URL;
     } else {
@@ -202,5 +205,65 @@ describe("getInstitutionalOverview", () => {
     delete process.env.NEXT_PUBLIC_API_BASE_URL;
     const result = await getInstitutionalOverview();
     expect(result).toEqual(OVERVIEW_MOCK_DATA);
+
+    const detailed = await fetchOverviewFromApi();
+    expect(detailed.apiStatus).toBe("mock_offline");
+    expect(detailed.data).toEqual(OVERVIEW_MOCK_DATA);
+  });
+
+  it("uses cache: 'no-store' and Bearer authorization header when fetching live overview", async () => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080/";
+
+    const mockDto: GoOverviewResponseDTO = {
+      institution_name: "Live Tenant University",
+      brief_label: "Tenant Brief",
+      data_layer_status: "Live Data Layer",
+      reporting_cycle: "AY 2026-27 · Q1",
+      last_updated: "2026-06-01T12:00:00Z",
+      kpis: [],
+      framework_readiness: [],
+      key_observations: [],
+      data_confidence_mix: [],
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify(mockDto), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const result = await fetchOverviewFromApi("jwt-token-abc");
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "http://localhost:8080/api/v1/institutional/overview",
+      expect.objectContaining({
+        cache: "no-store",
+        headers: buildAuthHeaders("jwt-token-abc"),
+      }),
+    );
+    expect(result.apiStatus).toBe("live");
+    expect(result.data.institutionName).toBe("Live Tenant University");
+  });
+
+  it("surfaces unauthorized (401) and forbidden (403) status while returning safe fallback", async () => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
+
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "missing jwt" }), { status: 401 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }),
+      );
+
+    const unauth = await fetchOverviewFromApi("bad-token");
+    expect(unauth.apiStatus).toBe("unauthorized");
+    expect(unauth.statusCode).toBe(401);
+    expect(unauth.data).toEqual(OVERVIEW_MOCK_DATA);
+
+    const forbidden = await fetchOverviewFromApi("guest-token");
+    expect(forbidden.apiStatus).toBe("forbidden");
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.data).toEqual(OVERVIEW_MOCK_DATA);
   });
 });

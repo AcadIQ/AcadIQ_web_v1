@@ -15,6 +15,45 @@ import type {
 
 const OVERVIEW_ENDPOINT_PATH = "/api/v1/institutional/overview";
 
+export type OverviewApiStatus =
+  | "live"
+  | "mock_offline"
+  | "unauthorized"
+  | "forbidden"
+  | "error";
+
+export interface OverviewFetchResult {
+  data: InstitutionalOverviewPayload;
+  apiStatus: OverviewApiStatus;
+  statusCode?: number;
+  errorMessage?: string;
+}
+
+export function getApiBaseUrl(): string | null {
+  const raw = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+  if (!raw) {
+    return null;
+  }
+  return raw.replace(/\/+$/, "");
+}
+
+export function buildAuthHeaders(
+  accessToken?: string | null,
+  includeJsonContentType = false,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+  };
+  if (includeJsonContentType) {
+    headers["Content-Type"] = "application/json";
+  }
+  const trimmedToken = accessToken?.trim();
+  if (trimmedToken) {
+    headers.Authorization = `Bearer ${trimmedToken}`;
+  }
+  return headers;
+}
+
 export function deriveReadinessStatus(scorePct: number): ReadinessStatus {
   if (scorePct >= 80) {
     return "on_track";
@@ -115,33 +154,99 @@ function isGoOverviewResponseDto(
   );
 }
 
-export async function getInstitutionalOverview(): Promise<InstitutionalOverviewPayload> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+async function extractErrorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: unknown; message?: unknown };
+    if (typeof body.error === "string" && body.error.trim()) {
+      return body.error;
+    }
+    if (typeof body.message === "string" && body.message.trim()) {
+      return body.message;
+    }
+  } catch {
+    // Ignore non-JSON error bodies.
+  }
+  return response.statusText || `HTTP ${response.status}`;
+}
+
+/**
+ * Fetches Module 01 Institutional Overview from the Go backend API using
+ * `cache: "no-store"` to prevent cross-tenant ISR/data-cache leakage.
+ * Falls back cleanly to OVERVIEW_MOCK_DATA when NEXT_PUBLIC_API_BASE_URL is
+ * unset or the API is offline, while surfacing explicit auth/HTTP status.
+ */
+export async function fetchOverviewFromApi(
+  accessToken?: string | null,
+): Promise<OverviewFetchResult> {
+  const baseUrl = getApiBaseUrl();
   if (!baseUrl) {
-    return OVERVIEW_MOCK_DATA;
+    return {
+      data: OVERVIEW_MOCK_DATA,
+      apiStatus: "mock_offline",
+    };
   }
 
-  const endpoint = `${baseUrl.replace(/\/+$/, "")}${OVERVIEW_ENDPOINT_PATH}`;
+  const endpoint = `${baseUrl}${OVERVIEW_ENDPOINT_PATH}`;
 
   try {
     const response = await fetch(endpoint, {
-      headers: {
-        Accept: "application/json",
-      },
-      next: { revalidate: 60 },
+      headers: buildAuthHeaders(accessToken),
+      cache: "no-store",
     });
 
     if (!response.ok) {
-      return OVERVIEW_MOCK_DATA;
+      const errorMessage = await extractErrorMessage(response);
+      if (response.status === 401) {
+        return {
+          data: OVERVIEW_MOCK_DATA,
+          apiStatus: "unauthorized",
+          statusCode: 401,
+          errorMessage,
+        };
+      }
+      if (response.status === 403) {
+        return {
+          data: OVERVIEW_MOCK_DATA,
+          apiStatus: "forbidden",
+          statusCode: 403,
+          errorMessage,
+        };
+      }
+      return {
+        data: OVERVIEW_MOCK_DATA,
+        apiStatus: "error",
+        statusCode: response.status,
+        errorMessage,
+      };
     }
 
     const raw: unknown = await response.json();
     if (!isGoOverviewResponseDto(raw)) {
-      return OVERVIEW_MOCK_DATA;
+      return {
+        data: OVERVIEW_MOCK_DATA,
+        apiStatus: "error",
+        statusCode: response.status,
+        errorMessage: "Unexpected response schema from overview endpoint.",
+      };
     }
 
-    return mapGoOverviewDtoToDomain(raw);
-  } catch {
-    return OVERVIEW_MOCK_DATA;
+    return {
+      data: mapGoOverviewDtoToDomain(raw),
+      apiStatus: "live",
+      statusCode: response.status,
+    };
+  } catch (err) {
+    return {
+      data: OVERVIEW_MOCK_DATA,
+      apiStatus: "mock_offline",
+      errorMessage: err instanceof Error ? err.message : "Network error",
+    };
   }
+}
+
+export async function getInstitutionalOverview(
+  accessToken?: string | null,
+): Promise<InstitutionalOverviewPayload> {
+  const result = await fetchOverviewFromApi(accessToken);
+  return result.data;
 }

@@ -1,0 +1,174 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  createClient,
+  type Session,
+  type SupabaseClient,
+  type User,
+} from "@supabase/supabase-js";
+
+const PLACEHOLDER_URL = "https://YOUR_PROJECT_REF.supabase.co";
+const PLACEHOLDER_KEY = "YOUR_SUPABASE_ANON_OR_PUBLISHABLE_KEY";
+
+let cachedClient: SupabaseClient | null = null;
+let cachedEnvSignature: string | null = null;
+
+function readSupabaseConfig(): { url: string; anonKey: string } | null {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? "";
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ?? "";
+
+  if (
+    !url ||
+    !anonKey ||
+    url === PLACEHOLDER_URL ||
+    anonKey === PLACEHOLDER_KEY
+  ) {
+    return null;
+  }
+
+  return { url, anonKey };
+}
+
+/**
+ * Returns true when browser-safe Supabase Auth environment variables are
+ * configured with non-placeholder values.
+ */
+export function isSupabaseConfigured(): boolean {
+  return readSupabaseConfig() !== null;
+}
+
+/**
+ * Lazy, null-safe browser Supabase client singleton.
+ * Strictly for Supabase Auth sign-in and session handling — never query
+ * `public.*` business tables directly from the browser.
+ */
+export function getSupabaseClient(): SupabaseClient | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  const config = readSupabaseConfig();
+  if (!config) {
+    cachedClient = null;
+    cachedEnvSignature = null;
+    return null;
+  }
+
+  const signature = `${config.url}|${config.anonKey}`;
+  if (cachedClient && cachedEnvSignature === signature) {
+    return cachedClient;
+  }
+
+  cachedClient = createClient(config.url, config.anonKey, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+    },
+  });
+  cachedEnvSignature = signature;
+  return cachedClient;
+}
+
+/**
+ * Resolves the current Supabase session (or null if unauthenticated / unconfigured).
+ */
+export async function getSupabaseSession(): Promise<Session | null> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return null;
+  }
+
+  try {
+    const { data, error } = await client.auth.getSession();
+    if (error) {
+      return null;
+    }
+    return data.session ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves the current Supabase JWT access token for Go API Bearer calls,
+ * returning null when offline, unconfigured, or signed out.
+ */
+export async function getSupabaseAccessToken(): Promise<string | null> {
+  const session = await getSupabaseSession();
+  return session?.access_token ?? null;
+}
+
+/**
+ * Resolves the current authenticated Supabase user summary, if any.
+ */
+export async function getSupabaseUser(): Promise<User | null> {
+  const session = await getSupabaseSession();
+  return session?.user ?? null;
+}
+
+export interface SupabaseAuthStatus {
+  configured: boolean;
+  loading: boolean;
+  user: User | null;
+  email: string | null;
+  signOut: () => Promise<void>;
+}
+
+/**
+ * Hydration-safe hook tracking Supabase Auth session state in the browser.
+ */
+export function useSupabaseAuthStatus(): SupabaseAuthStatus {
+  const [configured] = useState<boolean>(() => isSupabaseConfigured());
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState<boolean>(() => isSupabaseConfigured());
+
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) {
+      return;
+    }
+
+    let active = true;
+    void client.auth.getSession().then(({ data }) => {
+      if (!active) {
+        return;
+      }
+      setUser(data.session?.user ?? null);
+      setLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((_event, session) => {
+      if (!active) {
+        return;
+      }
+      setUser(session?.user ?? null);
+      setLoading(false);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const signOut = useCallback(async () => {
+    const client = getSupabaseClient();
+    if (!client) {
+      return;
+    }
+    await client.auth.signOut();
+    setUser(null);
+  }, []);
+
+  return {
+    configured,
+    loading,
+    user,
+    email: user?.email ?? null,
+    signOut,
+  };
+}

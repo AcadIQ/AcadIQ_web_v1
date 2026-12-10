@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -17,6 +17,7 @@ import {
 import {
   createNewObservation,
   useAcadIQControlState,
+  type ControlSyncStatus,
 } from "@/lib/admin/controlStore";
 import { SystemCycleTab } from "./SystemCycleTab";
 import { KpisReadinessTab } from "./KpisReadinessTab";
@@ -43,6 +44,36 @@ const ADMIN_TABS: {
   { id: "validation", label: "5-Level Validation", Icon: ShieldCheck },
 ];
 
+const ADMIN_TAB_LABELS: Record<AdminTabId, string> = {
+  system: "System & Cycle",
+  kpis: "KPIs & Readiness",
+  observations: "Observations",
+  modules: "Modules & Owners",
+  validation: "5-Level Validation",
+};
+
+const SYNC_STATUS_BADGE: Record<
+  ControlSyncStatus,
+  { label: string; classes: string }
+> = {
+  synced: {
+    label: "API Synced",
+    classes: "border-[#154CB3]/25 bg-[#154CB3]/10 text-[#011F7B]",
+  },
+  saving: {
+    label: "Saving to API...",
+    classes: "border-[#FFBA09]/65 bg-[#FFBA09]/18 text-[#0F172A]",
+  },
+  "local-only": {
+    label: "Local Preview",
+    classes: "border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]",
+  },
+  error: {
+    label: "Sync Warning",
+    classes: "border-red-200 bg-red-50 text-red-700",
+  },
+};
+
 /**
  * Full-platform administration workspace controlling institutional settings,
  * overview metrics, framework readiness, observations, modules, owners, and
@@ -52,6 +83,8 @@ export function AdminControlCenterView() {
   const {
     state,
     hasPersistedOverrides,
+    syncStatus,
+    syncError,
     commitState,
     resetState,
     runValidationSweep,
@@ -62,11 +95,11 @@ export function AdminControlCenterView() {
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
-  const notify = (message: string) => {
+  const notify = useCallback((message: string) => {
     setFeedbackMessage(message);
-  };
+  }, []);
 
-  const handleExportConfig = () => {
+  const handleExportConfig = useCallback(() => {
     const blob = new Blob([JSON.stringify(state, null, 2)], {
       type: "application/json",
     });
@@ -77,21 +110,329 @@ export function AdminControlCenterView() {
     anchor.click();
     URL.revokeObjectURL(url);
     notify("Exported current configuration snapshot as JSON.");
-  };
+  }, [state, notify]);
 
-  const overallReadinessKpi = state.overview.kpis.find(
-    (k) => k.id === "overall-readiness",
+  const handleConfirmReset = useCallback(() => {
+    resetState();
+    setConfirmingReset(false);
+    notify("Restored all settings to baseline defaults.");
+  }, [resetState, notify]);
+
+  const handleSyncAndValidateAll = useCallback(() => {
+    runValidationSweep();
+    notify("Completed 5-level validation sweep and synced all 7 connectors.");
+  }, [runValidationSweep, notify]);
+
+  const handleUpdateProfile = useCallback(
+    (patch: {
+      institutionName?: string;
+      briefLabel?: string;
+      reportingCycle?: string;
+      dataLayerStatus?: string;
+    }) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          overview: {
+            ...prev.overview,
+            ...patch,
+          },
+        }),
+        {
+          action: "Updated institutional profile or cycle",
+          target: "System & Cycle",
+        },
+      );
+    },
+    [commitState],
   );
-  const openGapsKpi = state.overview.kpis.find((k) => k.id === "open-gaps");
-  const liveModulesCount = state.modules.filter(
-    (m) => m.status === "live",
-  ).length;
-  const activeGatesCount = state.validationGates.filter((g) => g.enabled).length;
+
+  const handleToggleAutoDerive = useCallback(
+    (enabled: boolean) => {
+      commitState(
+        (prev) => ({ ...prev, autoDeriveKpis: enabled }),
+        {
+          action: enabled
+            ? "Enabled automatic KPI derivation"
+            : "Switched KPIs to manual override",
+          target: "Executive KPIs",
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleSyncConnector = useCallback(
+    (connectorId: string) => {
+      syncConnector(connectorId);
+      notify("Synced connector and updated institutional timestamp.");
+    },
+    [syncConnector, notify],
+  );
+
+  const handleToggleConnectorAutoSync = useCallback(
+    (connectorId: string, autoSync: boolean) => {
+      commitState((prev) => ({
+        ...prev,
+        connectors: prev.connectors.map((c) =>
+          c.id === connectorId ? { ...c, autoSync } : c,
+        ),
+      }));
+    },
+    [commitState],
+  );
+
+  const handleUpdateKpi = useCallback(
+    (
+      kpiId: string,
+      patch: Parameters<
+        Parameters<typeof KpisReadinessTab>[0]["onUpdateKpi"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          overview: {
+            ...prev.overview,
+            kpis: prev.overview.kpis.map((kpi) =>
+              kpi.id === kpiId ? { ...kpi, ...patch } : kpi,
+            ),
+          },
+        }),
+        {
+          action: "Edited executive KPI metric",
+          target: kpiId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateFramework = useCallback(
+    (
+      frameworkId: string,
+      patch: Parameters<
+        Parameters<typeof KpisReadinessTab>[0]["onUpdateFramework"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          overview: {
+            ...prev.overview,
+            frameworkReadiness: prev.overview.frameworkReadiness.map((item) =>
+              item.id === frameworkId
+                ? {
+                    ...item,
+                    ...patch,
+                    lastSyncedAt: new Date().toISOString(),
+                  }
+                : item,
+            ),
+          },
+        }),
+        {
+          action: "Updated framework readiness posture",
+          target: frameworkId.toUpperCase(),
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateConfidenceCount = useCallback(
+    (
+      segmentId: Parameters<
+        Parameters<typeof KpisReadinessTab>[0]["onUpdateConfidenceCount"]
+      >[0],
+      elementCount: number,
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          overview: {
+            ...prev.overview,
+            dataConfidenceMix: prev.overview.dataConfidenceMix.map((seg) =>
+              seg.id === segmentId ? { ...seg, elementCount } : seg,
+            ),
+          },
+        }),
+        {
+          action: "Updated data confidence element counts",
+          target: segmentId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleAddObservation = useCallback(
+    (
+      item: Parameters<
+        Parameters<typeof ObservationsTab>[0]["onAddObservation"]
+      >[0],
+    ) => {
+      const newObs = createNewObservation(item);
+      commitState(
+        (prev) => ({
+          ...prev,
+          overview: {
+            ...prev.overview,
+            keyObservations: [newObs, ...prev.overview.keyObservations],
+          },
+        }),
+        {
+          action: "Published key observation",
+          target: newObs.title,
+        },
+      );
+      notify(`Added observation "${newObs.title}".`);
+    },
+    [commitState, notify],
+  );
+
+  const handleUpdateObservation = useCallback(
+    (
+      id: string,
+      patch: Parameters<
+        Parameters<typeof ObservationsTab>[0]["onUpdateObservation"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          overview: {
+            ...prev.overview,
+            keyObservations: prev.overview.keyObservations.map((obs) =>
+              obs.id === id ? { ...obs, ...patch } : obs,
+            ),
+          },
+        }),
+        {
+          action: "Updated key observation",
+          target: id,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleDeleteObservation = useCallback(
+    (id: string) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          overview: {
+            ...prev.overview,
+            keyObservations: prev.overview.keyObservations.filter(
+              (obs) => obs.id !== id,
+            ),
+          },
+        }),
+        {
+          action: "Resolved/removed observation",
+          target: id,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateModule = useCallback(
+    (
+      moduleId: number,
+      patch: Parameters<
+        Parameters<typeof ModulesOwnersTab>[0]["onUpdateModule"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          modules: prev.modules.map((mod) =>
+            mod.id === moduleId ? { ...mod, ...patch } : mod,
+          ),
+        }),
+        {
+          action: "Updated module workspace configuration",
+          target: `Module ${String(moduleId).padStart(2, "0")}`,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateDomainOwner = useCallback(
+    (
+      ownerId: string,
+      patch: Parameters<
+        Parameters<typeof ModulesOwnersTab>[0]["onUpdateDomainOwner"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          domainOwners: prev.domainOwners.map((owner) =>
+            owner.id === ownerId ? { ...owner, ...patch } : owner,
+          ),
+        }),
+        {
+          action: "Updated domain owner assignment",
+          target: ownerId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateGate = useCallback(
+    (
+      level: number,
+      patch: Parameters<
+        Parameters<typeof ValidationGatesTab>[0]["onUpdateGate"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          validationGates: prev.validationGates.map((gate) =>
+            gate.level === level ? { ...gate, ...patch } : gate,
+          ),
+        }),
+        {
+          action: "Updated validation gate rule",
+          target: `Level ${level}`,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleRunSweep = useCallback(() => {
+    runValidationSweep();
+    notify("Executed 5-level validation sweep across active gates.");
+  }, [runValidationSweep, notify]);
+
+  const overallReadinessKpi = useMemo(
+    () => state.overview.kpis.find((k) => k.id === "overall-readiness"),
+    [state.overview.kpis],
+  );
+  const openGapsKpi = useMemo(
+    () => state.overview.kpis.find((k) => k.id === "open-gaps"),
+    [state.overview.kpis],
+  );
+  const liveModulesCount = useMemo(
+    () => state.modules.filter((m) => m.status === "live").length,
+    [state.modules],
+  );
+  const activeGatesCount = useMemo(
+    () => state.validationGates.filter((g) => g.enabled).length,
+    [state.validationGates],
+  );
 
   return (
     <div className="flex flex-col gap-6">
       {/* Top Command Bar */}
-      <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-3.5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-3.5 shadow-card flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2.5 text-xs">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-semibold ${
@@ -111,6 +452,13 @@ export function AdminControlCenterView() {
               : "Baseline Snapshot"}
           </span>
 
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-semibold ${SYNC_STATUS_BADGE[syncStatus].classes}`}
+            title={syncError ?? undefined}
+          >
+            {SYNC_STATUS_BADGE[syncStatus].label}
+          </span>
+
           <span className="text-[#64748B]">
             Changes immediately update{" "}
             <Link
@@ -119,7 +467,7 @@ export function AdminControlCenterView() {
             >
               /dashboard
             </Link>{" "}
-            and all module pages in this browser.
+            and all module pages{syncStatus === "synced" ? " across your tenant" : " in this browser"}.
           </span>
         </div>
 
@@ -140,11 +488,7 @@ export function AdminControlCenterView() {
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  resetState();
-                  setConfirmingReset(false);
-                  notify("Restored all settings to baseline defaults.");
-                }}
+                onClick={handleConfirmReset}
                 className="rounded bg-[#011F7B] px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-[#154CB3]"
               >
                 Confirm Reset
@@ -178,10 +522,7 @@ export function AdminControlCenterView() {
 
           <button
             type="button"
-            onClick={() => {
-              runValidationSweep();
-              notify("Completed 5-level validation sweep and synced all 7 connectors.");
-            }}
+            onClick={handleSyncAndValidateAll}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFBA09] px-3.5 py-1.5 text-xs font-bold text-[#011F7B] shadow-xs transition-colors hover:bg-[#FFBA09]/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#011F7B]"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -189,6 +530,21 @@ export function AdminControlCenterView() {
           </button>
         </div>
       </div>
+
+      {syncError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700"
+        >
+          <span>{syncError}</span>
+          <Link
+            href="/login"
+            className="shrink-0 font-semibold underline underline-offset-2 hover:text-red-800"
+          >
+            Check Session
+          </Link>
+        </div>
+      )}
 
       {feedbackMessage && (
         <div
@@ -288,170 +644,32 @@ export function AdminControlCenterView() {
       </div>
 
       {/* Active Tab Panel */}
-      <div role="tabpanel" aria-label={ADMIN_TABS.find((t) => t.id === activeTab)?.label}>
+      <div role="tabpanel" aria-label={ADMIN_TAB_LABELS[activeTab]}>
         {activeTab === "system" && (
           <SystemCycleTab
             state={state}
-            onUpdateProfile={(patch) =>
-              commitState(
-                (prev) => ({
-                  ...prev,
-                  overview: {
-                    ...prev.overview,
-                    ...patch,
-                  },
-                }),
-                {
-                  action: "Updated institutional profile or cycle",
-                  target: "System & Cycle",
-                },
-              )
-            }
-            onToggleAutoDerive={(enabled) =>
-              commitState(
-                (prev) => ({ ...prev, autoDeriveKpis: enabled }),
-                {
-                  action: enabled
-                    ? "Enabled automatic KPI derivation"
-                    : "Switched KPIs to manual override",
-                  target: "Executive KPIs",
-                },
-              )
-            }
-            onSyncConnector={(connectorId) => {
-              syncConnector(connectorId);
-              notify("Synced connector and updated institutional timestamp.");
-            }}
-            onToggleConnectorAutoSync={(connectorId, autoSync) =>
-              commitState((prev) => ({
-                ...prev,
-                connectors: prev.connectors.map((c) =>
-                  c.id === connectorId ? { ...c, autoSync } : c,
-                ),
-              }))
-            }
+            onUpdateProfile={handleUpdateProfile}
+            onToggleAutoDerive={handleToggleAutoDerive}
+            onSyncConnector={handleSyncConnector}
+            onToggleConnectorAutoSync={handleToggleConnectorAutoSync}
           />
         )}
 
         {activeTab === "kpis" && (
           <KpisReadinessTab
             state={state}
-            onUpdateKpi={(kpiId, patch) =>
-              commitState(
-                (prev) => ({
-                  ...prev,
-                  overview: {
-                    ...prev.overview,
-                    kpis: prev.overview.kpis.map((kpi) =>
-                      kpi.id === kpiId ? { ...kpi, ...patch } : kpi,
-                    ),
-                  },
-                }),
-                {
-                  action: "Edited executive KPI metric",
-                  target: kpiId,
-                },
-              )
-            }
-            onUpdateFramework={(frameworkId, patch) =>
-              commitState(
-                (prev) => ({
-                  ...prev,
-                  overview: {
-                    ...prev.overview,
-                    frameworkReadiness: prev.overview.frameworkReadiness.map(
-                      (item) =>
-                        item.id === frameworkId
-                          ? {
-                              ...item,
-                              ...patch,
-                              lastSyncedAt: new Date().toISOString(),
-                            }
-                          : item,
-                    ),
-                  },
-                }),
-                {
-                  action: "Updated framework readiness posture",
-                  target: frameworkId.toUpperCase(),
-                },
-              )
-            }
-            onUpdateConfidenceCount={(segmentId, elementCount) =>
-              commitState(
-                (prev) => ({
-                  ...prev,
-                  overview: {
-                    ...prev.overview,
-                    dataConfidenceMix: prev.overview.dataConfidenceMix.map(
-                      (seg) =>
-                        seg.id === segmentId ? { ...seg, elementCount } : seg,
-                    ),
-                  },
-                }),
-                {
-                  action: "Updated data confidence element counts",
-                  target: segmentId,
-                },
-              )
-            }
+            onUpdateKpi={handleUpdateKpi}
+            onUpdateFramework={handleUpdateFramework}
+            onUpdateConfidenceCount={handleUpdateConfidenceCount}
           />
         )}
 
         {activeTab === "observations" && (
           <ObservationsTab
             observations={state.overview.keyObservations}
-            onAddObservation={(item) => {
-              const newObs = createNewObservation(item);
-              commitState(
-                (prev) => ({
-                  ...prev,
-                  overview: {
-                    ...prev.overview,
-                    keyObservations: [newObs, ...prev.overview.keyObservations],
-                  },
-                }),
-                {
-                  action: "Published key observation",
-                  target: newObs.title,
-                },
-              );
-              notify(`Added observation "${newObs.title}".`);
-            }}
-            onUpdateObservation={(id, patch) =>
-              commitState(
-                (prev) => ({
-                  ...prev,
-                  overview: {
-                    ...prev.overview,
-                    keyObservations: prev.overview.keyObservations.map((obs) =>
-                      obs.id === id ? { ...obs, ...patch } : obs,
-                    ),
-                  },
-                }),
-                {
-                  action: "Updated key observation",
-                  target: id,
-                },
-              )
-            }
-            onDeleteObservation={(id) =>
-              commitState(
-                (prev) => ({
-                  ...prev,
-                  overview: {
-                    ...prev.overview,
-                    keyObservations: prev.overview.keyObservations.filter(
-                      (obs) => obs.id !== id,
-                    ),
-                  },
-                }),
-                {
-                  action: "Resolved/removed observation",
-                  target: id,
-                },
-              )
-            }
+            onAddObservation={handleAddObservation}
+            onUpdateObservation={handleUpdateObservation}
+            onDeleteObservation={handleDeleteObservation}
           />
         )}
 
@@ -459,58 +677,16 @@ export function AdminControlCenterView() {
           <ModulesOwnersTab
             modules={state.modules}
             domainOwners={state.domainOwners}
-            onUpdateModule={(moduleId, patch) =>
-              commitState(
-                (prev) => ({
-                  ...prev,
-                  modules: prev.modules.map((mod) =>
-                    mod.id === moduleId ? { ...mod, ...patch } : mod,
-                  ),
-                }),
-                {
-                  action: "Updated module workspace configuration",
-                  target: `Module ${String(moduleId).padStart(2, "0")}`,
-                },
-              )
-            }
-            onUpdateDomainOwner={(ownerId, patch) =>
-              commitState(
-                (prev) => ({
-                  ...prev,
-                  domainOwners: prev.domainOwners.map((owner) =>
-                    owner.id === ownerId ? { ...owner, ...patch } : owner,
-                  ),
-                }),
-                {
-                  action: "Updated domain owner assignment",
-                  target: ownerId,
-                },
-              )
-            }
+            onUpdateModule={handleUpdateModule}
+            onUpdateDomainOwner={handleUpdateDomainOwner}
           />
         )}
 
         {activeTab === "validation" && (
           <ValidationGatesTab
             gates={state.validationGates}
-            onUpdateGate={(level, patch) =>
-              commitState(
-                (prev) => ({
-                  ...prev,
-                  validationGates: prev.validationGates.map((gate) =>
-                    gate.level === level ? { ...gate, ...patch } : gate,
-                  ),
-                }),
-                {
-                  action: "Updated validation gate rule",
-                  target: `Level ${level}`,
-                },
-              )
-            }
-            onRunSweep={() => {
-              runValidationSweep();
-              notify("Executed 5-level validation sweep across active gates.");
-            }}
+            onUpdateGate={handleUpdateGate}
+            onRunSweep={handleRunSweep}
           />
         )}
       </div>

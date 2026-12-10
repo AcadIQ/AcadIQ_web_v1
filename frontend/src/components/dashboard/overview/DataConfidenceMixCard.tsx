@@ -1,6 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import {
+  useCallback,
+  useMemo,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import { PieChart } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import type {
@@ -16,6 +23,24 @@ export interface DataConfidenceMixCardProps {
 const RADIUS = 66;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
+const CONFIDENCE_SEGMENT_COLORS: Record<DataConfidenceSegmentId, string> = {
+  verified: "#011F7B",
+  needs_review: "#FFBA09",
+  unverified: "#64748B",
+};
+
+const ALLOWED_CONFIDENCE_COLORS = new Set<string>(
+  Object.values(CONFIDENCE_SEGMENT_COLORS),
+);
+
+function resolveSegmentColor(segment: DataConfidenceSegment): string {
+  const normalized = segment.color.trim().toUpperCase();
+  if (ALLOWED_CONFIDENCE_COLORS.has(normalized)) {
+    return normalized;
+  }
+  return CONFIDENCE_SEGMENT_COLORS[segment.id] ?? "#64748B";
+}
+
 /**
  * Custom SVG donut visualization and interactive breakdown legend for
  * institutional data confidence distribution.
@@ -28,33 +53,91 @@ export function DataConfidenceMixCard({
     null,
   );
 
-  const defaultSegment =
-    segments.find((segment) => segment.id === "verified") ?? segments[0];
+  const defaultSegment = useMemo(
+    () => segments.find((segment) => segment.id === "verified") ?? segments[0],
+    [segments],
+  );
 
-  const activeSegment =
-    segments.find((segment) => segment.id === hoveredId) ?? defaultSegment;
+  const activeSegment = useMemo(
+    () =>
+      segments.find((segment) => segment.id === hoveredId) ?? defaultSegment,
+    [segments, hoveredId, defaultSegment],
+  );
 
-  const slices = segments.reduce<
-    Array<{
-      segment: DataConfidenceSegment;
-      dashLength: number;
-      offset: number;
-    }>
-  >((acc, segment) => {
-    const previousTotal =
-      acc.length > 0
-        ? acc[acc.length - 1].offset + acc[acc.length - 1].dashLength
-        : 0;
-    const clampedPct = Math.max(0, Math.min(100, segment.percentage));
-    const dashLength = (clampedPct / 100) * CIRCUMFERENCE;
+  const slices = useMemo(
+    () =>
+      segments.reduce<
+        Array<{
+          segment: DataConfidenceSegment;
+          resolvedColor: string;
+          dashLength: number;
+          offset: number;
+        }>
+      >((acc, segment) => {
+        const previousTotal =
+          acc.length > 0
+            ? acc[acc.length - 1].offset + acc[acc.length - 1].dashLength
+            : 0;
+        const clampedPct = Math.max(0, Math.min(100, segment.percentage));
+        const dashLength = (clampedPct / 100) * CIRCUMFERENCE;
 
-    acc.push({
-      segment,
-      dashLength,
-      offset: previousTotal,
-    });
-    return acc;
+        acc.push({
+          segment,
+          resolvedColor: resolveSegmentColor(segment),
+          dashLength,
+          offset: previousTotal,
+        });
+        return acc;
+      }, []),
+    [segments],
+  );
+
+  const handleSegmentActivate = useCallback(
+    (
+      event:
+        | MouseEvent<SVGElement | HTMLButtonElement>
+        | FocusEvent<SVGElement | HTMLButtonElement>,
+    ) => {
+      const id = event.currentTarget.dataset.segmentId as
+        | DataConfidenceSegmentId
+        | undefined;
+      if (id) {
+        setHoveredId(id);
+      }
+    },
+    [],
+  );
+
+  const handleSegmentDeactivate = useCallback(() => {
+    setHoveredId(null);
   }, []);
+
+  const handleSegmentToggle = useCallback(
+    (event: MouseEvent<HTMLButtonElement>) => {
+      const id = event.currentTarget.dataset.segmentId as
+        | DataConfidenceSegmentId
+        | undefined;
+      if (id) {
+        setHoveredId((prev) => (prev === id ? null : id));
+      }
+    },
+    [],
+  );
+
+  const handleCircleKeyDown = useCallback(
+    (event: KeyboardEvent<SVGCircleElement>) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        const id = event.currentTarget.dataset.segmentId as
+          | DataConfidenceSegmentId
+          | undefined;
+        if (id) {
+          setHoveredId((prev) => (prev === id ? null : id));
+        }
+      }
+    },
+    [],
+  );
 
   return (
     <Card accentColor="primary" className={className}>
@@ -93,18 +176,19 @@ export function DataConfidenceMixCard({
             />
 
             <g transform="rotate(-90 90 90)">
-              {slices.map(({ segment, dashLength, offset }) => {
+              {slices.map(({ segment, resolvedColor, dashLength, offset }) => {
                 const isActive = hoveredId === segment.id;
                 const isDimmed = hoveredId !== null && !isActive;
 
                 return (
                   <circle
                     key={segment.id}
+                    data-segment-id={segment.id}
                     cx={90}
                     cy={90}
                     r={RADIUS}
                     fill="none"
-                    stroke={segment.color}
+                    stroke={resolvedColor}
                     strokeWidth={isActive ? 21 : 18}
                     strokeDasharray={`${dashLength} ${CIRCUMFERENCE}`}
                     strokeDashoffset={-offset}
@@ -116,18 +200,11 @@ export function DataConfidenceMixCard({
                         ? `, ${segment.elementCount} elements`
                         : ""
                     }`}
-                    onMouseEnter={() => setHoveredId(segment.id)}
-                    onMouseLeave={() => setHoveredId(null)}
-                    onFocus={() => setHoveredId(segment.id)}
-                    onBlur={() => setHoveredId(null)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        setHoveredId((prev) =>
-                          prev === segment.id ? null : segment.id,
-                        );
-                      }
-                    }}
+                    onMouseEnter={handleSegmentActivate}
+                    onMouseLeave={handleSegmentDeactivate}
+                    onFocus={handleSegmentActivate}
+                    onBlur={handleSegmentDeactivate}
+                    onKeyDown={handleCircleKeyDown}
                     className={[
                       "cursor-pointer transition-all duration-200 focus:outline-none",
                       isDimmed ? "opacity-45" : "opacity-100",
@@ -154,22 +231,19 @@ export function DataConfidenceMixCard({
         </div>
 
         <ul className="w-full space-y-2" aria-label="Data confidence legend">
-          {segments.map((segment) => {
+          {slices.map(({ segment, resolvedColor }) => {
             const isActive = hoveredId === segment.id;
 
             return (
               <li key={segment.id}>
                 <button
                   type="button"
-                  onMouseEnter={() => setHoveredId(segment.id)}
-                  onMouseLeave={() => setHoveredId(null)}
-                  onFocus={() => setHoveredId(segment.id)}
-                  onBlur={() => setHoveredId(null)}
-                  onClick={() =>
-                    setHoveredId((prev) =>
-                      prev === segment.id ? null : segment.id,
-                    )
-                  }
+                  data-segment-id={segment.id}
+                  onMouseEnter={handleSegmentActivate}
+                  onMouseLeave={handleSegmentDeactivate}
+                  onFocus={handleSegmentActivate}
+                  onBlur={handleSegmentDeactivate}
+                  onClick={handleSegmentToggle}
                   className={[
                     "w-full flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]",
@@ -181,7 +255,7 @@ export function DataConfidenceMixCard({
                   <span className="flex items-center gap-2.5 min-w-0">
                     <span
                       className="h-2.5 w-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: segment.color }}
+                      style={{ backgroundColor: resolvedColor }}
                       aria-hidden="true"
                     />
                     <span className="text-xs sm:text-sm font-medium text-[#0F172A] tabular-nums truncate">

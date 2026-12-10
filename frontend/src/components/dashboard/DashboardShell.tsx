@@ -2,9 +2,10 @@
 
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Menu } from "lucide-react";
+import { LogIn, Menu, SlidersHorizontal, UserCheck } from "lucide-react";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
-import { useAcadIQControlState } from "@/lib/admin/controlStore";
+import { useDashboardShellMeta } from "@/lib/admin/controlStore";
+import { useSupabaseAuthStatus } from "@/lib/supabase/client";
 
 export interface DashboardShellProps {
   activeModuleId: number;
@@ -28,14 +29,11 @@ export function DashboardShell({
   children,
 }: DashboardShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { state, hasPersistedOverrides } = useAcadIQControlState();
-
-  const effectiveInstitutionName = hasPersistedOverrides
-    ? state.overview.institutionName
-    : institutionName;
-  const effectiveDataLayerStatus = hasPersistedOverrides
-    ? state.overview.dataLayerStatus
-    : dataLayerStatus;
+  const {
+    institutionName: effectiveInstitutionName,
+    dataLayerStatus: effectiveDataLayerStatus,
+  } = useDashboardShellMeta(institutionName, dataLayerStatus);
+  const { email: authEmail } = useSupabaseAuthStatus();
 
   const code =
     activeModuleId <= 0
@@ -66,7 +64,7 @@ export function DashboardShell({
               aria-label="Open navigation menu"
               aria-expanded={mobileOpen}
               aria-controls="mobile-sidebar-drawer"
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-white transition-colors hover:bg-white/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
             >
               <Menu className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -87,7 +85,7 @@ export function DashboardShell({
             </Link>
           </div>
 
-          <span className="shrink-0 rounded border border-white/20 bg-white/12 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-white">
+          <span className="shrink-0 rounded border border-white/20 bg-white/10 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-white">
             {code}
           </span>
         </div>
@@ -114,22 +112,52 @@ export function DashboardShell({
               </p>
             </div>
 
-            <div className="flex shrink-0 flex-col items-start gap-1.5 lg:items-end lg:text-right">
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/15 px-3 py-1 text-xs font-semibold text-[#011F7B]">
-                <span
-                  aria-hidden="true"
-                  className="h-2 w-2 rounded-full bg-[#FFBA09]"
-                />
-                {effectiveDataLayerStatus}
-              </span>
+            <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end lg:text-right">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-2 rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/15 px-3 py-1 text-xs font-semibold text-[#011F7B]">
+                  <span
+                    aria-hidden="true"
+                    className="h-2 w-2 rounded-full bg-[#FFBA09]"
+                  />
+                  {effectiveDataLayerStatus}
+                </span>
 
-              <p className="text-xs font-semibold text-[#0F172A]">
-                {effectiveInstitutionName}
-              </p>
+                {activeModuleId > 0 && (
+                  <Link
+                    href="/dashboard/admin"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1 text-xs font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                  >
+                    <SlidersHorizontal className="h-3 w-3 text-[#154CB3]" aria-hidden="true" />
+                    Control Center
+                  </Link>
+                )}
 
-              <p className="text-xs text-[#64748B]">
-                Institutional Intelligence Platform — {briefLabel}
-              </p>
+                <Link
+                  href="/login"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#154CB3]/25 bg-[#FFFFFF] px-3 py-1 text-xs font-semibold text-[#154CB3] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                >
+                  {authEmail ? (
+                    <>
+                      <UserCheck className="h-3 w-3" aria-hidden="true" />
+                      <span className="max-w-[160px] truncate">{authEmail}</span>
+                    </>
+                  ) : (
+                    <>
+                      <LogIn className="h-3 w-3" aria-hidden="true" />
+                      Sign In
+                    </>
+                  )}
+                </Link>
+              </div>
+
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold text-[#0F172A]">
+                  {effectiveInstitutionName}
+                </p>
+                <p className="text-xs text-[#64748B]">
+                  Institutional Intelligence Platform — {briefLabel}
+                </p>
+              </div>
             </div>
           </div>
         </header>

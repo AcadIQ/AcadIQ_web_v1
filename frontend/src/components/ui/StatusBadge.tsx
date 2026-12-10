@@ -42,13 +42,13 @@ const TONE_STYLES: Record<BadgeTone, ToneStyle> = {
   },
   at_risk: {
     defaultLabel: "At Risk",
-    pillClasses: "bg-rose-50 text-rose-800 border-rose-200",
-    dotClass: "bg-rose-600",
+    pillClasses: "bg-red-50 text-red-700 border-red-200",
+    dotClass: "bg-red-600",
   },
   declining: {
     defaultLabel: "Declining",
-    pillClasses: "bg-rose-50 text-rose-800 border-rose-200",
-    dotClass: "bg-rose-600",
+    pillClasses: "bg-red-50 text-red-700 border-red-200",
+    dotClass: "bg-red-600",
   },
   stable: {
     defaultLabel: "Stable",

@@ -33,6 +33,7 @@
   --color-text-primary: var(--foreground);
   --color-text-muted: var(--text-muted);
   --color-border: var(--border-subtle);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.04);
   --font-sans: var(--font-sans-brand);
   --font-mono: var(--font-mono-brand);
 }

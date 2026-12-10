@@ -1,5 +1,6 @@
 "use client";
 
+import { memo, useMemo } from "react";
 import { Activity, Building2, RefreshCw } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { StatusBadge, type BadgeTone } from "@/components/ui/StatusBadge";
@@ -37,32 +38,38 @@ const CONNECTOR_BADGE: Record<
   attention: { tone: "watch", label: "Attention" },
 };
 
+const SHORT_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+  timeZone: "UTC",
+});
+
 function formatShortTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return `${new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    timeZone: "UTC",
-  }).format(date)} UTC`;
+  return `${SHORT_TIME_FORMATTER.format(date)} UTC`;
 }
 
 /**
  * Institutional metadata, reporting cycle, data layer status,
  * 7-channel connectors, and recent audit activity controls.
  */
-export function SystemCycleTab({
+export const SystemCycleTab = memo(function SystemCycleTab({
   state,
   onUpdateProfile,
   onToggleAutoDerive,
   onSyncConnector,
   onToggleConnectorAutoSync,
 }: SystemCycleTabProps) {
+  const connectedCount = useMemo(
+    () => state.connectors.filter((c) => c.status === "connected").length,
+    [state.connectors],
+  );
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
       <div className="lg:col-span-5 flex flex-col gap-6">
@@ -162,7 +169,7 @@ export function SystemCycleTab({
               />
             </div>
 
-            <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3.5 flex items-start justify-between gap-3">
+            <div className="border-t border-[#E2E8F0] pt-4 flex items-start justify-between gap-3">
               <div>
                 <div className="text-sm font-semibold text-[#0F172A]">
                   Auto-derive Executive KPIs
@@ -231,8 +238,7 @@ export function SystemCycleTab({
               </p>
             </div>
             <span className="inline-flex items-center rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/18 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F172A] tabular-nums">
-              {state.connectors.filter((c) => c.status === "connected").length}{" "}
-              / {state.connectors.length} connected
+              {connectedCount} / {state.connectors.length} connected
             </span>
           </div>
 
@@ -296,4 +302,4 @@ export function SystemCycleTab({
       </div>
     </div>
   );
-}
+});
