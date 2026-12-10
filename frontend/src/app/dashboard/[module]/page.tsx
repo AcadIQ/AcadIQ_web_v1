@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
+import { AccreditationQualityView } from "@/components/dashboard/accreditation/AccreditationQualityView";
 import { ModuleWorkspaceView } from "@/components/dashboard/ModuleWorkspaceView";
 import { PLATFORMS_MODULES, getModuleBySlug } from "@/data/modulesRegistry";
 
@@ -39,14 +40,24 @@ export default async function ModulePreviewPage({
     notFound();
   }
 
+  const isAccreditationQuality = mod.slug === "accreditation-quality";
+  const moduleEyebrow = isAccreditationQuality ? "ACCREDITATION" : mod.eyebrow;
+  const subtitle = isAccreditationQuality
+    ? "Multi-framework accreditation management — NAAC, NBA, IQAC, SSR, AQAR and IIQA, organised by criterion, evidence and gap"
+    : mod.subtitle;
+
   return (
     <DashboardShell
       activeModuleId={mod.id}
-      moduleEyebrow={mod.eyebrow}
+      moduleEyebrow={moduleEyebrow}
       title={mod.title}
-      subtitle={mod.subtitle}
+      subtitle={subtitle}
     >
-      <ModuleWorkspaceView moduleEntry={mod} />
+      {isAccreditationQuality ? (
+        <AccreditationQualityView />
+      ) : (
+        <ModuleWorkspaceView moduleEntry={mod} />
+      )}
     </DashboardShell>
   );
 }

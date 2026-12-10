@@ -45,7 +45,7 @@ export function DashboardShell({
       : effectiveInstitutionName;
 
   return (
-    <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
+    <div className="min-h-screen flex bg-[#F8FAFC] bg-[radial-gradient(ellipse_at_top_right,_rgba(21,76,179,0.05),_transparent_55%),radial-gradient(ellipse_at_bottom_left,_rgba(255,186,9,0.04),_transparent_50%)] text-[#0F172A]">
       <SidebarNav
         activeModuleId={activeModuleId}
         institutionName={sidebarInstitutionName}
@@ -56,7 +56,7 @@ export function DashboardShell({
 
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Mobile Top Bar */}
-        <div className="lg:hidden sticky top-0 z-30 flex items-center justify-between gap-3 bg-[#011F7B] text-white px-4 py-3 border-b border-white/15">
+        <div className="lg:hidden sticky top-0 z-30 flex items-center justify-between gap-3 bg-[#011F7B]/95 backdrop-blur-md text-white px-4 py-3 border-b border-white/15">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
@@ -91,11 +91,11 @@ export function DashboardShell({
         </div>
 
         {/* Top Context Header */}
-        <header className="bg-[#FFFFFF] border-b border-[#E2E8F0] px-4 sm:px-6 lg:px-8 py-5">
+        <header className="bg-white/75 backdrop-blur-md border-b border-[#E2E8F0] shadow-[0_8px_28px_rgba(1,31,123,0.04)] px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
           <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2.5">
-                <span className="inline-flex items-center rounded bg-[#011F7B] px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-white">
+                <span className="inline-flex items-center rounded-lg bg-[#011F7B] px-2.5 py-0.5 font-mono text-xs font-semibold tabular-nums text-white shadow-[0_6px_14px_rgba(1,31,123,0.14),inset_0_1px_2px_rgba(255,255,255,0.28)]">
                   {code}
                 </span>
                 <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#154CB3]">
@@ -114,7 +114,7 @@ export function DashboardShell({
 
             <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end lg:text-right">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-2 rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/15 px-3 py-1 text-xs font-semibold text-[#011F7B]">
+                <span className="inline-flex items-center gap-2 rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/18 px-3.5 py-1.5 text-xs font-semibold text-[#011F7B] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)]">
                   <span
                     aria-hidden="true"
                     className="h-2 w-2 rounded-full bg-[#FFBA09]"
@@ -125,7 +125,7 @@ export function DashboardShell({
                 {activeModuleId > 0 && (
                   <Link
                     href="/dashboard/admin"
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1 text-xs font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-[#011F7B] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)] transition-all hover:-translate-y-0.5 hover:border-[#154CB3]/40 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
                   >
                     <SlidersHorizontal className="h-3 w-3 text-[#154CB3]" aria-hidden="true" />
                     Control Center
@@ -134,7 +134,7 @@ export function DashboardShell({
 
                 <Link
                   href="/login"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#154CB3]/25 bg-[#FFFFFF] px-3 py-1 text-xs font-semibold text-[#154CB3] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#154CB3]/25 bg-[#FFFFFF] px-3.5 py-1.5 text-xs font-semibold text-[#154CB3] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)] transition-all hover:-translate-y-0.5 hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
                 >
                   {authEmail ? (
                     <>
@@ -163,12 +163,12 @@ export function DashboardShell({
         </header>
 
         {/* Main Content Area */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 max-w-[1440px] w-full mx-auto">
           {children}
         </main>
 
         {/* Bottom Platform Footer */}
-        <footer className="mt-auto border-t border-[#E2E8F0] bg-[#FFFFFF] px-4 sm:px-6 lg:px-8 py-3.5">
+        <footer className="mt-auto border-t border-[#E2E8F0] bg-white/75 backdrop-blur-md px-4 sm:px-6 lg:px-8 py-4">
           <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 text-xs text-[#64748B]">
             <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#64748B]">
               INSTITUTIONAL INTELLIGENCE PLATFORM

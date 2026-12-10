@@ -9,11 +9,13 @@ import {
   type MouseEvent,
 } from "react";
 import { PieChart } from "lucide-react";
-import { Card } from "@/components/ui/Card";
 import type {
   DataConfidenceSegment,
   DataConfidenceSegmentId,
 } from "@/types/institutional";
+
+const CLAY_SHADOW =
+  "shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)]";
 
 export interface DataConfidenceMixCardProps {
   segments: DataConfidenceSegment[];
@@ -140,10 +142,20 @@ export function DataConfidenceMixCard({
   );
 
   return (
-    <Card accentColor="primary" className={className}>
-      <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-start gap-2.5">
+    <section
+      aria-label="Data confidence mix"
+      className={[
+        "bg-white/75 backdrop-blur-md border border-white/80 rounded-xl shadow-[0_8px_28px_rgba(1,31,123,0.06)] overflow-hidden flex flex-col",
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    >
+      <div className="h-[3px] w-full bg-[#011F7B]" aria-hidden="true" />
+
+      <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-start gap-3">
         <span
-          className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#154CB3]/15 bg-[#154CB3]/8 text-[#154CB3]"
+          className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#154CB3]/20 bg-[#154CB3]/10 text-[#011F7B] ${CLAY_SHADOW}`}
           aria-hidden="true"
         >
           <PieChart className="h-4 w-4" />
@@ -220,7 +232,7 @@ export function DataConfidenceMixCard({
               className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6"
               aria-live="polite"
             >
-              <span className="text-3xl font-bold tracking-tight text-[#011F7B] tabular-nums leading-none">
+              <span className="font-mono text-3xl font-bold tracking-tight text-[#011F7B] tabular-nums leading-none">
                 {activeSegment.percentage}%
               </span>
               <span className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748B]">
@@ -245,11 +257,11 @@ export function DataConfidenceMixCard({
                   onBlur={handleSegmentDeactivate}
                   onClick={handleSegmentToggle}
                   className={[
-                    "w-full flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                    "w-full flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]",
                     isActive
-                      ? "bg-[#154CB3]/[0.05] border-[#154CB3] shadow-2xs"
-                      : "bg-[#FFFFFF] border-[#E2E8F0] hover:bg-[#F8FAFC]",
+                      ? `bg-[#154CB3]/[0.06] border-[#154CB3] ${CLAY_SHADOW}`
+                      : "bg-[#FFFFFF]/80 border-[#E2E8F0] hover:bg-[#F8FAFC]",
                   ].join(" ")}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
@@ -264,7 +276,7 @@ export function DataConfidenceMixCard({
                   </span>
 
                   {segment.elementCount !== undefined && (
-                    <span className="text-xs font-medium text-[#64748B] tabular-nums shrink-0">
+                    <span className="font-mono text-xs font-medium text-[#64748B] tabular-nums shrink-0">
                       {segment.elementCount} elements
                     </span>
                   )}
@@ -274,7 +286,7 @@ export function DataConfidenceMixCard({
           })}
         </ul>
       </div>
-    </Card>
+    </section>
   );
 }
 

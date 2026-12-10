@@ -8,7 +8,6 @@ import {
   RefreshCw,
   Send,
 } from "lucide-react";
-import { Card } from "@/components/ui/Card";
 import {
   createSubmission,
   getSubmissions,
@@ -17,6 +16,9 @@ import {
   type SubmissionsMode,
 } from "@/lib/api/submissions";
 import { getSupabaseAccessToken } from "@/lib/supabase/client";
+
+const CLAY_SHADOW =
+  "shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)]";
 
 const FRAMEWORK_OPTIONS: { code: string; label: string }[] = [
   { code: "NAAC", label: "NAAC" },
@@ -164,11 +166,21 @@ export function DataSubmissionPanel({ className }: DataSubmissionPanelProps) {
   };
 
   return (
-    <Card accentColor="primary" className={className}>
+    <section
+      aria-label="Institutional data submission"
+      className={[
+        "bg-white/75 backdrop-blur-md border border-white/80 rounded-xl shadow-[0_8px_28px_rgba(1,31,123,0.06)] overflow-hidden flex flex-col",
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    >
+      <div className="h-[3px] w-full bg-[#011F7B]" aria-hidden="true" />
+
       <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-start gap-2.5">
+        <div className="flex items-start gap-3">
           <span
-            className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#154CB3]/15 bg-[#154CB3]/8 text-[#154CB3]"
+            className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#154CB3]/20 bg-[#154CB3]/10 text-[#011F7B] ${CLAY_SHADOW}`}
             aria-hidden="true"
           >
             <FilePlus2 className="h-4 w-4" />
@@ -186,10 +198,10 @@ export function DataSubmissionPanel({ className }: DataSubmissionPanelProps) {
 
         <div className="flex items-center gap-2">
           <span
-            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${CLAY_SHADOW} ${
               mode === "live"
                 ? "border-[#154CB3]/25 bg-[#154CB3]/10 text-[#011F7B]"
-                : "border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]"
+                : "border-[#E2E8F0] bg-[#FFFFFF] text-[#64748B]"
             }`}
           >
             {mode === "live" ? "API Synced" : "Local Preview"}
@@ -199,7 +211,7 @@ export function DataSubmissionPanel({ className }: DataSubmissionPanelProps) {
             type="button"
             onClick={loadSubmissions}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-2.5 py-1 text-xs font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3] hover:bg-[#F8FAFC] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#FFFFFF]/90 px-3 py-1 text-xs font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3] hover:bg-[#F8FAFC] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
           >
             <RefreshCw className="h-3 w-3" aria-hidden="true" />
             Refresh
@@ -212,7 +224,7 @@ export function DataSubmissionPanel({ className }: DataSubmissionPanelProps) {
         <form
           onSubmit={handleSubmit}
           aria-label="Submit institutional data form"
-          className="xl:col-span-5 space-y-3.5 rounded-lg bg-[#F8FAFC] p-4"
+          className="xl:col-span-5 space-y-3.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/90 p-4"
         >
           {errorMessage && (
             <div
@@ -382,7 +394,7 @@ export function DataSubmissionPanel({ className }: DataSubmissionPanelProps) {
           <button
             type="submit"
             disabled={submitting}
-            className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#011F7B] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#154CB3] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+            className={`w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#011F7B] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#154CB3] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09] ${CLAY_SHADOW}`}
           >
             <Send className="h-3.5 w-3.5 text-[#FFBA09]" aria-hidden="true" />
             {submitting ? "Submitting Record..." : "Submit Institutional Data"}
@@ -395,41 +407,43 @@ export function DataSubmissionPanel({ className }: DataSubmissionPanelProps) {
             <h3 className="text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]">
               Submitted Institutional Records
             </h3>
-            <span className="inline-flex items-center rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#011F7B] tabular-nums">
+            <span
+              className={`inline-flex items-center rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/18 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#011F7B] tabular-nums ${CLAY_SHADOW}`}
+            >
               {submissions.length} records
             </span>
           </div>
 
           {loading ? (
-            <div className="border-t border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-8 text-center text-xs text-[#64748B]">
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/80 px-4 py-8 text-center text-xs text-[#64748B]">
               Loading institutional submissions...
             </div>
           ) : submissions.length === 0 ? (
-            <div className="border-t border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-8 text-center text-xs text-[#64748B]">
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/80 px-4 py-8 text-center text-xs text-[#64748B]">
               No institutional data records submitted yet. Use the form to add
               your first record.
             </div>
           ) : (
             <ul
               aria-label="Submitted institutional data records"
-              className="divide-y divide-[#E2E8F0] border-t border-b border-[#E2E8F0] bg-[#FFFFFF]"
+              className="divide-y divide-[#E2E8F0] rounded-xl border border-[#E2E8F0] bg-[#FFFFFF]/85 overflow-hidden"
             >
               {submissions.map((item) => {
                 const statusStyle = STATUS_STYLE_MAP[item.status];
                 return (
                   <li
                     key={item.id}
-                    className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                    className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3 transition-colors hover:bg-[#F8FAFC]/70"
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center rounded border border-[#154CB3]/25 bg-[#154CB3]/8 px-2 py-0.5 text-[11px] font-semibold text-[#011F7B]">
+                        <span className="inline-flex items-center rounded-full border border-[#154CB3]/25 bg-[#154CB3]/8 px-2.5 py-0.5 text-[11px] font-semibold text-[#011F7B]">
                           {item.framework}
                         </span>
-                        <span className="font-mono text-[11px] font-semibold text-[#154CB3]">
+                        <span className="font-mono text-[11px] font-semibold text-[#154CB3] tabular-nums">
                           {item.elementCode}
                         </span>
-                        <span className="text-[11px] text-[#64748B]">
+                        <span className="font-mono text-[11px] text-[#64748B] tabular-nums">
                           {item.reportingPeriod}
                         </span>
                       </div>
@@ -453,7 +467,7 @@ export function DataSubmissionPanel({ className }: DataSubmissionPanelProps) {
                         </span>
                       </div>
                       <span
-                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusStyle.classes}`}
+                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusStyle.classes} ${CLAY_SHADOW}`}
                       >
                         {statusStyle.label}
                       </span>
@@ -465,7 +479,7 @@ export function DataSubmissionPanel({ className }: DataSubmissionPanelProps) {
           )}
         </div>
       </div>
-    </Card>
+    </section>
   );
 }
 

@@ -41,6 +41,12 @@ function formatUpdatedTimestamp(isoString: string): string {
   return `${UPDATED_TIMESTAMP_FORMATTER.format(date)} UTC`;
 }
 
+const CLAY_SHADOW =
+  "shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)]";
+
+const GLASS_SURFACE =
+  "bg-white/75 backdrop-blur-md border border-white/80 rounded-xl shadow-[0_8px_28px_rgba(1,31,123,0.06)]";
+
 /**
  * Module 01 Institutional Overview composite layout assembling the KPI summary
  * strip, framework readiness posture, key observations, and data confidence mix.
@@ -92,7 +98,7 @@ export function InstitutionalOverviewView({
       {(apiStatus === "unauthorized" || apiStatus === "forbidden") && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FFBA09]/65 bg-[#FFBA09]/15 px-4 py-2.5 text-xs font-medium text-[#0F172A]"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FFBA09]/65 bg-[#FFBA09]/15 backdrop-blur-md px-4 py-2.5 text-xs font-medium text-[#0F172A] shadow-[0_8px_28px_rgba(1,31,123,0.06)]"
         >
           <span>
             {apiStatus === "unauthorized"
@@ -107,12 +113,16 @@ export function InstitutionalOverviewView({
           </Link>
         </div>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-3 text-xs text-[#64748B] shadow-card">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs text-[#64748B] ${GLASS_SURFACE}`}
+      >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
           <span className="font-semibold text-[#0F172A]">
             {liveData.institutionName}
           </span>
-          <span className="inline-flex items-center rounded-md border border-[#154CB3]/20 bg-[#011F7B]/6 px-2 py-0.5 font-semibold text-[#011F7B] tabular-nums">
+          <span
+            className={`inline-flex items-center rounded-full border border-[#154CB3]/20 bg-[#011F7B]/6 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#011F7B] tabular-nums ${CLAY_SHADOW}`}
+          >
             {liveData.reportingCycle}
           </span>
           <span className="inline-flex items-center gap-1.5 font-medium text-[#011F7B]">
@@ -125,7 +135,7 @@ export function InstitutionalOverviewView({
           <span aria-hidden="true" className="hidden sm:inline text-[#E2E8F0]">
             |
           </span>
-          <span className="inline-flex items-center gap-1.5 tabular-nums text-[#64748B]">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums text-[#64748B]">
             <Clock className="h-3.5 w-3.5 text-[#154CB3]" aria-hidden="true" />
             Last synced {formatUpdatedTimestamp(liveData.lastUpdated)}
           </span>
@@ -134,14 +144,14 @@ export function InstitutionalOverviewView({
         <div className="flex flex-wrap items-center gap-2">
           <Link
             href="/dashboard/report-factory"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#154CB3]/30 bg-[#FFFFFF] px-3 py-1.5 text-xs font-semibold text-[#154CB3] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#FFFFFF]/90 px-3.5 py-1.5 text-xs font-semibold text-[#154CB3] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
           >
             <FileCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
             Report Factory
           </Link>
           <Link
             href="/dashboard/accreditation-quality"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#FFBA09] px-3 py-1.5 text-xs font-bold text-[#011F7B] shadow-xs transition-colors hover:bg-[#FFBA09]/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#011F7B]"
+            className={`inline-flex items-center gap-1.5 rounded-full bg-[#FFBA09] px-3.5 py-1.5 text-xs font-bold text-[#011F7B] transition-colors hover:bg-[#FFBA09]/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#011F7B] ${CLAY_SHADOW}`}
           >
             Review Open Gaps
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />

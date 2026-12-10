@@ -330,17 +330,26 @@ export function AuthPortalView() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
+    <div className="relative min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] antialiased overflow-x-hidden">
+      {/* Subtle Ambient Canvas Glow for Glassmorphism Depth */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 overflow-hidden"
+      >
+        <div className="absolute -top-32 left-1/2 h-[420px] w-[680px] -translate-x-1/2 rounded-full bg-[#154CB3]/[0.05] blur-3xl" />
+        <div className="absolute bottom-0 right-1/4 h-[320px] w-[420px] rounded-full bg-[#FFBA09]/[0.06] blur-3xl" />
+      </div>
+
       {/* Brand Top Header */}
-      <header className="bg-[#011F7B] text-white border-b border-white/15 px-4 sm:px-6 py-4">
+      <header className="sticky top-0 z-20 bg-[#011F7B]/95 backdrop-blur-md text-white border-b border-white/15 px-4 sm:px-6 py-3.5">
         <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4">
           <Link
             href="/"
-            className="flex items-center gap-3 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+            className="flex items-center gap-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
           >
             <span
               aria-hidden="true"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[#FFBA09] text-sm font-bold tracking-tight text-[#011F7B]"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FFBA09] text-sm font-bold tracking-tight text-[#011F7B] shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.85)]"
             >
               II
             </span>
@@ -348,13 +357,13 @@ export function AuthPortalView() {
               <span className="text-sm font-bold tracking-tight text-white leading-tight">
                 AcadIQ
               </span>
-              <span className="text-xs font-semibold uppercase tracking-[0.06em] text-[#FFBA09]">
+              <span className="text-[11px] font-mono font-semibold uppercase tracking-[0.08em] text-[#FFBA09]">
                 Institutional Intelligence
               </span>
             </span>
           </Link>
 
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold text-white">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 backdrop-blur-sm px-3.5 py-1 text-xs font-semibold text-white">
             <ShieldCheck
               className="h-3.5 w-3.5 text-[#FFBA09]"
               aria-hidden="true"
@@ -365,18 +374,21 @@ export function AuthPortalView() {
       </header>
 
       {/* Main Auth Surface */}
-      <main className="flex-1 flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-lg space-y-5">
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] shadow-sm overflow-hidden">
-            <div className="h-[3px] w-full bg-[#011F7B]" aria-hidden="true" />
+      <main className="relative z-10 flex-1 flex items-center justify-center px-4 sm:px-6 py-12">
+        <div className="w-full max-w-lg space-y-6">
+          <div className="rounded-2xl bg-white/75 backdrop-blur-md border border-white/80 shadow-[0_8px_28px_rgba(1,31,123,0.06)] ring-1 ring-[#E2E8F0]/80 overflow-hidden">
+            <div
+              className="h-[3px] w-full bg-gradient-to-r from-[#011F7B] via-[#154CB3] to-[#FFBA09]"
+              aria-hidden="true"
+            />
 
             {/* Portal Header */}
-            <div className="px-6 pt-6 pb-5 border-b border-[#E2E8F0]">
+            <div className="px-6 sm:px-7 pt-6 pb-5 border-b border-[#E2E8F0]">
               <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-3">
                   <span
                     aria-hidden="true"
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#154CB3]/20 bg-[#154CB3]/10 text-[#154CB3]"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white bg-[#F8FAFC] text-[#154CB3] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)]"
                   >
                     {activeTab === "signin" ? (
                       <Lock className="h-4 w-4" />
@@ -388,32 +400,32 @@ export function AuthPortalView() {
                     <h1 className="text-lg font-bold tracking-tight text-[#0F172A]">
                       AcadIQ Institutional Access
                     </h1>
-                    <p className="text-xs text-[#64748B]">
+                    <p className="text-xs text-[#64748B] mt-0.5">
                       Sign in or register with your institutional credentials
                     </p>
                   </div>
                 </div>
-                <span className="inline-flex items-center rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/15 px-2.5 py-0.5 text-xs font-semibold text-[#011F7B]">
+                <span className="inline-flex shrink-0 items-center rounded-full border border-[#FFBA09]/50 bg-[#FFBA09]/15 px-3 py-1 font-mono text-[11px] font-semibold text-[#011F7B] tabular-nums shadow-[0_6px_14px_rgba(1,31,123,0.06),inset_0_2px_4px_rgba(255,255,255,0.85)]">
                   Credentials Only
                 </span>
               </div>
 
               {/* Sign In / Sign Up Tabs */}
               {!activeEmail && (
-              <div
-                role="tablist"
-                aria-label="Authentication mode"
-                className="mt-4 grid grid-cols-2 gap-1.5 rounded-lg bg-[#F8FAFC] p-1"
-              >
+                <div
+                  role="tablist"
+                  aria-label="Authentication mode"
+                  className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/90 p-1.5"
+                >
                   <button
                     type="button"
                     role="tab"
                     aria-selected={activeTab === "signin"}
                     onClick={() => handleTabSwitch("signin")}
-                    className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
+                    className={`rounded-lg px-3 py-2 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
                       activeTab === "signin"
-                        ? "bg-[#011F7B] text-white shadow-xs"
-                        : "text-[#64748B] hover:text-[#011F7B]"
+                        ? "bg-[#011F7B] text-white shadow-[0_6px_14px_rgba(1,31,123,0.16),inset_0_2px_4px_rgba(255,255,255,0.2)]"
+                        : "text-[#64748B] hover:text-[#011F7B] hover:bg-white/60"
                     }`}
                   >
                     Sign In
@@ -423,10 +435,10 @@ export function AuthPortalView() {
                     role="tab"
                     aria-selected={activeTab === "signup"}
                     onClick={() => handleTabSwitch("signup")}
-                    className={`rounded-md px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
+                    className={`rounded-lg px-3 py-2 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
                       activeTab === "signup"
-                        ? "bg-[#011F7B] text-white shadow-xs"
-                        : "text-[#64748B] hover:text-[#011F7B]"
+                        ? "bg-[#011F7B] text-white shadow-[0_6px_14px_rgba(1,31,123,0.16),inset_0_2px_4px_rgba(255,255,255,0.2)]"
+                        : "text-[#64748B] hover:text-[#011F7B] hover:bg-white/60"
                     }`}
                   >
                     Sign Up
@@ -435,11 +447,11 @@ export function AuthPortalView() {
               )}
             </div>
 
-            <div className="p-6 space-y-5">
+            <div className="p-6 sm:p-7 space-y-5">
               {!configured && (
                 <div
                   role="status"
-                  className="border-l-[3px] border-[#FFBA09] bg-[#F8FAFC] pl-3.5 pr-3 py-3 text-xs text-[#0F172A] space-y-2"
+                  className="rounded-xl border border-[#E2E8F0] border-l-[3px] border-l-[#FFBA09] bg-white/70 backdrop-blur-sm pl-4 pr-3.5 py-3.5 text-xs text-[#0F172A] space-y-2.5 shadow-[0_4px_16px_rgba(1,31,123,0.04)]"
                 >
                   <div className="flex items-center gap-2 font-semibold text-[#011F7B]">
                     <AlertCircle
@@ -450,23 +462,23 @@ export function AuthPortalView() {
                   </div>
                   <p className="text-[#0F172A] leading-relaxed">
                     Set{" "}
-                    <code className="rounded bg-[#FFFFFF] px-1.5 py-0.5 font-mono text-xs text-[#011F7B]">
+                    <code className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-mono text-[11px] text-[#011F7B]">
                       NEXT_PUBLIC_SUPABASE_URL
                     </code>{" "}
                     and{" "}
-                    <code className="rounded bg-[#FFFFFF] px-1.5 py-0.5 font-mono text-xs text-[#011F7B]">
+                    <code className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-mono text-[11px] text-[#011F7B]">
                       NEXT_PUBLIC_SUPABASE_ANON_KEY
                     </code>{" "}
                     in{" "}
-                    <code className="font-mono text-xs">
+                    <code className="font-mono text-[11px] text-[#64748B]">
                       frontend/.env.local
                     </code>{" "}
                     to enable live authentication.
                   </p>
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
                     <Link
                       href="/dashboard"
-                      className="inline-flex items-center gap-1.5 rounded-md border border-[#154CB3]/30 bg-[#FFFFFF] px-2.5 py-1 text-xs font-semibold text-[#154CB3] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/5"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-1 text-xs font-semibold text-[#154CB3] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)] transition-all hover:border-[#154CB3]/50 hover:text-[#011F7B]"
                     >
                       Open Overview Preview
                       <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -481,7 +493,7 @@ export function AuthPortalView() {
               {errorMessage && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 border-l-[3px] border-red-500 bg-red-50 pl-3.5 pr-3 py-2.5 text-xs font-medium text-red-700"
+                  className="flex items-start gap-2.5 rounded-xl border border-red-200 border-l-[3px] border-l-red-500 bg-red-50/90 pl-3.5 pr-3 py-3 text-xs font-medium text-red-700"
                 >
                   <ShieldAlert
                     className="mt-0.5 h-4 w-4 shrink-0"
@@ -494,7 +506,7 @@ export function AuthPortalView() {
               {statusMessage && (
                 <div
                   role="status"
-                  className="flex items-start gap-2.5 border-l-[3px] border-[#154CB3] bg-[#F8FAFC] pl-3.5 pr-3 py-2.5 text-xs font-medium text-[#011F7B]"
+                  className="flex items-start gap-2.5 rounded-xl border border-[#E2E8F0] border-l-[3px] border-l-[#154CB3] bg-white/75 backdrop-blur-sm pl-3.5 pr-3 py-3 text-xs font-medium text-[#011F7B]"
                 >
                   <CheckCircle2
                     className="mt-0.5 h-4 w-4 shrink-0 text-[#154CB3]"
@@ -506,13 +518,13 @@ export function AuthPortalView() {
 
               {!authLoading && activeEmail ? (
                 <div className="space-y-4">
-                  <div className="border-l-[3px] border-[#154CB3] bg-[#F8FAFC] pl-3.5 pr-3 py-3 space-y-1.5">
+                  <div className="rounded-xl border border-[#E2E8F0] border-l-[3px] border-l-[#154CB3] bg-white/75 backdrop-blur-sm pl-4 pr-3.5 py-3.5 space-y-1.5 shadow-[0_4px_16px_rgba(1,31,123,0.04)]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]">
                         Active Institutional Session
                       </span>
                       {activeMe?.role && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#154CB3]/25 bg-[#154CB3]/10 px-2 py-0.5 text-xs font-semibold uppercase text-[#011F7B]">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-[#154CB3]/25 bg-[#154CB3]/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-[#011F7B] shadow-[0_4px_10px_rgba(1,31,123,0.06),inset_0_1px_2px_rgba(255,255,255,0.8)]">
                           <UserCheck className="h-3 w-3" aria-hidden="true" />
                           {activeMe.role === "admin"
                             ? "Apex Admin"
@@ -533,7 +545,7 @@ export function AuthPortalView() {
                   <div className="flex flex-col gap-2.5">
                     <Link
                       href="/dashboard"
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#154CB3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.2)] transition-all hover:bg-[#154CB3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
                     >
                       Continue to Institutional Overview
                       <ArrowRight
@@ -545,7 +557,7 @@ export function AuthPortalView() {
                     {activeMe?.role === "admin" && (
                       <Link
                         href="/dashboard/admin"
-                        className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#154CB3]/30 bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#154CB3] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#154CB3]/30 bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#154CB3] shadow-[0_6px_14px_rgba(1,31,123,0.06),inset_0_2px_4px_rgba(255,255,255,0.85)] transition-all hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
                       >
                         Open Platform Control Center
                       </Link>
@@ -554,7 +566,7 @@ export function AuthPortalView() {
                     <button
                       type="button"
                       onClick={handleSignOut}
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#64748B] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#64748B] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
                     >
                       <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                       Sign Out
@@ -583,7 +595,7 @@ export function AuthPortalView() {
                       placeholder="iqac.admin@university.edu or iqac_admin"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
-                      className="mt-1.5 w-full rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] disabled:bg-[#F8FAFC] disabled:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                      className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                     />
                   </div>
 
@@ -607,7 +619,7 @@ export function AuthPortalView() {
                         onChange={(e) =>
                           setSignInInstitutionSlug(e.target.value)
                         }
-                        className="mt-1.5 w-full rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] disabled:bg-[#F8FAFC] disabled:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                        className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 font-mono text-sm text-[#0F172A] placeholder:text-[#64748B]/75 disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                       />
                     </div>
                   )}
@@ -628,7 +640,7 @@ export function AuthPortalView() {
                       placeholder="Enter your password"
                       value={signInPassword}
                       onChange={(e) => setSignInPassword(e.target.value)}
-                      className="mt-1.5 w-full rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] disabled:bg-[#F8FAFC] disabled:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                      className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                     />
                   </div>
 
@@ -639,16 +651,16 @@ export function AuthPortalView() {
                     <div
                       role="group"
                       aria-label="Sign in access mode"
-                      className="mt-1.5 grid grid-cols-2 gap-2"
+                      className="mt-1.5 grid grid-cols-2 gap-2.5"
                     >
                       <button
                         type="button"
                         aria-pressed={accessMode === "user"}
                         onClick={() => setAccessMode("user")}
-                        className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
+                        className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
                           accessMode === "user"
-                            ? "border-[#011F7B] bg-[#011F7B]/8 text-[#011F7B]"
-                            : "border-[#E2E8F0] bg-[#FFFFFF] text-[#64748B] hover:border-[#154CB3]/50"
+                            ? "border-[#154CB3]/40 bg-[#FFFFFF] text-[#011F7B] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)]"
+                            : "border-[#E2E8F0] bg-[#FFFFFF]/70 text-[#64748B] hover:border-[#154CB3]/40 hover:text-[#011F7B]"
                         }`}
                       >
                         <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -658,10 +670,10 @@ export function AuthPortalView() {
                         type="button"
                         aria-pressed={accessMode === "admin"}
                         onClick={() => setAccessMode("admin")}
-                        className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
+                        className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
                           accessMode === "admin"
-                            ? "border-[#011F7B] bg-[#011F7B] text-white"
-                            : "border-[#E2E8F0] bg-[#FFFFFF] text-[#64748B] hover:border-[#154CB3]/50"
+                            ? "border-[#011F7B] bg-[#011F7B] text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.22)]"
+                            : "border-[#E2E8F0] bg-[#FFFFFF]/70 text-[#64748B] hover:border-[#154CB3]/40 hover:text-[#011F7B]"
                         }`}
                       >
                         <KeyRound
@@ -681,7 +693,7 @@ export function AuthPortalView() {
                   <button
                     type="submit"
                     disabled={signInSubmitting}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#154CB3] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#011F7B] px-4 py-3 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.22)] transition-all hover:bg-[#154CB3] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
                   >
                     {signInSubmitting ? "Verifying Credentials..." : "Sign In"}
                     <ArrowRight
@@ -693,10 +705,10 @@ export function AuthPortalView() {
               ) : (
                 <form
                   onSubmit={handleSignUpSubmit}
-                  className="space-y-3.5"
+                  className="space-y-4"
                   aria-label="Sign Up Form"
                 >
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label
                         htmlFor="signup-fullname"
@@ -712,7 +724,7 @@ export function AuthPortalView() {
                         placeholder="Dr. Ananya Rao"
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                        className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                       />
                     </div>
 
@@ -731,12 +743,12 @@ export function AuthPortalView() {
                         placeholder="ananya_iqac"
                         value={signUpUsername}
                         onChange={(e) => setSignUpUsername(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                        className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 font-mono text-sm text-[#0F172A] placeholder:text-[#64748B]/75 transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label
                         htmlFor="signup-email"
@@ -753,7 +765,7 @@ export function AuthPortalView() {
                         placeholder="ananya.rao@university.edu"
                         value={signUpEmail}
                         onChange={(e) => setSignUpEmail(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                        className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                       />
                     </div>
 
@@ -774,12 +786,12 @@ export function AuthPortalView() {
                         onChange={(e) =>
                           setSignUpInstitutionSlug(e.target.value)
                         }
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                        className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 font-mono text-sm text-[#0F172A] placeholder:text-[#64748B]/75 transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <div>
                       <label
                         htmlFor="signup-password"
@@ -796,7 +808,7 @@ export function AuthPortalView() {
                         placeholder="Minimum 8 characters"
                         value={signUpPassword}
                         onChange={(e) => setSignUpPassword(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                        className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                       />
                     </div>
 
@@ -816,7 +828,7 @@ export function AuthPortalView() {
                         placeholder="Re-enter password"
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                        className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                       />
                     </div>
                   </div>
@@ -828,16 +840,16 @@ export function AuthPortalView() {
                     <div
                       role="group"
                       aria-label="Account type"
-                      className="mt-1.5 grid grid-cols-2 gap-2"
+                      className="mt-1.5 grid grid-cols-2 gap-2.5"
                     >
                       <button
                         type="button"
                         aria-pressed={accountType === "user"}
                         onClick={() => setAccountType("user")}
-                        className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
+                        className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
                           accountType === "user"
-                            ? "border-[#011F7B] bg-[#011F7B]/8 text-[#011F7B]"
-                            : "border-[#E2E8F0] bg-[#FFFFFF] text-[#64748B] hover:border-[#154CB3]/50"
+                            ? "border-[#154CB3]/40 bg-[#FFFFFF] text-[#011F7B] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)]"
+                            : "border-[#E2E8F0] bg-[#FFFFFF]/70 text-[#64748B] hover:border-[#154CB3]/40 hover:text-[#011F7B]"
                         }`}
                       >
                         <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -847,10 +859,10 @@ export function AuthPortalView() {
                         type="button"
                         aria-pressed={accountType === "admin"}
                         onClick={() => setAccountType("admin")}
-                        className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
+                        className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] ${
                           accountType === "admin"
-                            ? "border-[#011F7B] bg-[#011F7B] text-white"
-                            : "border-[#E2E8F0] bg-[#FFFFFF] text-[#64748B] hover:border-[#154CB3]/50"
+                            ? "border-[#011F7B] bg-[#011F7B] text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.22)]"
+                            : "border-[#E2E8F0] bg-[#FFFFFF]/70 text-[#64748B] hover:border-[#154CB3]/40 hover:text-[#011F7B]"
                         }`}
                       >
                         <KeyRound
@@ -878,7 +890,7 @@ export function AuthPortalView() {
                         placeholder="Enter institution Apex Admin authorization code"
                         value={adminCode}
                         onChange={(e) => setAdminCode(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-[#154CB3]/40 bg-[#FFFFFF] px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#011F7B] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                        className="mt-1.5 w-full rounded-xl border border-[#154CB3]/40 bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 transition-colors focus:border-[#011F7B] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                       />
                     </div>
                   )}
@@ -891,7 +903,7 @@ export function AuthPortalView() {
                   <button
                     type="submit"
                     disabled={signUpSubmitting}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#154CB3] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#011F7B] px-4 py-3 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.22)] transition-all hover:bg-[#154CB3] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
                   >
                     {signUpSubmitting
                       ? "Creating Account..."
@@ -914,7 +926,7 @@ export function AuthPortalView() {
                     (offline UI testing)
                   </span>
                 </Link>
-                <span className="inline-flex items-center gap-1.5 text-[#64748B]">
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-[#64748B] tabular-nums">
                   <ShieldCheck
                     className="h-3.5 w-3.5 text-[#154CB3]"
                     aria-hidden="true"

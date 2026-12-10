@@ -15,8 +15,8 @@ const ACCENT_BAR_CLASSES: Record<Exclude<CardAccentColor, "none">, string> = {
 };
 
 /**
- * Institutional surface container with crisp 1px border, subtle elevation,
- * and an optional 3px top brand accent bar.
+ * Institutional glassmorphic surface container with crisp edge definition,
+ * frosted translucency, and an optional 3px top brand accent bar.
  */
 export function Card({
   accentColor = "none",
@@ -25,7 +25,7 @@ export function Card({
   ...props
 }: CardProps) {
   const classes = [
-    "bg-[#FFFFFF] border border-[#E2E8F0] rounded-xl shadow-card overflow-hidden",
+    "bg-white/75 backdrop-blur-md border border-white/80 ring-1 ring-[#E2E8F0]/75 rounded-2xl shadow-[0_8px_28px_rgba(1,31,123,0.06)] overflow-hidden transition-shadow duration-200",
     className,
   ]
     .filter(Boolean)

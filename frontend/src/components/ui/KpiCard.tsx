@@ -37,14 +37,15 @@ const TREND_CONFIG: Record<
 };
 
 const ICON_CONTAINER_CLASSES: Record<"primary" | "blue" | "gold", string> = {
-  primary: "bg-[#011F7B]/8 text-[#011F7B] border-[#011F7B]/15",
-  blue: "bg-[#154CB3]/8 text-[#154CB3] border-[#154CB3]/15",
-  gold: "bg-[#FFBA09]/20 text-[#011F7B] border-[#FFBA09]/55",
+  primary: "bg-[#011F7B]/10 text-[#011F7B] border-white/80",
+  blue: "bg-[#154CB3]/10 text-[#154CB3] border-white/80",
+  gold: "bg-[#FFBA09]/25 text-[#011F7B] border-[#FFBA09]/55",
 };
 
 /**
  * Institutional KPI metric card displaying tabular-numeral figures,
- * optional unit, directional trend indicator, and supporting context.
+ * optional unit, tactile clay icon badge, directional trend indicator,
+ * and supporting context.
  */
 export function KpiCard({
   label,
@@ -62,14 +63,14 @@ export function KpiCard({
 
   return (
     <Card accentColor={accent} className={className}>
-      <div className="p-5 flex flex-col gap-2.5 h-full">
-        <div className="flex items-start justify-between gap-2">
+      <div className="p-5 sm:p-6 flex flex-col gap-3 h-full">
+        <div className="flex items-start justify-between gap-3">
           <p className="text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]">
             {label}
           </p>
           {icon && (
             <span
-              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${ICON_CONTAINER_CLASSES[accent]}`}
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)] ${ICON_CONTAINER_CLASSES[accent]}`}
               aria-hidden="true"
             >
               {icon}
@@ -86,19 +87,19 @@ export function KpiCard({
             {value}
           </span>
           {unit && (
-            <span className="text-sm font-medium text-[#64748B] ml-1">
+            <span className="font-mono text-xs sm:text-sm font-medium text-[#64748B] ml-1 tabular-nums">
               {unit}
             </span>
           )}
         </div>
 
         {(trend || subtext) && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5 mt-auto">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-[#E2E8F0]/75 pt-3 mt-auto">
             {trend && trendConfig && TrendIcon && (
               <span
                 className={
                   isGoldAttention
-                    ? "inline-flex items-center gap-1 rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/18 px-2 py-0.5 text-xs font-semibold tabular-nums text-[#0F172A]"
+                    ? "inline-flex items-center gap-1 rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/20 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[#0F172A] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)]"
                     : `inline-flex items-center gap-1 text-xs font-semibold tabular-nums ${trendConfig.colorClass}`
                 }
               >
