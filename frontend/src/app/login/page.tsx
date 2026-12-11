@@ -4,7 +4,7 @@ import { AuthPortalView } from "@/components/auth/AuthPortalView";
 export const metadata: Metadata = {
   title: "Sign In | AcadIQ Institutional Access",
   description:
-    "Authenticate with your institutional credentials for tenant-scoped access to AcadIQ.",
+    "Sign in with your institutional credentials to access AcadIQ.",
 };
 
 export default function LoginPage() {

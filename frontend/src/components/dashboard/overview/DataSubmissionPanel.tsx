@@ -204,7 +204,7 @@ export function DataSubmissionPanel({ className }: DataSubmissionPanelProps) {
                 : "border-[#E2E8F0] bg-[#FFFFFF] text-[#64748B]"
             }`}
           >
-            {mode === "live" ? "API Synced" : "Local Preview"}
+            {mode === "live" ? "API Synced" : "Institutional Session"}
           </span>
 
           <button

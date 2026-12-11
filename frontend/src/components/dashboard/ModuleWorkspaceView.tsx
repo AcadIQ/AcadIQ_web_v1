@@ -25,7 +25,7 @@ const MODULE_STATUS_BADGE: Record<
     tone: "watch",
     label: "Queued Next",
     summary:
-      "Module 01 (Institutional Overview) is live in this release; this workspace will connect to the shared Go master data layer in the upcoming module rollout.",
+      "Scheduled for activation in the Institutional Data Layer.",
   },
   maintenance: {
     tone: "at_risk",
@@ -119,8 +119,8 @@ export function ModuleWorkspaceView({ moduleEntry }: ModuleWorkspaceViewProps) {
         <div className="mt-6 flex items-center gap-2 border-t border-[#E2E8F0] pt-4 text-xs text-[#64748B]">
           <ShieldCheck className="h-4 w-4 shrink-0 text-[#154CB3]" aria-hidden="true" />
           <span>
-            Backed by the unified Institutional Data Layer &bull; 15 / 15 modules
-            registered in navigation
+            Connected to the Institutional Data Layer &bull; Workspace
+            configuration managed via Control Center
           </span>
         </div>
       </div>

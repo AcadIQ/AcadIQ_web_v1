@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { ShieldCheck } from "lucide-react";
 
 interface TurnstileApi {
   render: (
@@ -37,7 +36,7 @@ const TURNSTILE_SCRIPT_SRC =
 /**
  * Cloudflare Turnstile human verification slot.
  * Renders the live Turnstile challenge when `NEXT_PUBLIC_TURNSTILE_SITE_KEY`
- * is configured, or a clean Brand-Palette dev-ready indicator otherwise.
+ * is configured, or returns `null` otherwise.
  */
 export function TurnstileWidget({
   onTokenChange,
@@ -147,31 +146,13 @@ export function TurnstileWidget({
   }, [siteKey, resetKey]);
 
   if (!siteKey) {
-    return (
-      <div
-        data-testid="turnstile-dev-badge"
-        className={[
-          "flex items-center gap-2.5 border-l-[3px] border-[#154CB3] bg-[#F8FAFC] pl-3 pr-3.5 py-2.5 text-xs text-[#0F172A]",
-          className,
-        ]
-          .filter(Boolean)
-          .join(" ")}
-      >
-        <ShieldCheck className="h-4 w-4 shrink-0 text-[#154CB3]" aria-hidden="true" />
-        <span className="leading-snug text-[#64748B]">
-          Human Verification{" "}
-          <span className="font-medium text-[#011F7B]">
-            (Cloudflare Turnstile ready — configure NEXT_PUBLIC_TURNSTILE_SITE_KEY)
-          </span>
-        </span>
-      </div>
-    );
+    return null;
   }
 
   return (
     <div
       className={[
-        "border-l-[3px] border-[#154CB3] bg-[#F8FAFC] pl-3 pr-2.5 py-2.5",
+        "rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2.5",
         className,
       ]
         .filter(Boolean)

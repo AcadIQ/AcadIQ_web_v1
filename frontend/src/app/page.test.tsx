@@ -27,51 +27,44 @@ vi.mock("next/link", () => ({
 }));
 
 describe("HomePage (/)", () => {
-  it("renders the Brand-Palette Auth Portal with Sign In / Sign Up tabs, Turnstile dev badge, and offline preview link", () => {
+  it("renders the simplified single-flow Auth Portal with Sign In form, /dashboard preview link, and no legacy tabs or dev badges", () => {
     render(<HomePage />);
 
     expect(
       screen.getByRole("heading", { name: "AcadIQ Institutional Access" }),
     ).toBeInTheDocument();
 
-    expect(screen.getByRole("tab", { name: "Sign In" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.getByRole("tab", { name: "Sign Up" })).toHaveAttribute(
-      "aria-selected",
-      "false",
-    );
-
     expect(screen.getByLabelText("Email or Username")).toBeInTheDocument();
     expect(screen.getByLabelText("Password")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Normal User" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Apex Admin" }),
+      screen.getByRole("button", { name: "Sign In" }),
     ).toBeInTheDocument();
 
-    expect(screen.getByTestId("turnstile-dev-badge")).toHaveTextContent(
-      "Cloudflare Turnstile ready — configure NEXT_PUBLIC_TURNSTILE_SITE_KEY",
-    );
-
-    expect(
-      screen.getByText("Supabase Auth Environment Not Configured"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("For offline UI testing only"),
-    ).toBeInTheDocument();
-
-    const previewLinks = screen.getAllByRole("link", {
-      name: /Open Overview Preview/i,
+    const previewLink = screen.getByRole("link", {
+      name: /Open Institutional Overview/i,
     });
-    expect(previewLinks.length).toBeGreaterThanOrEqual(1);
-    expect(previewLinks[0]).toHaveAttribute("href", "/dashboard");
+    expect(previewLink).toHaveAttribute("href", "/dashboard");
 
     // Ensure no social/OAuth or magic-link login buttons exist
     expect(screen.queryByText(/Google/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/GitHub/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Magic Link/i)).not.toBeInTheDocument();
+
+    // Confirm removal of legacy tabs, access mode controls, and dev badges/banners
+    expect(
+      screen.queryByRole("tab", { name: "Sign Up" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/Credentials Only/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Access Mode/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Normal User" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Apex Admin" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("turnstile-dev-badge")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Supabase Auth Environment Not Configured"),
+    ).not.toBeInTheDocument();
   });
 });

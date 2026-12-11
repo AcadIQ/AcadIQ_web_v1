@@ -90,102 +90,7 @@ describe("LoginPage (/login)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("fails closed on Sign Up 403 when Apex Admin authorization code is rejected", async () => {
-    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({ error: "Invalid Admin Authorization Code" }),
-        { status: 403, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-
-    render(<LoginPage />);
-
-    fireEvent.click(screen.getByRole("tab", { name: "Sign Up" }));
-    fireEvent.change(screen.getByLabelText("Full Name"), {
-      target: { value: "Dr. Meera Nair" },
-    });
-    fireEvent.change(screen.getByLabelText("Username"), {
-      target: { value: "meera_admin" },
-    });
-    fireEvent.change(screen.getByLabelText("Institutional Email"), {
-      target: { value: "meera@university.edu" },
-    });
-    fireEvent.change(screen.getByLabelText("Institution Slug"), {
-      target: { value: "christ-university" },
-    });
-    fireEvent.change(screen.getByLabelText("Password"), {
-      target: { value: "StrongPass123!" },
-    });
-    fireEvent.change(screen.getByLabelText("Confirm Password"), {
-      target: { value: "StrongPass123!" },
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Apex Admin" }));
-    fireEvent.change(screen.getByLabelText("Admin Authorization Code"), {
-      target: { value: "WRONG-CODE" },
-    });
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "Create Institutional Account" }),
-    );
-
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Invalid Admin Authorization Code",
-      );
-    });
-    expect(mockPush).not.toHaveBeenCalled();
-  });
-
-  it("fails closed and signs out if Apex Admin mode is selected by a non-admin account", async () => {
-    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
-    mockGetSupabaseClient.mockReturnValue({
-      auth: {
-        signInWithPassword: mockSignInWithPassword,
-        signOut: mockClientSignOut,
-      },
-    });
-    mockSignInWithPassword.mockResolvedValueOnce({
-      data: { session: { access_token: "jwt-owner" } },
-      error: null,
-    });
-    mockClientSignOut.mockResolvedValueOnce({ error: null });
-
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          user_id: "u-1",
-          tenant_id: "t-1",
-          tenant_name: "Christ University",
-          role: "owner",
-          active: true,
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
-
-    render(<LoginPage />);
-
-    fireEvent.change(screen.getByLabelText("Email or Username"), {
-      target: { value: "owner@university.edu" },
-    });
-    fireEvent.change(screen.getByLabelText("Password"), {
-      target: { value: "Password123!" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Apex Admin" }));
-    fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
-
-    await waitFor(() => {
-      expect(mockClientSignOut).toHaveBeenCalledTimes(1);
-    });
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Access denied: this account does not have Apex Admin privileges.",
-    );
-    expect(mockPush).not.toHaveBeenCalled();
-  });
-
-  it("resolves username, verifies admin role via /api/v1/auth/me, and routes to /dashboard/admin", async () => {
+  it("resolves username, verifies admin role via /api/v1/auth/me, and routes automatically to /dashboard/admin", async () => {
     process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
     mockGetSupabaseClient.mockReturnValue({
       auth: {
@@ -229,7 +134,6 @@ describe("LoginPage (/login)", () => {
     fireEvent.change(screen.getByLabelText("Password"), {
       target: { value: "AdminPass123!" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Apex Admin" }));
     fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
 
     await waitFor(() => {

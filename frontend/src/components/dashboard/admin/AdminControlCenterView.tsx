@@ -74,7 +74,7 @@ const SYNC_STATUS_BADGE: Record<
     classes: "border-[#FFBA09]/65 bg-[#FFBA09]/18 text-[#0F172A]",
   },
   "local-only": {
-    label: "Local Preview",
+    label: "Browser Session",
     classes: "border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]",
   },
   error: {
@@ -563,7 +563,7 @@ export function AdminControlCenterView() {
   return (
     <div className="flex flex-col gap-6">
       {/* Top Command Bar */}
-      <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-3.5 shadow-card flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="rounded-xl bg-white/75 backdrop-blur-md border border-white/80 ring-1 ring-[#E2E8F0]/75 shadow-[0_8px_28px_rgba(1,31,123,0.06)] px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-2.5 text-xs">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-semibold ${
@@ -591,14 +591,14 @@ export function AdminControlCenterView() {
           </span>
 
           <span className="text-[#64748B]">
-            Changes immediately update{" "}
+            Updates sync across the{" "}
             <Link
               href="/dashboard"
               className="font-semibold text-[#154CB3] underline underline-offset-2 hover:text-[#011F7B]"
             >
-              /dashboard
+              Institutional Overview
             </Link>{" "}
-            and all module pages{syncStatus === "synced" ? " across your tenant" : " in this browser"}.
+            and active module workspaces.
           </span>
         </div>
 
@@ -698,7 +698,7 @@ export function AdminControlCenterView() {
 
       {/* Live Posture Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-3.5">
+        <div className="rounded-xl bg-white/75 backdrop-blur-md border border-white/80 ring-1 ring-[#E2E8F0]/75 shadow-[0_8px_28px_rgba(1,31,123,0.06)] px-4 py-3.5">
           <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748B]">
             Readiness Index
           </div>
@@ -708,7 +708,7 @@ export function AdminControlCenterView() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-3.5">
+        <div className="rounded-xl bg-white/75 backdrop-blur-md border border-white/80 ring-1 ring-[#E2E8F0]/75 shadow-[0_8px_28px_rgba(1,31,123,0.06)] px-4 py-3.5">
           <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748B]">
             Open Compliance Gaps
           </div>
@@ -717,7 +717,7 @@ export function AdminControlCenterView() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-3.5">
+        <div className="rounded-xl bg-white/75 backdrop-blur-md border border-white/80 ring-1 ring-[#E2E8F0]/75 shadow-[0_8px_28px_rgba(1,31,123,0.06)] px-4 py-3.5">
           <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748B]">
             Modules Live
           </div>
@@ -729,7 +729,7 @@ export function AdminControlCenterView() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-3.5">
+        <div className="rounded-xl bg-white/75 backdrop-blur-md border border-white/80 ring-1 ring-[#E2E8F0]/75 shadow-[0_8px_28px_rgba(1,31,123,0.06)] px-4 py-3.5">
           <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#64748B]">
             Active Validation Gates
           </div>
@@ -746,7 +746,7 @@ export function AdminControlCenterView() {
       <div
         role="tablist"
         aria-label="Admin control sections"
-        className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-2"
+        className="flex flex-wrap items-center gap-2 rounded-xl bg-white/75 backdrop-blur-md border border-white/80 ring-1 ring-[#E2E8F0]/75 shadow-[0_8px_28px_rgba(1,31,123,0.06)] p-2"
       >
         {ADMIN_TABS.map((tab) => {
           const isActive = activeTab === tab.id;

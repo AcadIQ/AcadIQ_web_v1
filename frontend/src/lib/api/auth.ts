@@ -33,24 +33,6 @@ export interface ResolveLoginResponse {
   email: string;
 }
 
-export interface SignUpInput {
-  fullName: string;
-  username: string;
-  email: string;
-  institutionSlug: string;
-  password: string;
-  accountType: "user" | "admin";
-  adminCode?: string;
-  turnstileToken?: string | null;
-}
-
-export interface SignUpResponse {
-  user_id?: string;
-  email?: string;
-  role?: AppRole;
-  message?: string;
-}
-
 async function parseError(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as {
@@ -80,7 +62,7 @@ export async function resolveLoginWithApi(
   if (!baseUrl) {
     return {
       ok: false,
-      error: "Go API URL (NEXT_PUBLIC_API_BASE_URL) is not configured.",
+      error: "Authentication service is currently unavailable.",
     };
   }
 
@@ -151,7 +133,7 @@ export async function fetchAuthMe(
   if (!baseUrl) {
     return {
       ok: false,
-      error: "Go API URL (NEXT_PUBLIC_API_BASE_URL) is not configured.",
+      error: "Authentication service is currently unavailable.",
     };
   }
 
@@ -171,72 +153,6 @@ export async function fetchAuthMe(
     }
 
     const data = (await response.json()) as AuthMeResponse;
-    return {
-      ok: true,
-      status: response.status,
-      data,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Network error",
-    };
-  }
-}
-
-/**
- * Registers a Standard User or Apex Admin account via POST /api/v1/auth/signup.
- * Fails closed on 403 or validation errors.
- */
-export async function signUpWithApi(
-  input: SignUpInput,
-): Promise<AuthApiResult<SignUpResponse>> {
-  const baseUrl = getApiBaseUrl();
-  if (!baseUrl) {
-    return {
-      ok: false,
-      error: "Go API URL (NEXT_PUBLIC_API_BASE_URL) is not configured.",
-    };
-  }
-
-  const payload: Record<string, string> = {
-    full_name: input.fullName.trim(),
-    username: input.username.trim(),
-    email: input.email.trim(),
-    tenant_slug: input.institutionSlug.trim(),
-    password: input.password,
-    account_type: input.accountType,
-  };
-  if (input.accountType === "admin" && input.adminCode?.trim()) {
-    payload.admin_code = input.adminCode.trim();
-  }
-  if (input.turnstileToken?.trim()) {
-    payload.turnstile_token = input.turnstileToken.trim();
-  }
-
-  try {
-    const response = await fetch(`${baseUrl}/api/v1/auth/signup`, {
-      method: "POST",
-      headers: buildAuthHeaders(null, true),
-      cache: "no-store",
-      body: JSON.stringify(payload),
-    });
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        status: response.status,
-        error: await parseError(response),
-      };
-    }
-
-    let data: SignUpResponse = {};
-    try {
-      data = (await response.json()) as SignUpResponse;
-    } catch {
-      // Allow empty 201 Created bodies.
-    }
-
     return {
       ok: true,
       status: response.status,

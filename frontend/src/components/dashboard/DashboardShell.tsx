@@ -113,11 +113,11 @@ export function DashboardShell({
             </div>
 
             <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end lg:text-right">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-2 rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/18 px-3.5 py-1.5 text-xs font-semibold text-[#011F7B] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white/80 px-2.5 py-1 text-xs font-medium text-[#0F172A]">
                   <span
                     aria-hidden="true"
-                    className="h-2 w-2 rounded-full bg-[#FFBA09]"
+                    className="h-1.5 w-1.5 rounded-full bg-[#FFBA09]"
                   />
                   {effectiveDataLayerStatus}
                 </span>
@@ -125,7 +125,7 @@ export function DashboardShell({
                 {activeModuleId > 0 && (
                   <Link
                     href="/dashboard/admin"
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white/90 px-3.5 py-1.5 text-xs font-semibold text-[#011F7B] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)] transition-all hover:-translate-y-0.5 hover:border-[#154CB3]/40 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white/80 px-3 py-1 text-xs font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3]/40 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
                   >
                     <SlidersHorizontal className="h-3 w-3 text-[#154CB3]" aria-hidden="true" />
                     Control Center
@@ -134,7 +134,7 @@ export function DashboardShell({
 
                 <Link
                   href="/login"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#154CB3]/25 bg-[#FFFFFF] px-3.5 py-1.5 text-xs font-semibold text-[#154CB3] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)] transition-all hover:-translate-y-0.5 hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#154CB3]/25 bg-white px-3 py-1 text-xs font-semibold text-[#154CB3] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
                 >
                   {authEmail ? (
                     <>

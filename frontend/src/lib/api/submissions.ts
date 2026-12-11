@@ -299,7 +299,7 @@ export async function createSubmission(
     reportingPeriod: input.reportingPeriod.trim(),
     evidenceNote: input.evidenceNote.trim(),
     status: "pending_validation",
-    submittedBy: "Local Preview Contributor",
+    submittedBy: "Institutional Contributor",
     submittedAt: new Date().toISOString(),
   };
 
