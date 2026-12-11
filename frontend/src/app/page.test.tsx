@@ -27,23 +27,38 @@ vi.mock("next/link", () => ({
 }));
 
 describe("HomePage (/)", () => {
-  it("renders the simplified single-flow Auth Portal with Sign In form, /dashboard preview link, and no legacy tabs or dev badges", () => {
+  it("renders the simplified single-flow Auth Portal with plain top bar and no placeholders or dev banners", () => {
     render(<HomePage />);
 
     expect(
       screen.getByRole("heading", { name: "AcadIQ Institutional Access" }),
     ).toBeInTheDocument();
 
-    expect(screen.getByLabelText("Email or Username")).toBeInTheDocument();
-    expect(screen.getByLabelText("Password")).toBeInTheDocument();
+    const emailInput = screen.getByLabelText("Email");
+    const passwordInput = screen.getByLabelText("Password");
+    expect(emailInput).toBeInTheDocument();
+    expect(emailInput).toHaveAttribute("type", "email");
+    expect(passwordInput).toBeInTheDocument();
+    expect(emailInput).not.toHaveAttribute("placeholder");
+    expect(passwordInput).not.toHaveAttribute("placeholder");
+    expect(
+      screen.queryByLabelText(/Username/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Forgot Password" }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Sign In" }),
     ).toBeInTheDocument();
 
-    const previewLink = screen.getByRole("link", {
-      name: /Open Institutional Overview/i,
-    });
-    expect(previewLink).toHaveAttribute("href", "/dashboard");
+    // Ensure top bar has no brand text or badge and offline notice box is removed
+    expect(screen.queryByText(/Institutional Intelligence/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Directory sign-in is offline in this environment/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Open Institutional Overview/i }),
+    ).not.toBeInTheDocument();
 
     // Ensure no social/OAuth or magic-link login buttons exist
     expect(screen.queryByText(/Google/i)).not.toBeInTheDocument();

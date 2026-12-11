@@ -2,7 +2,9 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { AccreditationQualityView } from "@/components/dashboard/accreditation/AccreditationQualityView";
+import { EsgSustainabilityView } from "@/components/dashboard/esg/EsgSustainabilityView";
 import { ModuleWorkspaceView } from "@/components/dashboard/ModuleWorkspaceView";
+import { RankingIntelligenceView } from "@/components/dashboard/ranking/RankingIntelligenceView";
 import { PLATFORMS_MODULES, getModuleBySlug } from "@/data/modulesRegistry";
 
 export function generateStaticParams() {
@@ -28,6 +30,30 @@ export async function generateMetadata({
   };
 }
 
+const MODULE_VIEW_CONFIG: Record<
+  string,
+  { moduleEyebrow: string; subtitle: string; renderView: () => React.ReactNode }
+> = {
+  "accreditation-quality": {
+    moduleEyebrow: "ACCREDITATION",
+    subtitle:
+      "Multi-framework accreditation management — NAAC, NBA, IQAC, SSR, AQAR and IIQA, organised by criterion, evidence and gap",
+    renderView: () => <AccreditationQualityView />,
+  },
+  "ranking-intelligence": {
+    moduleEyebrow: "RANKING",
+    subtitle:
+      "NIRF readiness by pillar with peer benchmarking, tracked continuously instead of compiled once a year",
+    renderView: () => <RankingIntelligenceView />,
+  },
+  "esg-sustainability": {
+    moduleEyebrow: "ESG",
+    subtitle:
+      "Environmental, Social and Governance indicators with SDG mapping, drawn from the same verified data layer",
+    renderView: () => <EsgSustainabilityView />,
+  },
+};
+
 export default async function ModulePreviewPage({
   params,
 }: {
@@ -40,11 +66,9 @@ export default async function ModulePreviewPage({
     notFound();
   }
 
-  const isAccreditationQuality = mod.slug === "accreditation-quality";
-  const moduleEyebrow = isAccreditationQuality ? "ACCREDITATION" : mod.eyebrow;
-  const subtitle = isAccreditationQuality
-    ? "Multi-framework accreditation management — NAAC, NBA, IQAC, SSR, AQAR and IIQA, organised by criterion, evidence and gap"
-    : mod.subtitle;
+  const config = MODULE_VIEW_CONFIG[mod.slug];
+  const moduleEyebrow = config ? config.moduleEyebrow : mod.eyebrow;
+  const subtitle = config ? config.subtitle : mod.subtitle;
 
   return (
     <DashboardShell
@@ -53,11 +77,7 @@ export default async function ModulePreviewPage({
       title={mod.title}
       subtitle={subtitle}
     >
-      {isAccreditationQuality ? (
-        <AccreditationQualityView />
-      ) : (
-        <ModuleWorkspaceView moduleEntry={mod} />
-      )}
+      {config ? config.renderView() : <ModuleWorkspaceView moduleEntry={mod} />}
     </DashboardShell>
   );
 }

@@ -71,26 +71,7 @@ describe("LoginPage (/login)", () => {
     }
   });
 
-  it("shows Institution Slug only when entering a username without @", () => {
-    render(<LoginPage />);
-
-    expect(
-      screen.queryByLabelText(/Institution Slug/i),
-    ).not.toBeInTheDocument();
-
-    const identifierInput = screen.getByLabelText("Email or Username");
-    fireEvent.change(identifierInput, { target: { value: "iqac_owner" } });
-    expect(screen.getByLabelText(/Institution Slug/i)).toBeInTheDocument();
-
-    fireEvent.change(identifierInput, {
-      target: { value: "iqac.owner@university.edu" },
-    });
-    expect(
-      screen.queryByLabelText(/Institution Slug/i),
-    ).not.toBeInTheDocument();
-  });
-
-  it("resolves username, verifies admin role via /api/v1/auth/me, and routes automatically to /dashboard/admin", async () => {
+  it("verifies admin role via /api/v1/auth/me using email and routes automatically to /dashboard/admin", async () => {
     process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
     mockGetSupabaseClient.mockReturnValue({
       auth: {
@@ -103,33 +84,23 @@ describe("LoginPage (/login)", () => {
       error: null,
     });
 
-    vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ email: "apex@university.edu" }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          user_id: "u-admin",
+          tenant_id: "t-1",
+          tenant_name: "Christ University",
+          role: "admin",
+          active: true,
         }),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            user_id: "u-admin",
-            tenant_id: "t-1",
-            tenant_name: "Christ University",
-            role: "admin",
-            active: true,
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-      );
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
 
     render(<LoginPage />);
 
-    fireEvent.change(screen.getByLabelText("Email or Username"), {
-      target: { value: "apex_admin" },
-    });
-    fireEvent.change(screen.getByLabelText(/Institution Slug/i), {
-      target: { value: "christ-university" },
+    fireEvent.change(screen.getByLabelText("Email"), {
+      target: { value: "apex@university.edu" },
     });
     fireEvent.change(screen.getByLabelText("Password"), {
       target: { value: "AdminPass123!" },
@@ -169,7 +140,7 @@ describe("LoginPage (/login)", () => {
 
     render(<LoginPage />);
 
-    fireEvent.change(screen.getByLabelText("Email or Username"), {
+    fireEvent.change(screen.getByLabelText("Email"), {
       target: { value: "owner@university.edu" },
     });
     fireEvent.change(screen.getByLabelText("Password"), {

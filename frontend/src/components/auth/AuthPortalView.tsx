@@ -4,10 +4,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircle,
   ArrowRight,
   CheckCircle2,
-  Lock,
   LogOut,
   ShieldAlert,
   UserCheck,
@@ -15,7 +13,6 @@ import {
 import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
 import {
   fetchAuthMe,
-  resolveLoginWithApi,
   type AuthMeResponse,
 } from "@/lib/api/auth";
 import { getApiBaseUrl } from "@/lib/api/overview";
@@ -28,7 +25,6 @@ import {
 export function AuthPortalView() {
   const router = useRouter();
   const {
-    configured,
     loading: authLoading,
     email: activeEmail,
     signOut,
@@ -36,21 +32,17 @@ export function AuthPortalView() {
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   // Active session server profile
   const [activeMe, setActiveMe] = useState<AuthMeResponse | null>(null);
 
   // Sign In form state
-  const [identifier, setIdentifier] = useState("");
-  const [signInInstitutionSlug, setSignInInstitutionSlug] = useState("");
+  const [email, setEmail] = useState("");
   const [signInPassword, setSignInPassword] = useState("");
   const [signInSubmitting, setSignInSubmitting] = useState(false);
 
-  const trimmedIdentifier = identifier.trim();
-  const showInstitutionSlugForSignIn =
-    trimmedIdentifier.length > 0 && !trimmedIdentifier.includes("@");
+  const trimmedEmail = email.trim();
 
   useEffect(() => {
     if (!activeEmail || !getApiBaseUrl()) {
@@ -87,8 +79,8 @@ export function AuthPortalView() {
       return;
     }
 
-    if (!trimmedIdentifier || !signInPassword) {
-      setErrorMessage("Enter your email or username and password.");
+    if (!trimmedEmail || !signInPassword) {
+      setErrorMessage("Enter your email and password.");
       return;
     }
 
@@ -96,35 +88,9 @@ export function AuthPortalView() {
     setSignInSubmitting(true);
 
     try {
-      let resolvedEmail = trimmedIdentifier;
-
-      if (!trimmedIdentifier.includes("@")) {
-        if (!apiBaseUrl) {
-          setErrorMessage(
-            "Username lookup is currently unavailable. Please sign in with your institutional email.",
-          );
-          return;
-        }
-
-        const resolved = await resolveLoginWithApi({
-          username: trimmedIdentifier,
-          institutionSlug: signInInstitutionSlug,
-          turnstileToken,
-        });
-
-        if (!resolved.ok || !resolved.data?.email) {
-          setErrorMessage(
-            resolved.error ?? "Unable to resolve username for sign-in.",
-          );
-          setTurnstileResetKey((prev) => prev + 1);
-          return;
-        }
-        resolvedEmail = resolved.data.email;
-      }
-
       const { data: authData, error: authError } =
         await client.auth.signInWithPassword({
-          email: resolvedEmail,
+          email: trimmedEmail,
           password: signInPassword,
         });
 
@@ -196,6 +162,34 @@ export function AuthPortalView() {
     setStatusMessage("Signed out of institutional session.");
   };
 
+  const handleForgotPassword = async () => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    if (!trimmedEmail) {
+      setErrorMessage("Enter your institutional email above to reset your password.");
+      return;
+    }
+
+    const client = getSupabaseClient();
+    if (!client) {
+      setStatusMessage(
+        "Password reset requires an active directory connection. Please contact your institution administrator.",
+      );
+      return;
+    }
+
+    const { error } = await client.auth.resetPasswordForEmail(trimmedEmail);
+    if (error) {
+      setErrorMessage(error.message);
+      return;
+    }
+
+    setStatusMessage(
+      "If an account exists for that email, a password reset link has been sent.",
+    );
+  };
+
   return (
     <div className="relative min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] antialiased overflow-x-hidden">
       {/* Subtle Ambient Canvas Glow for Glassmorphism Depth */}
@@ -207,29 +201,8 @@ export function AuthPortalView() {
         <div className="absolute bottom-0 right-1/4 h-[320px] w-[420px] rounded-full bg-[#FFBA09]/[0.06] blur-3xl" />
       </div>
 
-      {/* Brand Top Header */}
-      <header className="sticky top-0 z-20 bg-[#011F7B]/95 backdrop-blur-md text-white border-b border-white/15 px-4 sm:px-6 py-3.5">
-        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4">
-          <Link
-            href="/"
-            className="flex items-center gap-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
-          >
-            <span
-              aria-hidden="true"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FFBA09] text-sm font-bold tracking-tight text-[#011F7B] shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.85)]"
-            >
-              II
-            </span>
-            <span className="text-sm font-bold tracking-tight text-white">
-              AcadIQ{" "}
-              <span className="font-normal text-white/60">·</span>{" "}
-              <span className="font-semibold text-[#FFBA09]">
-                Institutional Intelligence
-              </span>
-            </span>
-          </Link>
-        </div>
-      </header>
+      {/* Plain Brand Top Bar */}
+      <header className="sticky top-0 z-20 h-14 bg-[#011F7B]/95 backdrop-blur-md border-b border-white/15" />
 
       {/* Main Auth Surface */}
       <main className="relative z-10 flex-1 flex items-center justify-center px-4 sm:px-6 py-12">
@@ -237,46 +210,15 @@ export function AuthPortalView() {
           <div className="rounded-2xl bg-white/75 backdrop-blur-md border border-white/80 ring-1 ring-[#E2E8F0]/75 shadow-[0_8px_28px_rgba(1,31,123,0.06)] overflow-hidden">
             {/* Portal Header */}
             <div className="px-6 sm:px-7 pt-6 pb-5 border-b border-[#E2E8F0]">
-              <div className="flex items-center gap-3">
-                <span
-                  aria-hidden="true"
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] text-[#154CB3] shadow-[0_4px_12px_rgba(1,31,123,0.06)]"
-                >
-                  <Lock className="h-4 w-4" />
-                </span>
-                <div>
-                  <h1 className="text-lg font-bold tracking-tight text-[#0F172A]">
-                    AcadIQ Institutional Access
-                  </h1>
-                  <p className="text-xs text-[#64748B] mt-0.5">
-                    Sign in with your institutional credentials
-                  </p>
-                </div>
-              </div>
+              <h1 className="text-lg font-bold tracking-tight text-[#0F172A]">
+                AcadIQ Institutional Access
+              </h1>
+              <p className="text-xs text-[#64748B] mt-0.5">
+                Sign in with your institutional credentials
+              </p>
             </div>
 
             <div className="p-6 sm:p-7 space-y-5">
-              {!configured && (
-                <div
-                  role="status"
-                  className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/90 px-3.5 py-2.5 text-xs text-[#64748B]"
-                >
-                  <span className="inline-flex items-center gap-2">
-                    <AlertCircle
-                      className="h-4 w-4 shrink-0 text-[#154CB3]"
-                      aria-hidden="true"
-                    />
-                    <span>Directory sign-in is offline in this environment.</span>
-                  </span>
-                  <Link
-                    href="/dashboard"
-                    className="inline-flex items-center gap-1 font-semibold text-[#154CB3] transition-colors hover:text-[#011F7B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] rounded"
-                  >
-                    Open Institutional Overview
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
-                </div>
-              )}
 
               {errorMessage && (
                 <div
@@ -369,48 +311,22 @@ export function AuthPortalView() {
                 >
                   <div>
                     <label
-                      htmlFor="signin-identifier"
+                      htmlFor="signin-email"
                       className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]"
                     >
-                      Email or Username
+                      Email
                     </label>
                     <input
-                      id="signin-identifier"
-                      type="text"
-                      autoComplete="username"
+                      id="signin-email"
+                      type="email"
+                      autoComplete="email"
                       required
                       disabled={signInSubmitting}
-                      placeholder="iqac.admin@university.edu or iqac_admin"
-                      value={identifier}
-                      onChange={(e) => setIdentifier(e.target.value)}
-                      className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                     />
                   </div>
-
-                  {showInstitutionSlugForSignIn && (
-                    <div>
-                      <label
-                        htmlFor="signin-institution-slug"
-                        className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]"
-                      >
-                        Institution Slug{" "}
-                        <span className="font-normal normal-case text-[#64748B]">
-                          (optional)
-                        </span>
-                      </label>
-                      <input
-                        id="signin-institution-slug"
-                        type="text"
-                        disabled={signInSubmitting}
-                        placeholder="christ-university"
-                        value={signInInstitutionSlug}
-                        onChange={(e) =>
-                          setSignInInstitutionSlug(e.target.value)
-                        }
-                        className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 font-mono text-sm text-[#0F172A] placeholder:text-[#64748B]/75 disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
-                      />
-                    </div>
-                  )}
 
                   <div>
                     <label
@@ -425,15 +341,24 @@ export function AuthPortalView() {
                       autoComplete="current-password"
                       required
                       disabled={signInSubmitting}
-                      placeholder="Enter your password"
                       value={signInPassword}
                       onChange={(e) => setSignInPassword(e.target.value)}
                       className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                     />
                   </div>
 
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleForgotPassword}
+                      className="text-xs font-semibold text-[#154CB3] transition-colors hover:text-[#011F7B] hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] rounded cursor-pointer"
+                    >
+                      Forgot Password
+                    </button>
+                  </div>
+
                   <TurnstileWidget
-                    onTokenChange={setTurnstileToken}
+                    onTokenChange={() => {}}
                     resetKey={turnstileResetKey}
                   />
 
