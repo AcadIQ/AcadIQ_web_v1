@@ -9,14 +9,11 @@ import {
 } from "lucide-react";
 import { KpiCard } from "@/components/ui/KpiCard";
 import {
-  ACCREDITATION_GAP_ALERTS,
-  ACCREDITATION_KPIS,
-  NAAC_CRITERIA_ITEMS,
-  UPCOMING_SUBMISSIONS,
   type AccreditationGapAlert,
   type NaacCriterionItem,
   type UpcomingSubmissionItem,
 } from "@/data/accreditationMock";
+import { useSyncedAccreditationData } from "@/lib/admin/controlStore";
 import type { KpiMetric } from "@/types/institutional";
 import { GapAlertsCard } from "./GapAlertsCard";
 import { NaacCriteriaStatusCard } from "./NaacCriteriaStatusCard";
@@ -43,12 +40,19 @@ const KPI_ICON_MAP: Record<string, ReactNode> = {
  * Gap Alerts and Upcoming Submissions on the right.
  */
 export function AccreditationQualityView({
-  kpis = ACCREDITATION_KPIS,
-  criteriaItems = NAAC_CRITERIA_ITEMS,
-  gapAlerts = ACCREDITATION_GAP_ALERTS,
-  upcomingSubmissions = UPCOMING_SUBMISSIONS,
+  kpis,
+  criteriaItems,
+  gapAlerts,
+  upcomingSubmissions,
   className,
 }: AccreditationQualityViewProps) {
+  const synced = useSyncedAccreditationData();
+  const effectiveKpis = kpis ?? synced.kpis;
+  const effectiveCriteriaItems = criteriaItems ?? synced.criteria;
+  const effectiveGapAlerts = gapAlerts ?? synced.gapAlerts;
+  const effectiveUpcomingSubmissions =
+    upcomingSubmissions ?? synced.upcomingSubmissions;
+
   const wrapperClasses = ["flex flex-col gap-6", className]
     .filter(Boolean)
     .join(" ");
@@ -57,7 +61,7 @@ export function AccreditationQualityView({
     <div className={wrapperClasses}>
       <section aria-label="Accreditation key performance indicators">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
-          {kpis.map((metric) => (
+          {effectiveKpis.map((metric) => (
             <KpiCard
               key={metric.id}
               label={metric.label}
@@ -74,12 +78,12 @@ export function AccreditationQualityView({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-7">
-          <NaacCriteriaStatusCard items={criteriaItems} />
+          <NaacCriteriaStatusCard items={effectiveCriteriaItems} />
         </div>
 
         <div className="lg:col-span-5 flex flex-col gap-6">
-          <GapAlertsCard alerts={gapAlerts} />
-          <UpcomingSubmissionsCard submissions={upcomingSubmissions} />
+          <GapAlertsCard alerts={effectiveGapAlerts} />
+          <UpcomingSubmissionsCard submissions={effectiveUpcomingSubmissions} />
         </div>
       </div>
     </div>

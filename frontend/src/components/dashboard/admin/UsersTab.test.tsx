@@ -7,6 +7,10 @@ import {
   within,
 } from "@testing-library/react";
 import { UsersTab } from "@/components/dashboard/admin/UsersTab";
+import {
+  clearStoredControlState,
+  resetControlCache,
+} from "@/lib/admin/controlStore";
 import * as usersApi from "@/lib/api/users";
 import * as supabaseClient from "@/lib/supabase/client";
 
@@ -631,5 +635,110 @@ describe("users API client", () => {
     expect(patchRes.status).toBe(409);
     expect(patchRes.errorCode).toBe("conflict");
     expect(patchRes.error).toBe("cannot deactivate the last active admin");
+  });
+});
+
+describe("UsersTab local directory mode (!apiBaseUrl)", () => {
+  const originalBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+
+  beforeEach(() => {
+    delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    clearStoredControlState(false);
+    resetControlCache();
+  });
+
+  afterEach(() => {
+    clearStoredControlState(false);
+    resetControlCache();
+    if (originalBaseUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    } else {
+      process.env.NEXT_PUBLIC_API_BASE_URL = originalBaseUrl;
+    }
+  });
+
+  it("supports search, role filter, provisioning with presets, module toggles, preview mode, and policy matrix", () => {
+    render(<UsersTab />);
+
+    expect(
+      screen.getByText("Local Access Directory & Module Permissions"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Dr. Ananya Deshmukh")).toBeInTheDocument();
+    expect(screen.getByText("Prof. Vikramaditya Rao")).toBeInTheDocument();
+
+    // Filter by role
+    const filterGroup = screen.getByRole("group", {
+      name: "Filter users by role",
+    });
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "Owner" }));
+    expect(screen.getByText("Prof. Vikramaditya Rao")).toBeInTheDocument();
+    expect(screen.queryByText("Dr. Ananya Deshmukh")).not.toBeInTheDocument();
+
+    fireEvent.click(
+      within(filterGroup).getByRole("button", { name: "All Roles" }),
+    );
+    expect(screen.getByText("Dr. Ananya Deshmukh")).toBeInTheDocument();
+
+    // Search
+    fireEvent.change(screen.getByLabelText("Search directory users"), {
+      target: { value: "Meera" },
+    });
+    expect(screen.getByText("Dr. Meera Krishnan")).toBeInTheDocument();
+    expect(screen.queryByText("Dr. Ananya Deshmukh")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Search directory users"), {
+      target: { value: "" },
+    });
+
+    // Provision User modal with Overview Only preset
+    fireEvent.click(screen.getByRole("button", { name: "Provision User" }));
+    const dialog = screen.getByRole("dialog", { name: "Provision Local User" });
+    fireEvent.change(within(dialog).getByLabelText("Full Name"), {
+      target: { value: "Dr. Kavita Iyer" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Email"), {
+      target: { value: "kavita@acadiq.edu" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Department"), {
+      target: { value: "School of Computing" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Overview Only/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create User" }));
+
+    expect(screen.getByText("Dr. Kavita Iyer")).toBeInTheDocument();
+    const kavitaRow = screen.getByText("Dr. Kavita Iyer").closest("tr")!;
+    expect(within(kavitaRow).getByText("1 / 15 modules")).toBeInTheDocument();
+
+    // Open Module Access (01-15) panel and toggle module 02
+    fireEvent.click(
+      within(kavitaRow).getByRole("button", { name: /1 \/ 15 modules/ }),
+    );
+    expect(
+      screen.getByText(/Module Access \(01–15\) — Dr\. Kavita Iyer/),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /^02\s*Accreditation & Quality$/ }),
+    );
+    expect(within(kavitaRow).getByText("2 / 15 modules")).toBeInTheDocument();
+
+    // Preview as User & Stop Preview
+    fireEvent.click(
+      within(kavitaRow).getByRole("button", { name: "Preview as User" }),
+    );
+    expect(screen.getByText("Live User Preview Active")).toBeInTheDocument();
+    const stopButtons = screen.getAllByRole("button", { name: "Stop Preview" });
+    fireEvent.click(stopButtons[0]);
+    expect(
+      screen.queryByText("Live User Preview Active"),
+    ).not.toBeInTheDocument();
+
+    // Role-to-Module Permission Policy matrix toggle
+    expect(
+      screen.getByText("Role-to-Module Permission Policy"),
+    ).toBeInTheDocument();
+    const guestEditBtn = screen.getByRole("button", { name: "Guest can edit" });
+    expect(guestEditBtn).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(guestEditBtn);
+    expect(guestEditBtn).toHaveAttribute("aria-pressed", "true");
   });
 });

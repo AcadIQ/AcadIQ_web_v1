@@ -3,8 +3,12 @@
 import { useCallback, useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LogIn, LogOut, SlidersHorizontal, UserCheck, X } from "lucide-react";
+import { Lock, LogIn, LogOut, SlidersHorizontal, UserCheck, X } from "lucide-react";
 import { PLATFORMS_MODULES } from "@/data/modulesRegistry";
+import {
+  useAcadIQControlState,
+  type ManagedUserRecord,
+} from "@/lib/admin/controlStore";
 import { useSupabaseAuthStatus } from "@/lib/supabase/client";
 
 export interface SidebarNavProps {
@@ -22,6 +26,7 @@ interface SidebarContentProps {
   briefLabel: string;
   authEmail: string | null;
   authConfigured: boolean;
+  previewUser: ManagedUserRecord | null;
   onSignOut: () => void;
   showCloseButton?: boolean;
   onCloseMobile?: () => void;
@@ -34,6 +39,7 @@ function SidebarContent({
   briefLabel,
   authEmail,
   authConfigured,
+  previewUser,
   onSignOut,
   showCloseButton = false,
   onCloseMobile,
@@ -93,6 +99,9 @@ function SidebarContent({
                 (mod.href !== "/dashboard" &&
                   Boolean(pathname?.startsWith(`${mod.href}/`))));
             const isActive = isMatchById || isMatchByPath;
+            const isLocked = Boolean(
+              previewUser && !previewUser.allowedModuleIds.includes(mod.id),
+            );
 
             return (
               <li key={mod.id}>
@@ -100,20 +109,36 @@ function SidebarContent({
                   href={mod.href}
                   onClick={onCloseMobile}
                   aria-current={isActive ? "page" : undefined}
+                  aria-disabled={isLocked ? "true" : undefined}
+                  title={isLocked ? "Restricted for previewed role" : undefined}
                   className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FFBA09] ${
                     isActive
-                      ? "bg-[#154CB3] font-semibold text-white shadow-xs ring-1 ring-[#FFBA09]/65"
-                      : "text-white/85 hover:bg-[#154CB3]/45 hover:text-white"
+                      ? isLocked
+                        ? "bg-white/10 font-semibold text-white/65 ring-1 ring-white/25"
+                        : "bg-[#154CB3] font-semibold text-white shadow-xs ring-1 ring-[#FFBA09]/65"
+                      : isLocked
+                        ? "text-white/45 opacity-60 hover:bg-white/5 hover:text-white/70"
+                        : "text-white/85 hover:bg-[#154CB3]/45 hover:text-white"
                   }`}
                 >
                   <span
                     className={`w-6 shrink-0 font-mono text-xs tabular-nums ${
-                      isActive ? "text-[#FFBA09]" : "text-white/70"
+                      isActive && !isLocked
+                        ? "text-[#FFBA09]"
+                        : isLocked
+                          ? "text-white/40"
+                          : "text-white/70"
                     }`}
                   >
                     {mod.code}
                   </span>
                   <span className="truncate">{mod.navLabel}</span>
+                  {isLocked && (
+                    <Lock
+                      className="ml-auto h-3.5 w-3.5 shrink-0 text-white/45"
+                      aria-hidden="true"
+                    />
+                  )}
                 </Link>
               </li>
             );
@@ -126,24 +151,26 @@ function SidebarContent({
         <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/70">
           ADMINISTRATION
         </div>
-        <Link
-          href="/dashboard/admin"
-          onClick={onCloseMobile}
-          aria-current={pathname === "/dashboard/admin" ? "page" : undefined}
-          className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FFBA09] ${
-            pathname === "/dashboard/admin"
-              ? "bg-[#154CB3] font-semibold text-white shadow-xs ring-1 ring-[#FFBA09]/65"
-              : "text-white/90 hover:bg-[#154CB3]/45 hover:text-white"
-          }`}
-        >
-          <span
-            className="flex h-5 w-6 shrink-0 items-center justify-center rounded bg-[#FFBA09]/20 text-[#FFBA09]"
-            aria-hidden="true"
+        {(!previewUser || previewUser.role === "admin") && (
+          <Link
+            href="/dashboard/admin"
+            onClick={onCloseMobile}
+            aria-current={pathname === "/dashboard/admin" ? "page" : undefined}
+            className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FFBA09] ${
+              pathname === "/dashboard/admin"
+                ? "bg-[#154CB3] font-semibold text-white shadow-xs ring-1 ring-[#FFBA09]/65"
+                : "text-white/90 hover:bg-[#154CB3]/45 hover:text-white"
+            }`}
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-          </span>
-          <span className="truncate font-medium">Control Center</span>
-        </Link>
+            <span
+              className="flex h-5 w-6 shrink-0 items-center justify-center rounded bg-[#FFBA09]/20 text-[#FFBA09]"
+              aria-hidden="true"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </span>
+            <span className="truncate font-medium">Control Center</span>
+          </Link>
+        )}
 
         {authEmail ? (
           <div className="flex items-center justify-between gap-2 rounded-md bg-white/10 px-3 py-2 text-xs">
@@ -216,6 +243,12 @@ export function SidebarNav({
   const router = useRouter();
   const { email: authEmail, configured: authConfigured, signOut } =
     useSupabaseAuthStatus();
+  const { state: controlState } = useAcadIQControlState();
+  const previewUser = controlState.activePreviewUserId
+    ? controlState.managedUsers.find(
+        (u) => u.id === controlState.activePreviewUserId,
+      ) ?? null
+    : null;
 
   const handleSignOut = useCallback(async () => {
     await signOut();
@@ -255,6 +288,7 @@ export function SidebarNav({
           briefLabel={briefLabel}
           authEmail={authEmail}
           authConfigured={authConfigured}
+          previewUser={previewUser}
           onSignOut={handleSignOut}
         />
       </aside>
@@ -281,6 +315,7 @@ export function SidebarNav({
               briefLabel={briefLabel}
               authEmail={authEmail}
               authConfigured={authConfigured}
+              previewUser={previewUser}
               onSignOut={handleSignOut}
               showCloseButton
               onCloseMobile={onCloseMobile}

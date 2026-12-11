@@ -1,19 +1,33 @@
 "use client";
 
-import { memo, useCallback, useEffect, useState, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Loader2,
   Mail,
   Plus,
   RefreshCw,
+  Search,
   ShieldCheck,
+  SlidersHorizontal,
+  UserCheck,
   UserPlus,
   Users,
+  UserX,
   X,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
+import { PLATFORMS_MODULES } from "@/data/modulesRegistry";
+import {
+  useAcadIQControlState,
+  type ManagedUserRecord,
+  type ManagedUserRole,
+  type ManagedUserStatus,
+} from "@/lib/admin/controlStore";
 import { getApiBaseUrl } from "@/lib/api/overview";
 import {
   createAdminUser,
@@ -580,27 +594,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
   };
 
   if (!apiBaseUrl) {
-    return (
-      <Card accentColor="primary" className="p-6">
-        <div className="flex items-start gap-3">
-          <span
-            aria-hidden="true"
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#154CB3]/20 bg-[#154CB3]/10 text-[#011F7B]"
-          >
-            <Users className="h-4 w-4" />
-          </span>
-          <div className="space-y-1">
-            <h2 className="text-base font-semibold text-[#0F172A]">
-              Tenant User Provisioning Unavailable in Local Preview
-            </h2>
-            <p className="text-sm text-[#64748B]">
-              Configure <code className="font-mono text-xs">NEXT_PUBLIC_API_BASE_URL</code> and sign in
-              as an Apex Admin to invite users, manage roles, and track onboarding invitations.
-            </p>
-          </div>
-        </div>
-      </Card>
-    );
+    return <LocalAccessDirectory />;
   }
 
   return (
@@ -1230,6 +1224,1162 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Browser Session / Local Directory & Per-Module Access (01-15)
+// ---------------------------------------------------------------------------
+
+type ModulePresetKey = "all" | "core_domain" | "overview_only";
+
+const MODULE_PRESETS: {
+  key: ModulePresetKey;
+  label: string;
+  description: string;
+  moduleIds: number[];
+}[] = [
+  {
+    key: "all",
+    label: "All 15",
+    description: "Full access across modules 01–15",
+    moduleIds: PLATFORMS_MODULES.map((m) => m.id),
+  },
+  {
+    key: "core_domain",
+    label: "Core + Domain (01–11)",
+    description: "Overview, frameworks, and domain workspaces",
+    moduleIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  },
+  {
+    key: "overview_only",
+    label: "Overview Only",
+    description: "Executive single-pane module 01 only",
+    moduleIds: [1],
+  },
+];
+
+const MANAGED_STATUS_STYLE: Record<
+  ManagedUserStatus,
+  { label: string; classes: string; dotClass: string }
+> = {
+  active: {
+    label: "Active",
+    classes: "border-emerald-200 bg-emerald-50 text-emerald-800",
+    dotClass: "bg-emerald-600",
+  },
+  invited: {
+    label: "Invited",
+    classes: "border-[#154CB3]/25 bg-[#154CB3]/10 text-[#011F7B]",
+    dotClass: "bg-[#154CB3]",
+  },
+  suspended: {
+    label: "Suspended",
+    classes: "border-red-200 bg-red-50 text-red-700",
+    dotClass: "bg-red-600",
+  },
+};
+
+const ROLE_LABEL_MAP: Record<ManagedUserRole, string> = {
+  admin: "Admin",
+  owner: "Owner",
+  reviewer: "Reviewer",
+  viewer: "Viewer",
+  guest: "Guest",
+};
+
+interface LocalProvisionErrors {
+  fullName?: string;
+  email?: string;
+  department?: string;
+}
+
+const CLAY_PILL_BASE =
+  "shadow-[0_2px_6px_rgba(1,31,123,0.08),inset_0_1px_0_rgba(255,255,255,0.85)] transition-all duration-150";
+
+const LocalAccessDirectory = memo(function LocalAccessDirectory() {
+  const { state, commitState } = useAcadIQControlState();
+  const { managedUsers, activePreviewUserId, accessPolicies } = state;
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<ManagedUserRole | "all">("all");
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [localBanner, setLocalBanner] = useState<string | null>(null);
+
+  // Provision / Invite modal state
+  const [provisionOpen, setProvisionOpen] = useState(false);
+  const [provFullName, setProvFullName] = useState("");
+  const [provEmail, setProvEmail] = useState("");
+  const [provDepartment, setProvDepartment] = useState("");
+  const [provRole, setProvRole] = useState<ManagedUserRole>("viewer");
+  const [provPreset, setProvPreset] = useState<ModulePresetKey>("core_domain");
+  const [provErrors, setProvErrors] = useState<LocalProvisionErrors>({});
+
+  const activePreviewUser = useMemo(
+    () => managedUsers.find((u) => u.id === activePreviewUserId) ?? null,
+    [managedUsers, activePreviewUserId],
+  );
+
+  const selectedUser = useMemo(
+    () => managedUsers.find((u) => u.id === selectedUserId) ?? null,
+    [managedUsers, selectedUserId],
+  );
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const filteredUsers = useMemo(() => {
+    return managedUsers.filter((user) => {
+      if (roleFilter !== "all" && user.role !== roleFilter) {
+        return false;
+      }
+      if (!normalizedQuery) {
+        return true;
+      }
+      return (
+        user.fullName.toLowerCase().includes(normalizedQuery) ||
+        user.email.toLowerCase().includes(normalizedQuery) ||
+        user.department.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [managedUsers, roleFilter, normalizedQuery]);
+
+  const activeCount = useMemo(
+    () => managedUsers.filter((u) => u.status === "active").length,
+    [managedUsers],
+  );
+
+  const resetProvisionForm = useCallback(() => {
+    setProvFullName("");
+    setProvEmail("");
+    setProvDepartment("");
+    setProvRole("viewer");
+    setProvPreset("core_domain");
+    setProvErrors({});
+  }, []);
+
+  const closeProvisionModal = useCallback(() => {
+    setProvisionOpen(false);
+    resetProvisionForm();
+  }, [resetProvisionForm]);
+
+  useEffect(() => {
+    if (!provisionOpen) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeProvisionModal();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [provisionOpen, closeProvisionModal]);
+
+  const handleTogglePreview = useCallback(
+    (user: ManagedUserRecord) => {
+      const isCurrentlyPreviewing = activePreviewUserId === user.id;
+      const nextId = isCurrentlyPreviewing ? null : user.id;
+      commitState(
+        (prev) => ({
+          ...prev,
+          activePreviewUserId: nextId,
+        }),
+        {
+          action: isCurrentlyPreviewing
+            ? "Stopped live user access preview"
+            : "Started live user access preview",
+          target: `${user.fullName} (${ROLE_LABEL_MAP[user.role]})`,
+        },
+      );
+      setLocalBanner(
+        isCurrentlyPreviewing
+          ? "Exited live user preview. Full admin access restored."
+          : `Now previewing AcadIQ as ${user.fullName} (${user.allowedModuleIds.length} of 15 modules).`,
+      );
+    },
+    [activePreviewUserId, commitState],
+  );
+
+  const handleStopPreview = useCallback(() => {
+    commitState(
+      (prev) => ({
+        ...prev,
+        activePreviewUserId: null,
+      }),
+      {
+        action: "Stopped live user access preview",
+        target: activePreviewUser?.fullName ?? "Preview Session",
+      },
+    );
+    setLocalBanner("Exited live user preview. Full admin access restored.");
+  }, [activePreviewUser, commitState]);
+
+  const handleRoleChange = useCallback(
+    (user: ManagedUserRecord, nextRole: ManagedUserRole) => {
+      if (nextRole === user.role) {
+        return;
+      }
+      const policyModules = accessPolicies[nextRole]?.allowedModuleIds ?? [1];
+      commitState(
+        (prev) => ({
+          ...prev,
+          managedUsers: prev.managedUsers.map((row) =>
+            row.id === user.id
+              ? {
+                  ...row,
+                  role: nextRole,
+                  allowedModuleIds: [...policyModules],
+                }
+              : row,
+          ),
+        }),
+        {
+          action: `Updated user role to ${ROLE_LABEL_MAP[nextRole]}`,
+          target: user.fullName,
+        },
+      );
+      setLocalBanner(
+        `Updated ${user.fullName} to ${ROLE_LABEL_MAP[nextRole]} (${policyModules.length} modules).`,
+      );
+    },
+    [accessPolicies, commitState],
+  );
+
+  const handleToggleSuspend = useCallback(
+    (user: ManagedUserRecord) => {
+      const nextStatus: ManagedUserStatus =
+        user.status === "suspended" ? "active" : "suspended";
+      commitState(
+        (prev) => ({
+          ...prev,
+          activePreviewUserId:
+            nextStatus === "suspended" && prev.activePreviewUserId === user.id
+              ? null
+              : prev.activePreviewUserId,
+          managedUsers: prev.managedUsers.map((row) =>
+            row.id === user.id ? { ...row, status: nextStatus } : row,
+          ),
+        }),
+        {
+          action:
+            nextStatus === "suspended"
+              ? "Suspended local directory user"
+              : "Activated local directory user",
+          target: user.fullName,
+        },
+      );
+      setLocalBanner(
+        `${user.fullName} is now ${nextStatus === "suspended" ? "suspended" : "active"}.`,
+      );
+    },
+    [commitState],
+  );
+
+  const handleToggleUserModule = useCallback(
+    (user: ManagedUserRecord, moduleId: number) => {
+      const hasModule = user.allowedModuleIds.includes(moduleId);
+      const nextModuleIds = hasModule
+        ? user.allowedModuleIds.filter((id) => id !== moduleId)
+        : [...user.allowedModuleIds, moduleId].sort((a, b) => a - b);
+
+      commitState(
+        (prev) => ({
+          ...prev,
+          managedUsers: prev.managedUsers.map((row) =>
+            row.id === user.id
+              ? { ...row, allowedModuleIds: nextModuleIds }
+              : row,
+          ),
+        }),
+        {
+          action: hasModule
+            ? `Revoked module ${String(moduleId).padStart(2, "0")} access`
+            : `Granted module ${String(moduleId).padStart(2, "0")} access`,
+          target: user.fullName,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleApplyUserModules = useCallback(
+    (user: ManagedUserRecord, moduleIds: number[], label: string) => {
+      const sorted = [...moduleIds].sort((a, b) => a - b);
+      commitState(
+        (prev) => ({
+          ...prev,
+          managedUsers: prev.managedUsers.map((row) =>
+            row.id === user.id ? { ...row, allowedModuleIds: sorted } : row,
+          ),
+        }),
+        {
+          action: `Applied module preset (${label})`,
+          target: user.fullName,
+        },
+      );
+      setLocalBanner(
+        `Applied "${label}" (${sorted.length} modules) to ${user.fullName}.`,
+      );
+    },
+    [commitState],
+  );
+
+  const handleProvisionSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const errors: LocalProvisionErrors = {};
+    const trimmedName = provFullName.trim();
+    const trimmedEmail = provEmail.trim();
+    const trimmedDept = provDepartment.trim();
+
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      errors.fullName = "Full name must be between 2 and 120 characters.";
+    }
+    if (!EMAIL_PATTERN.test(trimmedEmail)) {
+      errors.email = "Enter a valid institutional email address.";
+    }
+    if (trimmedDept.length < 2) {
+      errors.department = "Enter a department or cell name.";
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setProvErrors(errors);
+      return;
+    }
+
+    const preset =
+      MODULE_PRESETS.find((p) => p.key === provPreset) ?? MODULE_PRESETS[1];
+    const newUser: ManagedUserRecord = {
+      id: `usr-${Date.now().toString(36)}`,
+      fullName: trimmedName,
+      email: trimmedEmail,
+      department: trimmedDept,
+      role: provRole,
+      status: "invited",
+      allowedModuleIds: [...preset.moduleIds],
+      lastActiveAt: null,
+    };
+
+    commitState(
+      (prev) => ({
+        ...prev,
+        managedUsers: [newUser, ...prev.managedUsers],
+      }),
+      {
+        action: `Provisioned local user (${ROLE_LABEL_MAP[provRole]})`,
+        target: `${trimmedName} · ${preset.label}`,
+      },
+    );
+
+    setLocalBanner(
+      `Provisioned ${trimmedName} (${ROLE_LABEL_MAP[provRole]}) with ${preset.label} access.`,
+    );
+    closeProvisionModal();
+  };
+
+  const handleTogglePolicyModule = useCallback(
+    (policyRole: ManagedUserRole, moduleId: number) => {
+      const currentPolicy = accessPolicies[policyRole];
+      const hasModule = currentPolicy.allowedModuleIds.includes(moduleId);
+      const nextModules = hasModule
+        ? currentPolicy.allowedModuleIds.filter((id) => id !== moduleId)
+        : [...currentPolicy.allowedModuleIds, moduleId].sort((a, b) => a - b);
+
+      commitState(
+        (prev) => ({
+          ...prev,
+          accessPolicies: {
+            ...prev.accessPolicies,
+            [policyRole]: {
+              ...prev.accessPolicies[policyRole],
+              allowedModuleIds: nextModules,
+            },
+          },
+        }),
+        {
+          action: `${hasModule ? "Removed" : "Added"} module ${String(moduleId).padStart(2, "0")} in role policy`,
+          target: ROLE_LABEL_MAP[policyRole],
+        },
+      );
+    },
+    [accessPolicies, commitState],
+  );
+
+  const handleTogglePolicyCapability = useCallback(
+    (policyRole: ManagedUserRole, field: "canEdit" | "canApprove") => {
+      const currentValue = accessPolicies[policyRole][field];
+      commitState(
+        (prev) => ({
+          ...prev,
+          accessPolicies: {
+            ...prev.accessPolicies,
+            [policyRole]: {
+              ...prev.accessPolicies[policyRole],
+              [field]: !currentValue,
+            },
+          },
+        }),
+        {
+          action: `Updated ${field === "canEdit" ? "Edit" : "Approve"} permission`,
+          target: ROLE_LABEL_MAP[policyRole],
+        },
+      );
+    },
+    [accessPolicies, commitState],
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Live Preview Mode Banner */}
+      {activePreviewUser && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#FFBA09]/80 bg-[#FFBA09]/16 backdrop-blur-md px-5 py-3.5 shadow-[0_6px_20px_rgba(255,186,9,0.14)]"
+        >
+          <div className="flex items-center gap-3">
+            <span
+              aria-hidden="true"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#011F7B] text-[#FFBA09] shadow-sm"
+            >
+              <Eye className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.06em] text-[#011F7B]">
+                Live User Preview Active
+              </p>
+              <p className="text-sm font-semibold text-[#0F172A]">
+                Viewing as {activePreviewUser.fullName}{" "}
+                <span className="font-normal text-[#64748B]">
+                  ({ROLE_LABEL_MAP[activePreviewUser.role]} &middot;{" "}
+                  {activePreviewUser.allowedModuleIds.length} / 15 modules)
+                </span>
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleStopPreview}
+            className={`inline-flex items-center gap-1.5 rounded-xl bg-[#011F7B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#154CB3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09] ${CLAY_PILL_BASE}`}
+          >
+            <EyeOff className="h-3.5 w-3.5 text-[#FFBA09]" aria-hidden="true" />
+            Stop Preview
+          </button>
+        </div>
+      )}
+
+      {localBanner && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-xl border border-[#154CB3]/25 bg-white/80 backdrop-blur-md px-4 py-2.5 text-xs font-medium text-[#011F7B]"
+        >
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-[#154CB3]" aria-hidden="true" />
+            {localBanner}
+          </span>
+          <button
+            type="button"
+            onClick={() => setLocalBanner(null)}
+            className="text-xs font-semibold text-[#154CB3] hover:text-[#011F7B]"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Directory Card */}
+      <Card accentColor="primary">
+        <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#154CB3]/20 bg-[#154CB3]/10 text-[#011F7B]"
+              aria-hidden="true"
+            >
+              <Users className="h-4 w-4" />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold text-[#0F172A]">
+                  Local Access Directory &amp; Module Permissions
+                </h2>
+                <span className="inline-flex items-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-semibold text-[#64748B] tabular-nums">
+                  {activeCount} / {managedUsers.length} active
+                </span>
+              </div>
+              <p className="text-xs text-[#64748B]">
+                Provision browser-session users, configure per-module access (01&ndash;15), and preview restricted views live
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              resetProvisionForm();
+              setProvisionOpen(true);
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl bg-[#011F7B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#154CB3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09] ${CLAY_PILL_BASE}`}
+          >
+            <UserPlus className="h-3.5 w-3.5 text-[#FFBA09]" aria-hidden="true" />
+            Provision User
+          </button>
+        </div>
+
+        {/* Search & Role Filter Bar */}
+        <div className="px-5 py-3.5 border-b border-[#E2E8F0] bg-[#F8FAFC]/70 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="relative flex-1 max-w-md">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              aria-label="Search directory users"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search by name, email, or department..."
+              className="w-full rounded-xl border border-[#E2E8F0] bg-white/90 pl-9 pr-3 py-2 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+            />
+          </div>
+
+          <div
+            role="group"
+            aria-label="Filter users by role"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              type="button"
+              onClick={() => setRoleFilter("all")}
+              className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                roleFilter === "all"
+                  ? `bg-[#011F7B] text-white ${CLAY_PILL_BASE}`
+                  : "border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A]"
+              }`}
+            >
+              All Roles
+            </button>
+            {ROLE_OPTIONS.map((opt) => {
+              const isSelected = roleFilter === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setRoleFilter(opt.value)}
+                  className={`rounded-full px-3 py-1 text-[11px] font-semibold transition-colors ${
+                    isSelected
+                      ? `bg-[#154CB3] text-white ${CLAY_PILL_BASE}`
+                      : "border border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Users Table */}
+        {filteredUsers.length === 0 ? (
+          <div className="px-5 py-10 text-center space-y-2">
+            <p className="text-sm font-medium text-[#0F172A]">
+              No matching directory users found.
+            </p>
+            <p className="text-xs text-[#64748B]">
+              Clear your search filter or provision a new user to test module access.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-[#E2E8F0] text-left text-xs">
+              <thead className="bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-[0.05em] text-[#64748B]">
+                <tr>
+                  <th scope="col" className="px-4 py-3">
+                    User
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    Department
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    Role
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    Status
+                  </th>
+                  <th scope="col" className="px-4 py-3">
+                    Module Access
+                  </th>
+                  <th scope="col" className="px-4 py-3 text-right">
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0] bg-white/80">
+                {filteredUsers.map((user) => {
+                  const statusBadge = MANAGED_STATUS_STYLE[user.status];
+                  const isPreviewing = activePreviewUserId === user.id;
+                  const isDrawerOpen = selectedUserId === user.id;
+
+                  return (
+                    <tr
+                      key={user.id}
+                      className={`transition-colors ${
+                        isPreviewing
+                          ? "bg-[#FFBA09]/10"
+                          : isDrawerOpen
+                            ? "bg-[#154CB3]/5"
+                            : "hover:bg-[#F8FAFC]/80"
+                      }`}
+                    >
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <div className="font-semibold text-[#0F172A]">
+                          {user.fullName}
+                        </div>
+                        <div className="text-[11px] text-[#64748B]">
+                          {user.email}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-[#0F172A] whitespace-nowrap">
+                        {user.department}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <select
+                          aria-label={`Role for ${user.fullName}`}
+                          value={user.role}
+                          onChange={(event) =>
+                            handleRoleChange(
+                              user,
+                              event.target.value as ManagedUserRole,
+                            )
+                          }
+                          className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] focus:border-[#154CB3] focus:outline-none"
+                        >
+                          {ROLE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${statusBadge.classes}`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${statusBadge.dotClass}`}
+                            aria-hidden="true"
+                          />
+                          {statusBadge.label}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedUserId((prev) =>
+                              prev === user.id ? null : user.id,
+                            )
+                          }
+                          aria-expanded={isDrawerOpen}
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums transition-colors ${
+                            isDrawerOpen
+                              ? "border-[#011F7B] bg-[#011F7B] text-white"
+                              : "border-[#154CB3]/25 bg-[#154CB3]/8 text-[#011F7B] hover:border-[#154CB3]/50"
+                          }`}
+                        >
+                          <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+                          {user.allowedModuleIds.length} / 15 modules
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            disabled={user.status === "suspended"}
+                            title={
+                              user.status === "suspended"
+                                ? "Activate user before previewing"
+                                : undefined
+                            }
+                            onClick={() => handleTogglePreview(user)}
+                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45 ${
+                              isPreviewing
+                                ? `bg-[#FFBA09] text-[#011F7B] ${CLAY_PILL_BASE}`
+                                : "border border-[#154CB3]/30 bg-white text-[#011F7B] hover:border-[#154CB3] hover:bg-[#154CB3]/6"
+                            }`}
+                          >
+                            {isPreviewing ? (
+                              <>
+                                <EyeOff className="h-3 w-3" aria-hidden="true" />
+                                Stop Preview
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="h-3 w-3" aria-hidden="true" />
+                                Preview as User
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSuspend(user)}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              user.status === "suspended"
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                                : "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                            }`}
+                          >
+                            {user.status === "suspended" ? (
+                              <>
+                                <UserCheck className="h-3 w-3" aria-hidden="true" />
+                                Activate
+                              </>
+                            ) : (
+                              <>
+                                <UserX className="h-3 w-3" aria-hidden="true" />
+                                Suspend
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {/* Interactive Module Access (01-15) Panel */}
+      {selectedUser && (
+        <Card
+          accentColor="blue"
+          className="bg-white/85 backdrop-blur-md border-[#154CB3]/25"
+        >
+          <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-base font-semibold text-[#0F172A]">
+                  Module Access (01&ndash;15) &mdash; {selectedUser.fullName}
+                </h3>
+                <span className="inline-flex items-center rounded-full border border-[#154CB3]/25 bg-[#154CB3]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#011F7B] tabular-nums">
+                  {selectedUser.allowedModuleIds.length} / 15 enabled
+                </span>
+              </div>
+              <p className="text-xs text-[#64748B]">
+                {selectedUser.email} &middot; {selectedUser.department} &middot;{" "}
+                {ROLE_LABEL_MAP[selectedUser.role]}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  handleApplyUserModules(
+                    selectedUser,
+                    accessPolicies[selectedUser.role]?.allowedModuleIds ?? [1],
+                    `${ROLE_LABEL_MAP[selectedUser.role]} Default`,
+                  )
+                }
+                className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#0F172A] hover:border-[#154CB3]/40 hover:text-[#011F7B]"
+              >
+                Apply Role Default
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleApplyUserModules(
+                    selectedUser,
+                    PLATFORMS_MODULES.map((m) => m.id),
+                    "All 15",
+                  )
+                }
+                className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#0F172A] hover:border-[#154CB3]/40 hover:text-[#011F7B]"
+              >
+                Grant All 15
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleApplyUserModules(selectedUser, [1], "Overview Only")
+                }
+                className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#0F172A] hover:border-[#154CB3]/40 hover:text-[#011F7B]"
+              >
+                Overview Only
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedUserId(null)}
+                aria-label="Close module access panel"
+                className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {PLATFORMS_MODULES.map((mod) => {
+              const enabled = selectedUser.allowedModuleIds.includes(mod.id);
+              return (
+                <button
+                  key={mod.id}
+                  type="button"
+                  aria-pressed={enabled}
+                  onClick={() => handleToggleUserModule(selectedUser, mod.id)}
+                  className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all ${
+                    enabled
+                      ? `border-[#154CB3]/40 bg-[#154CB3]/8 text-[#0F172A] ${CLAY_PILL_BASE}`
+                      : "border-[#E2E8F0] bg-white/60 text-[#64748B] hover:border-[#154CB3]/25 hover:text-[#0F172A]"
+                  }`}
+                >
+                  <div className="min-w-0 flex items-center gap-2.5">
+                    <span
+                      className={`inline-flex h-6 w-7 shrink-0 items-center justify-center rounded-md font-mono text-[11px] font-bold tabular-nums ${
+                        enabled
+                          ? "bg-[#011F7B] text-[#FFBA09]"
+                          : "bg-[#F8FAFC] text-[#64748B] border border-[#E2E8F0]"
+                      }`}
+                    >
+                      {mod.code}
+                    </span>
+                    <span className="truncate text-xs font-semibold">
+                      {mod.title}
+                    </span>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                      enabled
+                        ? "border-[#154CB3] bg-[#154CB3] text-white"
+                        : "border-[#E2E8F0] bg-white text-transparent"
+                    }`}
+                  >
+                    <Check className="h-3 w-3" />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      {/* Role-to-Module Permission Policy Matrix */}
+      <Card accentColor="gold">
+        <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#FFBA09]/60 bg-[#FFBA09]/18 text-[#011F7B]"
+            >
+              <ShieldCheck className="h-4 w-4" />
+            </span>
+            <div>
+              <h3 className="text-base font-semibold text-[#0F172A]">
+                Role-to-Module Permission Policy
+              </h3>
+              <p className="text-xs text-[#64748B]">
+                Default capability and workspace access matrix (01&ndash;15) applied when assigning roles
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-[#E2E8F0] text-left text-xs">
+            <thead className="bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-[0.05em] text-[#64748B]">
+              <tr>
+                <th scope="col" className="px-4 py-3 whitespace-nowrap">
+                  Role
+                </th>
+                <th scope="col" className="px-3 py-3 text-center whitespace-nowrap">
+                  Edit
+                </th>
+                <th scope="col" className="px-3 py-3 text-center whitespace-nowrap">
+                  Approve
+                </th>
+                {PLATFORMS_MODULES.map((mod) => (
+                  <th
+                    key={mod.id}
+                    scope="col"
+                    title={mod.title}
+                    className="px-2 py-3 text-center font-mono tabular-nums"
+                  >
+                    {mod.code}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#E2E8F0] bg-white/80">
+              {ROLE_OPTIONS.map((opt) => {
+                const policy = accessPolicies[opt.value];
+                return (
+                  <tr key={opt.value} className="hover:bg-[#F8FAFC]/80">
+                    <td className="px-4 py-3 font-semibold text-[#0F172A] whitespace-nowrap">
+                      <div>{opt.label}</div>
+                      <div className="text-[11px] font-normal text-[#64748B] tabular-nums">
+                        {policy.allowedModuleIds.length} / 15 modules
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 text-center">
+                      <button
+                        type="button"
+                        aria-label={`${opt.label} can edit`}
+                        aria-pressed={policy.canEdit}
+                        onClick={() =>
+                          handleTogglePolicyCapability(opt.value, "canEdit")
+                        }
+                        className={`inline-flex h-6 w-10 items-center justify-center rounded-full text-[10px] font-bold transition-colors ${
+                          policy.canEdit
+                            ? "bg-[#011F7B] text-white"
+                            : "border border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]"
+                        }`}
+                      >
+                        {policy.canEdit ? "Yes" : "No"}
+                      </button>
+                    </td>
+                    <td className="px-3 py-3 text-center">
+                      <button
+                        type="button"
+                        aria-label={`${opt.label} can approve`}
+                        aria-pressed={policy.canApprove}
+                        onClick={() =>
+                          handleTogglePolicyCapability(opt.value, "canApprove")
+                        }
+                        className={`inline-flex h-6 w-10 items-center justify-center rounded-full text-[10px] font-bold transition-colors ${
+                          policy.canApprove
+                            ? "bg-[#154CB3] text-white"
+                            : "border border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]"
+                        }`}
+                      >
+                        {policy.canApprove ? "Yes" : "No"}
+                      </button>
+                    </td>
+                    {PLATFORMS_MODULES.map((mod) => {
+                      const allowed = policy.allowedModuleIds.includes(mod.id);
+                      return (
+                        <td key={mod.id} className="px-1.5 py-3 text-center">
+                          <button
+                            type="button"
+                            aria-label={`${opt.label} access to ${mod.code} ${mod.title}`}
+                            aria-pressed={allowed}
+                            onClick={() =>
+                              handleTogglePolicyModule(opt.value, mod.id)
+                            }
+                            className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                              allowed
+                                ? "bg-[#154CB3]/14 text-[#011F7B] border border-[#154CB3]/30 hover:bg-[#154CB3]/25"
+                                : "bg-[#F8FAFC] text-[#CBD5E1] border border-[#E2E8F0] hover:text-[#64748B]"
+                            }`}
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {/* Provision Local User Modal */}
+      {provisionOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F172A]/45 backdrop-blur-sm p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="provision-local-user-title"
+            className="w-full max-w-lg rounded-2xl border border-white/80 bg-white/95 backdrop-blur-md shadow-2xl overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-[#E2E8F0] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[#FFBA09]/60 bg-[#FFBA09]/20 text-[#011F7B]"
+                >
+                  <UserPlus className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3
+                    id="provision-local-user-title"
+                    className="text-base font-semibold text-[#0F172A]"
+                  >
+                    Provision Local User
+                  </h3>
+                  <p className="text-xs text-[#64748B]">
+                    Add a user to the browser-session directory with initial module access (01&ndash;15).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeProvisionModal}
+                aria-label="Close provision user dialog"
+                className="rounded-md p-1 text-[#64748B] hover:bg-[#F8FAFC] hover:text-[#0F172A]"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <form
+              noValidate
+              onSubmit={handleProvisionSubmit}
+              className="p-5 space-y-4"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="prov-full-name"
+                    className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]"
+                  >
+                    Full Name
+                  </label>
+                  <input
+                    id="prov-full-name"
+                    type="text"
+                    required
+                    value={provFullName}
+                    onChange={(event) => setProvFullName(event.target.value)}
+                    placeholder="Dr. Kavita Iyer"
+                    className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                  />
+                  {provErrors.fullName && (
+                    <p role="alert" className="mt-1 text-xs font-medium text-red-700">
+                      {provErrors.fullName}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="prov-email"
+                    className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]"
+                  >
+                    Email
+                  </label>
+                  <input
+                    id="prov-email"
+                    type="email"
+                    required
+                    value={provEmail}
+                    onChange={(event) => setProvEmail(event.target.value)}
+                    placeholder="kavita.iyer@acadiq.edu"
+                    className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                  />
+                  {provErrors.email && (
+                    <p role="alert" className="mt-1 text-xs font-medium text-red-700">
+                      {provErrors.email}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label
+                    htmlFor="prov-department"
+                    className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]"
+                  >
+                    Department
+                  </label>
+                  <input
+                    id="prov-department"
+                    type="text"
+                    required
+                    value={provDepartment}
+                    onChange={(event) => setProvDepartment(event.target.value)}
+                    placeholder="School of Computing"
+                    className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                  />
+                  {provErrors.department && (
+                    <p role="alert" className="mt-1 text-xs font-medium text-red-700">
+                      {provErrors.department}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="prov-role"
+                    className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]"
+                  >
+                    Role
+                  </label>
+                  <select
+                    id="prov-role"
+                    value={provRole}
+                    onChange={(event) =>
+                      setProvRole(event.target.value as ManagedUserRole)
+                    }
+                    className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#154CB3] focus:outline-none"
+                  >
+                    {ROLE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]">
+                  Initial Module Access (01&ndash;15)
+                </span>
+                <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {MODULE_PRESETS.map((preset) => {
+                    const selected = provPreset === preset.key;
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setProvPreset(preset.key)}
+                        className={`rounded-xl border p-3 text-left transition-all ${
+                          selected
+                            ? `border-[#011F7B] bg-[#011F7B]/6 ${CLAY_PILL_BASE}`
+                            : "border-[#E2E8F0] bg-white hover:border-[#154CB3]/40"
+                        }`}
+                      >
+                        <div className="text-xs font-semibold text-[#0F172A]">
+                          {preset.label}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-[#64748B]">
+                          {preset.description}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={closeProvisionModal}
+                  className="rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-semibold text-[#64748B] hover:text-[#0F172A]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className={`inline-flex items-center gap-1.5 rounded-xl bg-[#011F7B] px-4 py-2 text-xs font-semibold text-white hover:bg-[#154CB3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09] ${CLAY_PILL_BASE}`}
+                >
+                  <UserPlus className="h-3.5 w-3.5 text-[#FFBA09]" aria-hidden="true" />
+                  Create User
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

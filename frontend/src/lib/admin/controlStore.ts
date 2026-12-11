@@ -5,6 +5,33 @@ import { DOMAIN_OWNERS, VALIDATION_LEVELS } from "@/data/controlDefaults";
 import { PLATFORMS_MODULES } from "@/data/modulesRegistry";
 import { OVERVIEW_MOCK_DATA } from "@/data/overviewMock";
 import {
+  ACCREDITATION_GAP_ALERTS,
+  ACCREDITATION_KPIS,
+  NAAC_CRITERIA_ITEMS,
+  UPCOMING_SUBMISSIONS,
+  type AccreditationGapAlert,
+  type NaacCriterionItem,
+  type UpcomingSubmissionItem,
+} from "@/data/accreditationMock";
+import {
+  COMPOSITE_CONTRIBUTION,
+  NIRF_PILLARS,
+  RANKING_INSIGHTS,
+  RANKING_KPIS,
+  type CompositeContributionSegment,
+  type NirfPillarItem,
+  type RankingInsightItem,
+} from "@/data/rankingMock";
+import {
+  ESG_KPIS,
+  ESG_PILLARS,
+  SDG_COVERAGE_ROWS,
+  SUSTAINABILITY_NOTES,
+  type EsgPillarItem,
+  type SdgCoverageRow,
+  type SustainabilityNoteItem,
+} from "@/data/esgMock";
+import {
   buildAuthHeaders,
   deriveReadinessStatus,
   getApiBaseUrl,
@@ -28,6 +55,67 @@ export type ModuleRolloutStatus = "live" | "queued" | "maintenance";
 export type ValidationGateMode = "blocking" | "advisory";
 export type ConnectorStatus = "connected" | "syncing" | "attention";
 export type ControlSyncStatus = "synced" | "saving" | "local-only" | "error";
+
+export type ManagedUserRole = "admin" | "owner" | "reviewer" | "viewer" | "guest";
+export type ManagedUserStatus = "active" | "invited" | "suspended";
+
+export interface ManagedUserRecord {
+  id: string;
+  fullName: string;
+  email: string;
+  role: ManagedUserRole;
+  department: string;
+  status: ManagedUserStatus;
+  allowedModuleIds: number[];
+  lastActiveAt: string | null;
+}
+
+export interface RoleAccessPolicy {
+  role: ManagedUserRole;
+  allowedModuleIds: number[];
+  canEdit: boolean;
+  canApprove: boolean;
+}
+
+export type AccreditationKpiItem = KpiMetric;
+export type RankingKpiItem = KpiMetric;
+export type EsgKpiItem = KpiMetric;
+
+export type {
+  AccreditationGapAlert,
+  NaacCriterionItem,
+  UpcomingSubmissionItem,
+  CompositeContributionSegment,
+  NirfPillarItem,
+  RankingInsightItem,
+  EsgPillarItem,
+  SdgCoverageRow,
+  SustainabilityNoteItem,
+};
+
+export interface AccreditationControlSlice {
+  autoDeriveKpis: boolean;
+  kpis: AccreditationKpiItem[];
+  criteria: NaacCriterionItem[];
+  gapAlerts: AccreditationGapAlert[];
+  upcomingSubmissions: UpcomingSubmissionItem[];
+}
+
+export interface RankingControlSlice {
+  autoDeriveKpis: boolean;
+  kpis: RankingKpiItem[];
+  pillars: NirfPillarItem[];
+  insights: RankingInsightItem[];
+  compositeContribution: CompositeContributionSegment[];
+}
+
+export interface EsgControlSlice {
+  autoDeriveKpis: boolean;
+  kpis: EsgKpiItem[];
+  pillars: EsgPillarItem[];
+  notes: SustainabilityNoteItem[];
+  sdgCoverage: SdgCoverageRow[];
+}
 
 export interface ModuleControlRecord {
   id: number;
@@ -87,6 +175,12 @@ export interface AcadIQControlState {
   connectors: DataConnectorControl[];
   domainOwners: DomainOwnerControl[];
   auditLog: AdminAuditEntry[];
+  managedUsers: ManagedUserRecord[];
+  activePreviewUserId: string | null;
+  accessPolicies: Record<ManagedUserRole, RoleAccessPolicy>;
+  accreditation: AccreditationControlSlice;
+  ranking: RankingControlSlice;
+  esg: EsgControlSlice;
 }
 
 export interface ControlStoreSnapshot {
@@ -169,6 +263,142 @@ const DEFAULT_CONNECTORS: DataConnectorControl[] = [
   },
 ];
 
+const ALL_MODULE_IDS: number[] = PLATFORMS_MODULES.map((m) => m.id);
+
+const DEFAULT_ACCESS_POLICIES: Record<ManagedUserRole, RoleAccessPolicy> = {
+  admin: {
+    role: "admin",
+    allowedModuleIds: [...ALL_MODULE_IDS],
+    canEdit: true,
+    canApprove: true,
+  },
+  owner: {
+    role: "owner",
+    allowedModuleIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+    canEdit: true,
+    canApprove: true,
+  },
+  reviewer: {
+    role: "reviewer",
+    allowedModuleIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+    canEdit: false,
+    canApprove: true,
+  },
+  viewer: {
+    role: "viewer",
+    allowedModuleIds: [1, 2, 3, 4],
+    canEdit: false,
+    canApprove: false,
+  },
+  guest: {
+    role: "guest",
+    allowedModuleIds: [1],
+    canEdit: false,
+    canApprove: false,
+  },
+};
+
+const DEFAULT_MANAGED_USERS: ManagedUserRecord[] = [
+  {
+    id: "usr-admin-1",
+    fullName: "Dr. Ananya Deshmukh",
+    email: "iqac.director@acadiq.edu",
+    role: "admin",
+    department: "IQAC Executive Cell",
+    status: "active",
+    allowedModuleIds: [...ALL_MODULE_IDS],
+    lastActiveAt: "2026-04-08T09:15:00Z",
+  },
+  {
+    id: "usr-owner-2",
+    fullName: "Prof. Vikramaditya Rao",
+    email: "dean.research@acadiq.edu",
+    role: "owner",
+    department: "Office of Research & Innovation",
+    status: "active",
+    allowedModuleIds: [1, 2, 3, 5, 7, 10, 11],
+    lastActiveAt: "2026-04-08T08:40:00Z",
+  },
+  {
+    id: "usr-reviewer-3",
+    fullName: "Dr. Meera Krishnan",
+    email: "registrar.compliance@acadiq.edu",
+    role: "reviewer",
+    department: "Registrar & Statutory Compliance",
+    status: "active",
+    allowedModuleIds: [1, 2, 3, 4, 12, 13],
+    lastActiveAt: "2026-04-07T16:20:00Z",
+  },
+  {
+    id: "usr-viewer-4",
+    fullName: "Arjun Menon",
+    email: "audit.observer@acadiq.edu",
+    role: "viewer",
+    department: "Academic Audit Panel",
+    status: "invited",
+    allowedModuleIds: [1, 2, 3, 4],
+    lastActiveAt: null,
+  },
+];
+
+function createDefaultAccreditationSlice(): AccreditationControlSlice {
+  return {
+    autoDeriveKpis: true,
+    kpis: ACCREDITATION_KPIS.map((kpi) => ({ ...kpi })),
+    criteria: NAAC_CRITERIA_ITEMS.map((item) => ({ ...item })),
+    gapAlerts: ACCREDITATION_GAP_ALERTS.map((alert) => ({ ...alert })),
+    upcomingSubmissions: UPCOMING_SUBMISSIONS.map((sub) => ({ ...sub })),
+  };
+}
+
+function createDefaultRankingSlice(): RankingControlSlice {
+  return {
+    autoDeriveKpis: true,
+    kpis: RANKING_KPIS.map((kpi) => ({ ...kpi })),
+    pillars: NIRF_PILLARS.map((pillar) => ({ ...pillar })),
+    insights: RANKING_INSIGHTS.map((insight) => ({ ...insight })),
+    compositeContribution: COMPOSITE_CONTRIBUTION.map((seg) => ({ ...seg })),
+  };
+}
+
+function createDefaultEsgSlice(): EsgControlSlice {
+  return {
+    autoDeriveKpis: true,
+    kpis: ESG_KPIS.map((kpi) => ({ ...kpi })),
+    pillars: ESG_PILLARS.map((pillar) => ({ ...pillar })),
+    notes: SUSTAINABILITY_NOTES.map((note) => ({ ...note })),
+    sdgCoverage: SDG_COVERAGE_ROWS.map((row) => ({ ...row })),
+  };
+}
+
+function cloneDefaultAccessPolicies(): Record<
+  ManagedUserRole,
+  RoleAccessPolicy
+> {
+  return {
+    admin: {
+      ...DEFAULT_ACCESS_POLICIES.admin,
+      allowedModuleIds: [...DEFAULT_ACCESS_POLICIES.admin.allowedModuleIds],
+    },
+    owner: {
+      ...DEFAULT_ACCESS_POLICIES.owner,
+      allowedModuleIds: [...DEFAULT_ACCESS_POLICIES.owner.allowedModuleIds],
+    },
+    reviewer: {
+      ...DEFAULT_ACCESS_POLICIES.reviewer,
+      allowedModuleIds: [...DEFAULT_ACCESS_POLICIES.reviewer.allowedModuleIds],
+    },
+    viewer: {
+      ...DEFAULT_ACCESS_POLICIES.viewer,
+      allowedModuleIds: [...DEFAULT_ACCESS_POLICIES.viewer.allowedModuleIds],
+    },
+    guest: {
+      ...DEFAULT_ACCESS_POLICIES.guest,
+      allowedModuleIds: [...DEFAULT_ACCESS_POLICIES.guest.allowedModuleIds],
+    },
+  };
+}
+
 function cloneOverview(
   source: InstitutionalOverviewPayload,
 ): InstitutionalOverviewPayload {
@@ -229,6 +459,15 @@ export function createDefaultControlState(): AcadIQControlState {
         target: "Module 01 · Overview",
       },
     ],
+    managedUsers: DEFAULT_MANAGED_USERS.map((user) => ({
+      ...user,
+      allowedModuleIds: [...user.allowedModuleIds],
+    })),
+    activePreviewUserId: null,
+    accessPolicies: cloneDefaultAccessPolicies(),
+    accreditation: createDefaultAccreditationSlice(),
+    ranking: createDefaultRankingSlice(),
+    esg: createDefaultEsgSlice(),
   };
 }
 
@@ -329,13 +568,327 @@ export function recomputeDerivedKpis(
 export function updateFrameworkStatuses(
   items: FrameworkReadinessItem[],
 ): FrameworkReadinessItem[] {
-  return items.map((item) => ({
-    ...item,
-    scorePct: Math.max(0, Math.min(100, Math.round(item.scorePct))),
-    openGapsCount: Math.max(0, Math.round(item.openGapsCount)),
-    sharedElementsCount: Math.max(0, Math.round(item.sharedElementsCount)),
-    status: deriveReadinessStatus(item.scorePct),
-  }));
+  return items.map((item) => {
+    const scorePct = Math.max(0, Math.min(100, Math.round(item.scorePct)));
+    return {
+      ...item,
+      scorePct,
+      openGapsCount: Math.max(0, Math.round(item.openGapsCount)),
+      sharedElementsCount: Math.max(0, Math.round(item.sharedElementsCount)),
+      status: deriveReadinessStatus(scorePct),
+    };
+  });
+}
+
+function clampPct(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+export function normalizeNaacCriteria(
+  items: NaacCriterionItem[],
+): NaacCriterionItem[] {
+  return items.map((item) => {
+    const scorePct = clampPct(item.scorePct);
+    return {
+      ...item,
+      scorePct,
+      metricsCount: Math.max(0, Math.round(item.metricsCount)),
+      pendingDocs: Math.max(0, Math.round(item.pendingDocs)),
+      status: deriveReadinessStatus(scorePct),
+    };
+  });
+}
+
+export function recomputeAccreditationKpis(
+  slice: AccreditationControlSlice,
+): AccreditationKpiItem[] {
+  const onTrackCount = slice.criteria.filter(
+    (item) => item.status === "on_track",
+  ).length;
+  const totalPendingDocs = slice.criteria.reduce(
+    (sum, item) => sum + Math.max(0, item.pendingDocs),
+    0,
+  );
+
+  return slice.kpis.map((kpi) => {
+    if (kpi.id === "criteria-on-track") {
+      return {
+        ...kpi,
+        value: String(onTrackCount),
+        unit: `/ ${slice.criteria.length}`,
+      };
+    }
+    if (kpi.id === "evidence-pending") {
+      return {
+        ...kpi,
+        value: String(totalPendingDocs),
+      };
+    }
+    return kpi;
+  });
+}
+
+export function normalizeNirfPillars(
+  items: NirfPillarItem[],
+): NirfPillarItem[] {
+  return items.map((item) => {
+    const readinessPct = clampPct(item.readinessPct);
+    return {
+      ...item,
+      weightPct: clampPct(item.weightPct),
+      readinessPct,
+      status: deriveReadinessStatus(readinessPct),
+    };
+  });
+}
+
+export function recomputeRankingKpis(
+  slice: RankingControlSlice,
+): RankingKpiItem[] {
+  const totalWeight = slice.pillars.reduce(
+    (sum, item) => sum + Math.max(0, item.weightPct),
+    0,
+  );
+  const weightedSum = slice.pillars.reduce(
+    (sum, item) =>
+      sum + Math.max(0, item.weightPct) * clampPct(item.readinessPct),
+    0,
+  );
+  const compositeScore = totalWeight > 0 ? weightedSum / totalWeight : 0;
+  const onTrackCount = slice.pillars.filter(
+    (item) => item.status === "on_track",
+  ).length;
+
+  return slice.kpis.map((kpi) => {
+    if (kpi.id === "nirf-composite") {
+      return {
+        ...kpi,
+        value: compositeScore.toFixed(1),
+      };
+    }
+    if (kpi.id === "pillars-on-track") {
+      return {
+        ...kpi,
+        value: String(onTrackCount),
+        unit: `/ ${slice.pillars.length}`,
+      };
+    }
+    return kpi;
+  });
+}
+
+export function normalizeEsgPillars(items: EsgPillarItem[]): EsgPillarItem[] {
+  return items.map((item) => {
+    const scorePct = clampPct(item.scorePct);
+    return {
+      ...item,
+      scorePct,
+      status: deriveReadinessStatus(scorePct),
+    };
+  });
+}
+
+export function recomputeEsgKpis(slice: EsgControlSlice): EsgKpiItem[] {
+  const avgScore =
+    slice.pillars.length > 0
+      ? Math.round(
+          slice.pillars.reduce((sum, item) => sum + clampPct(item.scorePct), 0) /
+            slice.pillars.length,
+        )
+      : 0;
+  const compositeStatus = deriveReadinessStatus(avgScore);
+  const statusSubtext =
+    compositeStatus === "on_track"
+      ? "On Track"
+      : compositeStatus === "watch"
+        ? "Watch"
+        : "At Risk";
+
+  return slice.kpis.map((kpi) => {
+    if (kpi.id === "esg-composite") {
+      return {
+        ...kpi,
+        value: String(avgScore),
+        subtext: statusSubtext,
+      };
+    }
+    return kpi;
+  });
+}
+
+const VALID_ROLES: ManagedUserRole[] = [
+  "admin",
+  "owner",
+  "reviewer",
+  "viewer",
+  "guest",
+];
+
+function isValidRole(value: unknown): value is ManagedUserRole {
+  return (
+    typeof value === "string" &&
+    (VALID_ROLES as string[]).includes(value)
+  );
+}
+
+function normalizeAllowedModuleIds(raw: unknown, fallback: number[]): number[] {
+  if (!Array.isArray(raw)) {
+    return [...fallback];
+  }
+  return raw.filter(
+    (id): id is number => typeof id === "number" && Number.isFinite(id),
+  );
+}
+
+function normalizeAccessPolicies(
+  raw: Partial<Record<ManagedUserRole, Partial<RoleAccessPolicy>>> | undefined,
+  fallback: Record<ManagedUserRole, RoleAccessPolicy>,
+): Record<ManagedUserRole, RoleAccessPolicy> {
+  if (!raw || typeof raw !== "object") {
+    return fallback;
+  }
+
+  const next = {} as Record<ManagedUserRole, RoleAccessPolicy>;
+  for (const role of VALID_ROLES) {
+    const entry = raw[role];
+    const base = fallback[role];
+    next[role] =
+      entry && typeof entry === "object"
+        ? {
+            role,
+            allowedModuleIds: normalizeAllowedModuleIds(
+              entry.allowedModuleIds,
+              base.allowedModuleIds,
+            ),
+            canEdit:
+              typeof entry.canEdit === "boolean" ? entry.canEdit : base.canEdit,
+            canApprove:
+              typeof entry.canApprove === "boolean"
+                ? entry.canApprove
+                : base.canApprove,
+          }
+        : {
+            ...base,
+            allowedModuleIds: [...base.allowedModuleIds],
+          };
+  }
+  return next;
+}
+
+function normalizeManagedUsers(
+  raw: unknown,
+  fallback: ManagedUserRecord[],
+): ManagedUserRecord[] {
+  if (!Array.isArray(raw)) {
+    return fallback;
+  }
+  return raw
+    .filter(
+      (item): item is Partial<ManagedUserRecord> =>
+        Boolean(item) && typeof item === "object",
+    )
+    .map((item, index) => {
+      const role: ManagedUserRole = isValidRole(item.role)
+        ? item.role
+        : "viewer";
+      const status: ManagedUserStatus =
+        item.status === "active" ||
+        item.status === "invited" ||
+        item.status === "suspended"
+          ? item.status
+          : "active";
+      return {
+        id:
+          typeof item.id === "string" && item.id.trim()
+            ? item.id
+            : `usr-${index + 1}`,
+        fullName:
+          typeof item.fullName === "string" ? item.fullName : "University User",
+        email: typeof item.email === "string" ? item.email : "",
+        role,
+        department:
+          typeof item.department === "string" ? item.department : "General",
+        status,
+        allowedModuleIds: normalizeAllowedModuleIds(
+          item.allowedModuleIds,
+          DEFAULT_ACCESS_POLICIES[role].allowedModuleIds,
+        ),
+        lastActiveAt:
+          typeof item.lastActiveAt === "string" ? item.lastActiveAt : null,
+      };
+    });
+}
+
+function normalizeAccreditationSlice(
+  raw: Partial<AccreditationControlSlice> | undefined,
+  fallback: AccreditationControlSlice,
+): AccreditationControlSlice {
+  if (!raw || typeof raw !== "object") {
+    return fallback;
+  }
+  return {
+    autoDeriveKpis:
+      typeof raw.autoDeriveKpis === "boolean"
+        ? raw.autoDeriveKpis
+        : fallback.autoDeriveKpis,
+    kpis: Array.isArray(raw.kpis) ? raw.kpis : fallback.kpis,
+    criteria: Array.isArray(raw.criteria)
+      ? normalizeNaacCriteria(raw.criteria)
+      : fallback.criteria,
+    gapAlerts: Array.isArray(raw.gapAlerts) ? raw.gapAlerts : fallback.gapAlerts,
+    upcomingSubmissions: Array.isArray(raw.upcomingSubmissions)
+      ? raw.upcomingSubmissions
+      : fallback.upcomingSubmissions,
+  };
+}
+
+function normalizeRankingSlice(
+  raw: Partial<RankingControlSlice> | undefined,
+  fallback: RankingControlSlice,
+): RankingControlSlice {
+  if (!raw || typeof raw !== "object") {
+    return fallback;
+  }
+  return {
+    autoDeriveKpis:
+      typeof raw.autoDeriveKpis === "boolean"
+        ? raw.autoDeriveKpis
+        : fallback.autoDeriveKpis,
+    kpis: Array.isArray(raw.kpis) ? raw.kpis : fallback.kpis,
+    pillars: Array.isArray(raw.pillars)
+      ? normalizeNirfPillars(raw.pillars)
+      : fallback.pillars,
+    insights: Array.isArray(raw.insights) ? raw.insights : fallback.insights,
+    compositeContribution: Array.isArray(raw.compositeContribution)
+      ? raw.compositeContribution
+      : fallback.compositeContribution,
+  };
+}
+
+function normalizeEsgSlice(
+  raw: Partial<EsgControlSlice> | undefined,
+  fallback: EsgControlSlice,
+): EsgControlSlice {
+  if (!raw || typeof raw !== "object") {
+    return fallback;
+  }
+  return {
+    autoDeriveKpis:
+      typeof raw.autoDeriveKpis === "boolean"
+        ? raw.autoDeriveKpis
+        : fallback.autoDeriveKpis,
+    kpis: Array.isArray(raw.kpis) ? raw.kpis : fallback.kpis,
+    pillars: Array.isArray(raw.pillars)
+      ? normalizeEsgPillars(raw.pillars)
+      : fallback.pillars,
+    notes: Array.isArray(raw.notes) ? raw.notes : fallback.notes,
+    sdgCoverage: Array.isArray(raw.sdgCoverage)
+      ? raw.sdgCoverage
+      : fallback.sdgCoverage,
+  };
 }
 
 function normalizeParsedControlState(
@@ -346,7 +899,7 @@ function normalizeParsedControlState(
   }
 
   const ov = parsed.overview as Partial<InstitutionalOverviewPayload>;
-  const hasAllArrays =
+  const hasAllBaseArrays =
     Array.isArray(ov.kpis) &&
     Array.isArray(ov.frameworkReadiness) &&
     Array.isArray(ov.keyObservations) &&
@@ -363,7 +916,46 @@ function normalizeParsedControlState(
     typeof ov.reportingCycle === "string" &&
     typeof ov.lastUpdated === "string";
 
-  if (hasAllArrays) {
+  const hasExtendedSlices =
+    Array.isArray(parsed.managedUsers) &&
+    Boolean(parsed.accessPolicies) &&
+    Boolean(parsed.accreditation) &&
+    Boolean(parsed.ranking) &&
+    Boolean(parsed.esg);
+
+  const defaults =
+    hasAllBaseArrays && hasExtendedSlices ? null : createDefaultControlState();
+
+  const fallbackUsers = defaults ? defaults.managedUsers : [];
+  const fallbackPolicies = defaults
+    ? defaults.accessPolicies
+    : cloneDefaultAccessPolicies();
+  const fallbackAccreditation = defaults
+    ? defaults.accreditation
+    : createDefaultAccreditationSlice();
+  const fallbackRanking = defaults
+    ? defaults.ranking
+    : createDefaultRankingSlice();
+  const fallbackEsg = defaults ? defaults.esg : createDefaultEsgSlice();
+
+  const managedUsers = normalizeManagedUsers(parsed.managedUsers, fallbackUsers);
+  const activePreviewUserId =
+    typeof parsed.activePreviewUserId === "string" &&
+    parsed.activePreviewUserId.trim()
+      ? parsed.activePreviewUserId
+      : null;
+  const accessPolicies = normalizeAccessPolicies(
+    parsed.accessPolicies,
+    fallbackPolicies,
+  );
+  const accreditation = normalizeAccreditationSlice(
+    parsed.accreditation,
+    fallbackAccreditation,
+  );
+  const ranking = normalizeRankingSlice(parsed.ranking, fallbackRanking);
+  const esg = normalizeEsgSlice(parsed.esg, fallbackEsg);
+
+  if (hasAllBaseArrays) {
     return {
       version: 1,
       autoDeriveKpis: parsed.autoDeriveKpis as boolean,
@@ -385,42 +977,57 @@ function normalizeParsedControlState(
       connectors: parsed.connectors as DataConnectorControl[],
       domainOwners: parsed.domainOwners as DomainOwnerControl[],
       auditLog: parsed.auditLog as AdminAuditEntry[],
+      managedUsers,
+      activePreviewUserId,
+      accessPolicies,
+      accreditation,
+      ranking,
+      esg,
     };
   }
 
-  // Lazy fallback: allocate defaults only when any required field is missing.
-  const defaults = createDefaultControlState();
+  const safeDefaults = defaults!;
   return {
     version: 1,
     autoDeriveKpis:
       typeof parsed.autoDeriveKpis === "boolean"
         ? parsed.autoDeriveKpis
-        : defaults.autoDeriveKpis,
+        : safeDefaults.autoDeriveKpis,
     overview: {
-      ...defaults.overview,
+      ...safeDefaults.overview,
       ...ov,
-      kpis: Array.isArray(ov.kpis) ? ov.kpis : defaults.overview.kpis,
+      kpis: Array.isArray(ov.kpis) ? ov.kpis : safeDefaults.overview.kpis,
       frameworkReadiness: Array.isArray(ov.frameworkReadiness)
         ? updateFrameworkStatuses(ov.frameworkReadiness)
-        : defaults.overview.frameworkReadiness,
+        : safeDefaults.overview.frameworkReadiness,
       keyObservations: Array.isArray(ov.keyObservations)
         ? ov.keyObservations
-        : defaults.overview.keyObservations,
+        : safeDefaults.overview.keyObservations,
       dataConfidenceMix: Array.isArray(ov.dataConfidenceMix)
         ? ov.dataConfidenceMix
-        : defaults.overview.dataConfidenceMix,
+        : safeDefaults.overview.dataConfidenceMix,
     },
-    modules: Array.isArray(parsed.modules) ? parsed.modules : defaults.modules,
+    modules: Array.isArray(parsed.modules)
+      ? parsed.modules
+      : safeDefaults.modules,
     validationGates: Array.isArray(parsed.validationGates)
       ? parsed.validationGates
-      : defaults.validationGates,
+      : safeDefaults.validationGates,
     connectors: Array.isArray(parsed.connectors)
       ? parsed.connectors
-      : defaults.connectors,
+      : safeDefaults.connectors,
     domainOwners: Array.isArray(parsed.domainOwners)
       ? parsed.domainOwners
-      : defaults.domainOwners,
-    auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : defaults.auditLog,
+      : safeDefaults.domainOwners,
+    auditLog: Array.isArray(parsed.auditLog)
+      ? parsed.auditLog
+      : safeDefaults.auditLog,
+    managedUsers,
+    activePreviewUserId,
+    accessPolicies,
+    accreditation,
+    ranking,
+    esg,
   };
 }
 
@@ -984,9 +1591,45 @@ function commitStoreState(
     };
   }
 
+  let nextAccreditation: AccreditationControlSlice = {
+    ...nextBase.accreditation,
+    criteria: normalizeNaacCriteria(nextBase.accreditation.criteria),
+  };
+  if (nextAccreditation.autoDeriveKpis) {
+    nextAccreditation = {
+      ...nextAccreditation,
+      kpis: recomputeAccreditationKpis(nextAccreditation),
+    };
+  }
+
+  let nextRanking: RankingControlSlice = {
+    ...nextBase.ranking,
+    pillars: normalizeNirfPillars(nextBase.ranking.pillars),
+  };
+  if (nextRanking.autoDeriveKpis) {
+    nextRanking = {
+      ...nextRanking,
+      kpis: recomputeRankingKpis(nextRanking),
+    };
+  }
+
+  let nextEsg: EsgControlSlice = {
+    ...nextBase.esg,
+    pillars: normalizeEsgPillars(nextBase.esg.pillars),
+  };
+  if (nextEsg.autoDeriveKpis) {
+    nextEsg = {
+      ...nextEsg,
+      kpis: recomputeEsgKpis(nextEsg),
+    };
+  }
+
   const nextState: AcadIQControlState = {
     ...nextBase,
     overview: nextOverview,
+    accreditation: nextAccreditation,
+    ranking: nextRanking,
+    esg: nextEsg,
     auditLog: audit
       ? appendAuditEntry(nextBase.auditLog, audit.action, audit.target)
       : nextBase.auditLog,
@@ -1182,6 +1825,41 @@ export function useDashboardShellMeta(
     institutionName: defaultInstitutionName,
     dataLayerStatus: defaultDataLayerStatus,
   };
+}
+
+const DEFAULT_ACCREDITATION_FALLBACK: AccreditationControlSlice =
+  createDefaultAccreditationSlice();
+const DEFAULT_RANKING_FALLBACK: RankingControlSlice =
+  createDefaultRankingSlice();
+const DEFAULT_ESG_FALLBACK: EsgControlSlice = createDefaultEsgSlice();
+
+/**
+ * Synced Module 02 (Accreditation & Quality) data hook.
+ * Returns mock defaults before mount / when untouched so baseline tests stay green.
+ */
+export function useSyncedAccreditationData(): AccreditationControlSlice {
+  const { state, hasPersistedOverrides } = useAcadIQControlState();
+  return hasPersistedOverrides
+    ? state.accreditation
+    : DEFAULT_ACCREDITATION_FALLBACK;
+}
+
+/**
+ * Synced Module 03 (Ranking Intelligence) data hook.
+ * Returns mock defaults before mount / when untouched so baseline tests stay green.
+ */
+export function useSyncedRankingData(): RankingControlSlice {
+  const { state, hasPersistedOverrides } = useAcadIQControlState();
+  return hasPersistedOverrides ? state.ranking : DEFAULT_RANKING_FALLBACK;
+}
+
+/**
+ * Synced Module 04 (ESG & Sustainability) data hook.
+ * Returns mock defaults before mount / when untouched so baseline tests stay green.
+ */
+export function useSyncedEsgData(): EsgControlSlice {
+  const { state, hasPersistedOverrides } = useAcadIQControlState();
+  return hasPersistedOverrides ? state.esg : DEFAULT_ESG_FALLBACK;
 }
 
 export function createNewObservation(

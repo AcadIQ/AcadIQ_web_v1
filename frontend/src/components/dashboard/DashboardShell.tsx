@@ -2,11 +2,12 @@
 
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
-import { AlertCircle, LogIn, Menu, SlidersHorizontal, UserCheck } from "lucide-react";
-import { ChangePasswordView } from "@/components/auth/ChangePasswordView";
+import { AlertCircle, Eye, Lock, LogIn, Menu, SlidersHorizontal, UserCheck } from "lucide-react";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
-import { useDashboardShellMeta } from "@/lib/admin/controlStore";
-import { useRequireSession } from "@/lib/session/useRequireSession";
+import {
+  useAcadIQControlState,
+  useDashboardShellMeta,
+} from "@/lib/admin/controlStore";
 import { useSupabaseAuthStatus } from "@/lib/supabase/client";
 
 export interface DashboardShellProps {
@@ -29,7 +30,6 @@ export function DashboardShell({
   institutionName = "CHRIST (Deemed to be University), Bengaluru",
   briefLabel = "Confidential working brief",
   dataLayerStatus = "Live Data Layer",
-  requireAdmin,
   children,
 }: DashboardShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -47,46 +47,35 @@ export function DashboardShell({
       new URLSearchParams(window.location.search).get("notice") === "admin_required",
     () => false,
   );
-  const {
-    status: sessionStatus,
-    accessToken,
-    email: sessionEmail,
-    username: sessionUsername,
-    refresh: refreshSession,
-  } = useRequireSession({
-    requireAdmin: requireAdmin ?? activeModuleId <= 0,
-  });
 
   const {
     institutionName: effectiveInstitutionName,
     dataLayerStatus: effectiveDataLayerStatus,
   } = useDashboardShellMeta(institutionName, dataLayerStatus);
+  const { state: controlState, commitState } = useAcadIQControlState();
+  const previewUser = controlState.activePreviewUserId
+    ? controlState.managedUsers.find(
+        (u) => u.id === controlState.activePreviewUserId,
+      ) ?? null
+    : null;
+  const isModuleRestricted = Boolean(
+    previewUser &&
+      activeModuleId > 0 &&
+      !previewUser.allowedModuleIds.includes(activeModuleId),
+  );
+  const handleReturnToAdmin = () => {
+    commitState(
+      (prev) => ({
+        ...prev,
+        activePreviewUserId: null,
+      }),
+      {
+        action: "Exited user access preview",
+        target: previewUser?.fullName ?? "Admin View",
+      },
+    );
+  };
   const { email: authEmail } = useSupabaseAuthStatus();
-
-  if (sessionStatus === "loading") {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] px-4 text-sm font-medium text-[#011F7B]">
-        Verifying institutional session...
-      </div>
-    );
-  }
-
-  if (sessionStatus === "must_change_password") {
-    return (
-      <ChangePasswordView
-        accessToken={accessToken ?? ""}
-        email={sessionEmail ?? ""}
-        username={sessionUsername}
-        onSuccess={() => {
-          void refreshSession();
-        }}
-      />
-    );
-  }
-
-  if (sessionStatus === "unauthenticated" || sessionStatus === "forbidden_admin") {
-    return null;
-  }
 
   const code =
     activeModuleId <= 0
@@ -175,7 +164,7 @@ export function DashboardShell({
                   {effectiveDataLayerStatus}
                 </span>
 
-                {activeModuleId > 0 && (
+                {activeModuleId > 0 && (!previewUser || previewUser.role === "admin") && (
                   <Link
                     href="/dashboard/admin"
                     className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white/80 px-3 py-1 text-xs font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3]/40 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
@@ -217,6 +206,30 @@ export function DashboardShell({
 
         {/* Main Content Area */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 max-w-[1440px] w-full mx-auto">
+          {previewUser && (
+            <div
+              role="status"
+              className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#154CB3]/20 bg-[#154CB3]/[0.06] px-4 py-2.5 text-xs text-[#0F172A]"
+            >
+              <span className="inline-flex items-center gap-2 font-medium">
+                <Eye className="h-4 w-4 shrink-0 text-[#154CB3]" aria-hidden="true" />
+                <span>
+                  Previewing as{" "}
+                  <strong className="font-semibold text-[#011F7B]">
+                    {previewUser.fullName}
+                  </strong>{" "}
+                  <span className="text-[#64748B]">({previewUser.role})</span>
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={handleReturnToAdmin}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#154CB3]/25 bg-white px-3 py-1 text-xs font-semibold text-[#011F7B] shadow-xs transition-colors hover:border-[#154CB3]/50 hover:bg-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+              >
+                Return to Admin
+              </button>
+            </div>
+          )}
           {adminRequiredNotice && !adminNoticeDismissed && (
             <div
               role="status"
@@ -235,7 +248,40 @@ export function DashboardShell({
               </button>
             </div>
           )}
-          {children}
+          {isModuleRestricted ? (
+            <section
+              aria-label="Access Restricted"
+              className="mx-auto max-w-xl rounded-2xl border border-[#E2E8F0] bg-white/85 p-8 text-center shadow-[0_8px_28px_rgba(1,31,123,0.06)] backdrop-blur-md"
+            >
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#011F7B]/10 text-[#011F7B]">
+                <Lock className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <h2 className="mt-4 text-lg font-bold tracking-tight text-[#0F172A]">
+                Access Restricted
+              </h2>
+              <p className="mt-2 text-sm text-[#64748B]">
+                Previewing as {previewUser?.fullName} ({previewUser?.role}). This
+                account does not have access to Module {code} ({title}).
+              </p>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center justify-center rounded-lg bg-[#011F7B] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#154CB3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                >
+                  Back to Institutional Overview
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleReturnToAdmin}
+                  className="inline-flex items-center justify-center rounded-lg border border-[#E2E8F0] bg-white px-4 py-2 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                >
+                  Return to Admin
+                </button>
+              </div>
+            </section>
+          ) : (
+            children
+          )}
         </main>
 
         {/* Bottom Platform Footer */}

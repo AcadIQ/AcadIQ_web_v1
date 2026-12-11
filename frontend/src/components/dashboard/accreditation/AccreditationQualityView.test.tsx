@@ -1,13 +1,21 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { AccreditationQualityView } from "@/components/dashboard/accreditation/AccreditationQualityView";
 import {
   ACCREDITATION_GAP_ALERTS,
   NAAC_CRITERIA_ITEMS,
   UPCOMING_SUBMISSIONS,
 } from "@/data/accreditationMock";
+import {
+  clearStoredControlState,
+  createDefaultControlState,
+  writeStoredControlState,
+} from "@/lib/admin/controlStore";
 
 describe("AccreditationQualityView", () => {
+  beforeEach(() => {
+    clearStoredControlState();
+  });
   it("renders all 4 KPI cards with expected labels and values", () => {
     render(<AccreditationQualityView />);
 
@@ -119,5 +127,23 @@ describe("AccreditationQualityView", () => {
     expect(
       within(submissionsSection).getByText("NBA (CS Dept)"),
     ).toBeInTheDocument();
+  });
+
+  it("syncs updated Module 02 criterion percentage from stored control state", () => {
+    const state = createDefaultControlState();
+    state.accreditation.criteria = state.accreditation.criteria.map((item, idx) =>
+      idx === 0 ? { ...item, scorePct: 95 } : item,
+    );
+    writeStoredControlState(state);
+
+    render(<AccreditationQualityView />);
+
+    const criteriaSection = screen.getByRole("region", {
+      name: "NAAC criteria readiness status",
+    });
+    const curricularButton = within(criteriaSection).getByRole("button", {
+      name: /Curricular Aspects/i,
+    });
+    expect(within(curricularButton).getByText("95%")).toBeInTheDocument();
   });
 });

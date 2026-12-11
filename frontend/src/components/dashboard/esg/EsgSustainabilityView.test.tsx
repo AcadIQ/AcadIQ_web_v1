@@ -1,13 +1,21 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { EsgSustainabilityView } from "@/components/dashboard/esg/EsgSustainabilityView";
 import {
   ESG_PILLARS,
   SDG_COVERAGE_ROWS,
   SUSTAINABILITY_NOTES,
 } from "@/data/esgMock";
+import {
+  clearStoredControlState,
+  createDefaultControlState,
+  writeStoredControlState,
+} from "@/lib/admin/controlStore";
 
 describe("EsgSustainabilityView", () => {
+  beforeEach(() => {
+    clearStoredControlState();
+  });
   it("renders all 4 KPI cards with expected labels and values", () => {
     render(<EsgSustainabilityView />);
 
@@ -100,5 +108,20 @@ describe("EsgSustainabilityView", () => {
 
     expect(within(sdgTable).getByText("SDG 13")).toBeInTheDocument();
     expect(within(sdgTable).getByText("Climate Action")).toBeInTheDocument();
+  });
+
+  it("syncs updated Module 04 pillar percentage from stored control state", () => {
+    const state = createDefaultControlState();
+    state.esg.pillars = state.esg.pillars.map((pillar, idx) =>
+      idx === 0 ? { ...pillar, scorePct: 67 } : pillar,
+    );
+    writeStoredControlState(state);
+
+    render(<EsgSustainabilityView />);
+
+    const environmentalButton = screen.getByRole("button", {
+      name: /Environmental/i,
+    });
+    expect(within(environmentalButton).getByText("67%")).toBeInTheDocument();
   });
 });

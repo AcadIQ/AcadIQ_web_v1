@@ -1,8 +1,19 @@
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { AdminControlCenterView } from "@/components/dashboard/admin/AdminControlCenterView";
-import { readStoredControlState } from "@/lib/admin/controlStore";
+import {
+  clearStoredControlState,
+  readStoredControlState,
+  resetControlCache,
+} from "@/lib/admin/controlStore";
 import * as supabaseClient from "@/lib/supabase/client";
 import * as authApi from "@/lib/api/auth";
 
@@ -27,10 +38,15 @@ describe("AdminControlCenterView", () => {
 
   beforeEach(() => {
     window.localStorage.clear();
+    clearStoredControlState(false);
+    resetControlCache();
     delete process.env.NEXT_PUBLIC_API_BASE_URL;
   });
 
   afterEach(() => {
+    cleanup();
+    clearStoredControlState(false);
+    resetControlCache();
     vi.restoreAllMocks();
     if (originalBaseUrl === undefined) {
       delete process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -39,13 +55,19 @@ describe("AdminControlCenterView", () => {
     }
   });
 
-  it("renders all 6 control tabs and persists institution & cycle changes", () => {
+  it("renders all 7 control tabs and persists institution & cycle changes", () => {
     render(<AdminControlCenterView />);
 
     const tablist = screen.getByRole("tablist", {
       name: "Admin control sections",
     });
-    expect(within(tablist).getAllByRole("tab")).toHaveLength(6);
+    expect(within(tablist).getAllByRole("tab")).toHaveLength(7);
+    expect(
+      within(tablist).getByRole("tab", { name: "Modules 02–04 Data" }),
+    ).toBeInTheDocument();
+    expect(
+      within(tablist).getByRole("tab", { name: "Access & Users" }),
+    ).toBeInTheDocument();
 
     const cycleInput = screen.getByLabelText("Active Cycle");
     fireEvent.change(cycleInput, { target: { value: "AY 2026–27 · Q1" } });
@@ -125,17 +147,95 @@ describe("AdminControlCenterView", () => {
     expect(screen.getByText("Baseline Snapshot")).toBeInTheDocument();
   });
 
-  it("switches to the Users tab and renders the users panel", () => {
+  it("switches to Access & Users, toggles user module permissions, and toggles preview mode", () => {
     render(<AdminControlCenterView />);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Users" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Access & Users" }));
 
-    const panel = screen.getByRole("tabpanel", { name: "Users" });
+    const panel = screen.getByRole("tabpanel", { name: "Access & Users" });
+    expect(
+      within(panel).getByText("Local Access Directory & Module Permissions"),
+    ).toBeInTheDocument();
+
+    const raoRow = within(panel)
+      .getByText("Prof. Vikramaditya Rao")
+      .closest("tr")!;
+    const modulesBtn = within(raoRow).getByRole("button", {
+      name: /\/ 15 modules/,
+    });
+    const initialModulesLabel = modulesBtn.textContent ?? "";
+    fireEvent.click(modulesBtn);
+
     expect(
       within(panel).getByText(
-        "Tenant User Provisioning Unavailable in Local Preview",
+        /Module Access \(01–15\) — Prof\. Vikramaditya Rao/,
       ),
     ).toBeInTheDocument();
+
+    fireEvent.click(
+      within(panel).getByRole("button", { name: /^02\s*Accreditation & Quality$/ }),
+    );
+    expect(
+      within(raoRow).getByRole("button", { name: /\/ 15 modules/ }).textContent,
+    ).not.toBe(initialModulesLabel);
+
+    fireEvent.click(
+      within(raoRow).getByRole("button", { name: "Preview as User" }),
+    );
+    expect(
+      within(panel).getByText("Live User Preview Active"),
+    ).toBeInTheDocument();
+
+    const stopButtons = within(panel).getAllByRole("button", {
+      name: "Stop Preview",
+    });
+    fireEvent.click(stopButtons[0]);
+    expect(
+      within(panel).queryByText("Live User Preview Active"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("edits Modules 02–04 Data across Accreditation, Ranking, and ESG sub-tabs and resets to baseline", () => {
+    render(<AdminControlCenterView />);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Modules 02–04 Data" }));
+
+    // 02 Accreditation
+    const c1ScoreSlider = screen.getByLabelText("C1 score percentage");
+    fireEvent.change(c1ScoreSlider, { target: { value: "62" } });
+    expect(
+      readStoredControlState()?.accreditation.criteria.find(
+        (c) => c.code === "C1",
+      )?.scorePct,
+    ).toBe(62);
+
+    // 03 Ranking
+    fireEvent.click(screen.getByRole("tab", { name: "03 Ranking" }));
+    const tlrSlider = screen.getByLabelText("TLR readiness percentage");
+    fireEvent.change(tlrSlider, { target: { value: "93" } });
+    expect(
+      readStoredControlState()?.ranking.pillars.find((p) => p.code === "TLR")
+        ?.readinessPct,
+    ).toBe(93);
+
+    // 04 ESG
+    fireEvent.click(screen.getByRole("tab", { name: "04 ESG" }));
+    const envSlider = screen.getByLabelText(
+      "Environmental readiness percentage",
+    );
+    fireEvent.change(envSlider, { target: { value: "72" } });
+    expect(
+      readStoredControlState()?.esg.pillars.find(
+        (p) => p.id === "environmental",
+      )?.scorePct,
+    ).toBe(72);
+
+    // Reset via Reset to Baseline -> Confirm Reset
+    fireEvent.click(screen.getByRole("button", { name: "Reset to Baseline" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Reset" }));
+
+    expect(readStoredControlState()).toBeNull();
+    expect(screen.getByText("Baseline Snapshot")).toBeInTheDocument();
   });
 
   it("blocks editing and renders 403 Apex Admin Access Required card for authenticated non-admin users", async () => {

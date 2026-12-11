@@ -1,13 +1,21 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { RankingIntelligenceView } from "@/components/dashboard/ranking/RankingIntelligenceView";
 import {
   COMPOSITE_CONTRIBUTION,
   NIRF_PILLARS,
   RANKING_INSIGHTS,
 } from "@/data/rankingMock";
+import {
+  clearStoredControlState,
+  createDefaultControlState,
+  writeStoredControlState,
+} from "@/lib/admin/controlStore";
 
 describe("RankingIntelligenceView", () => {
+  beforeEach(() => {
+    clearStoredControlState();
+  });
   it("renders all 4 KPI cards with expected labels and values", () => {
     render(<RankingIntelligenceView />);
 
@@ -163,5 +171,23 @@ describe("RankingIntelligenceView", () => {
       expect(legendButton).toBeInTheDocument();
       expect(within(legendButton).getByText(pct)).toBeInTheDocument();
     }
+  });
+
+  it("syncs updated Module 03 pillar percentage from stored control state", () => {
+    const state = createDefaultControlState();
+    state.ranking.pillars = state.ranking.pillars.map((pillar, idx) =>
+      idx === 0 ? { ...pillar, readinessPct: 93 } : pillar,
+    );
+    writeStoredControlState(state);
+
+    render(<RankingIntelligenceView />);
+
+    const pillarsSection = screen.getByRole("region", {
+      name: "NIRF Pillar Readiness — 2025 Methodology",
+    });
+    const tlrButton = within(pillarsSection).getByRole("button", {
+      name: /Teaching, Learning & Resources/i,
+    });
+    expect(within(tlrButton).getByText("93%")).toBeInTheDocument();
   });
 });

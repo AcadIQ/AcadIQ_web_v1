@@ -15,6 +15,7 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Users,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
@@ -34,6 +35,7 @@ import { KpisReadinessTab } from "./KpisReadinessTab";
 import { ObservationsTab } from "./ObservationsTab";
 import { ModulesOwnersTab } from "./ModulesOwnersTab";
 import { ValidationGatesTab } from "./ValidationGatesTab";
+import { ModulesDataTab } from "./ModulesDataTab";
 import { UsersTab } from "./UsersTab";
 
 type AdminTabId =
@@ -41,6 +43,7 @@ type AdminTabId =
   | "kpis"
   | "observations"
   | "modules"
+  | "modules-data"
   | "validation"
   | "users";
 
@@ -53,8 +56,9 @@ const ADMIN_TABS: {
   { id: "kpis", label: "KPIs & Readiness", Icon: Gauge },
   { id: "observations", label: "Observations", Icon: BellRing },
   { id: "modules", label: "Modules & Owners", Icon: Layers },
+  { id: "modules-data", label: "Modules 02–04 Data", Icon: SlidersHorizontal },
   { id: "validation", label: "5-Level Validation", Icon: ShieldCheck },
-  { id: "users", label: "Users", Icon: Users },
+  { id: "users", label: "Access & Users", Icon: Users },
 ];
 
 const ADMIN_TAB_LABELS: Record<AdminTabId, string> = {
@@ -62,8 +66,9 @@ const ADMIN_TAB_LABELS: Record<AdminTabId, string> = {
   kpis: "KPIs & Readiness",
   observations: "Observations",
   modules: "Modules & Owners",
+  "modules-data": "Modules 02–04 Data",
   validation: "5-Level Validation",
-  users: "Users",
+  users: "Access & Users",
 };
 
 const SYNC_STATUS_BADGE: Record<
@@ -489,6 +494,345 @@ export function AdminControlCenterView() {
     notify("Executed 5-level validation sweep across active gates.");
   }, [runValidationSweep, notify]);
 
+  const handleUpdateCriterion = useCallback(
+    (
+      criterionId: string,
+      patch: Parameters<
+        Parameters<typeof ModulesDataTab>[0]["onUpdateCriterion"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          accreditation: {
+            ...prev.accreditation,
+            criteria: prev.accreditation.criteria.map((c) =>
+              c.id === criterionId ? { ...c, ...patch } : c,
+            ),
+          },
+        }),
+        {
+          action: "Updated NAAC criterion metrics",
+          target: criterionId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateGapAlert = useCallback(
+    (
+      alertId: string,
+      patch: Parameters<
+        Parameters<typeof ModulesDataTab>[0]["onUpdateGapAlert"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          accreditation: {
+            ...prev.accreditation,
+            gapAlerts: prev.accreditation.gapAlerts.map((a) =>
+              a.id === alertId ? { ...a, ...patch } : a,
+            ),
+          },
+        }),
+        {
+          action: "Updated accreditation gap alert",
+          target: alertId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleAddGapAlert = useCallback(
+    (
+      alert: Parameters<
+        Parameters<typeof ModulesDataTab>[0]["onAddGapAlert"]
+      >[0],
+    ) => {
+      const id = `gap-${Date.now().toString(36)}`;
+      commitState(
+        (prev) => ({
+          ...prev,
+          accreditation: {
+            ...prev.accreditation,
+            gapAlerts: [{ id, ...alert }, ...prev.accreditation.gapAlerts],
+          },
+        }),
+        {
+          action: "Added accreditation gap alert",
+          target: alert.tag,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleDeleteGapAlert = useCallback(
+    (alertId: string) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          accreditation: {
+            ...prev.accreditation,
+            gapAlerts: prev.accreditation.gapAlerts.filter(
+              (a) => a.id !== alertId,
+            ),
+          },
+        }),
+        {
+          action: "Removed accreditation gap alert",
+          target: alertId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateSubmission = useCallback(
+    (
+      submissionId: string,
+      patch: Parameters<
+        Parameters<typeof ModulesDataTab>[0]["onUpdateSubmission"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          accreditation: {
+            ...prev.accreditation,
+            upcomingSubmissions: prev.accreditation.upcomingSubmissions.map(
+              (s) => (s.id === submissionId ? { ...s, ...patch } : s),
+            ),
+          },
+        }),
+        {
+          action: "Updated upcoming submission status",
+          target: submissionId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateNirfPillar = useCallback(
+    (
+      pillarId: string,
+      patch: Parameters<
+        Parameters<typeof ModulesDataTab>[0]["onUpdateNirfPillar"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          ranking: {
+            ...prev.ranking,
+            pillars: prev.ranking.pillars.map((p) =>
+              p.id === pillarId ? { ...p, ...patch } : p,
+            ),
+          },
+        }),
+        {
+          action: "Updated NIRF pillar readiness or weight",
+          target: pillarId.toUpperCase(),
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateRankingInsight = useCallback(
+    (
+      insightId: string,
+      patch: Parameters<
+        Parameters<typeof ModulesDataTab>[0]["onUpdateRankingInsight"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          ranking: {
+            ...prev.ranking,
+            insights: prev.ranking.insights.map((i) =>
+              i.id === insightId ? { ...i, ...patch } : i,
+            ),
+          },
+        }),
+        {
+          action: "Updated ranking insight",
+          target: insightId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleAddRankingInsight = useCallback(
+    (
+      insight: Parameters<
+        Parameters<typeof ModulesDataTab>[0]["onAddRankingInsight"]
+      >[0],
+    ) => {
+      const id = `insight-${Date.now().toString(36)}`;
+      commitState(
+        (prev) => ({
+          ...prev,
+          ranking: {
+            ...prev.ranking,
+            insights: [{ id, ...insight }, ...prev.ranking.insights],
+          },
+        }),
+        {
+          action: "Added ranking insight",
+          target: id,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleDeleteRankingInsight = useCallback(
+    (insightId: string) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          ranking: {
+            ...prev.ranking,
+            insights: prev.ranking.insights.filter((i) => i.id !== insightId),
+          },
+        }),
+        {
+          action: "Removed ranking insight",
+          target: insightId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateEsgPillar = useCallback(
+    (
+      pillarId: string,
+      patch: Parameters<
+        Parameters<typeof ModulesDataTab>[0]["onUpdateEsgPillar"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          esg: {
+            ...prev.esg,
+            pillars: prev.esg.pillars.map((p) =>
+              p.id === pillarId ? { ...p, ...patch } : p,
+            ),
+          },
+        }),
+        {
+          action: "Updated ESG pillar readiness",
+          target: pillarId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateSustainabilityNote = useCallback(
+    (
+      noteId: string,
+      patch: Parameters<
+        Parameters<typeof ModulesDataTab>[0]["onUpdateSustainabilityNote"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          esg: {
+            ...prev.esg,
+            notes: prev.esg.notes.map((n) =>
+              n.id === noteId ? { ...n, ...patch } : n,
+            ),
+          },
+        }),
+        {
+          action: "Updated ESG sustainability note",
+          target: noteId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleAddSustainabilityNote = useCallback(
+    (
+      note: Parameters<
+        Parameters<typeof ModulesDataTab>[0]["onAddSustainabilityNote"]
+      >[0],
+    ) => {
+      const id = `esg-note-${Date.now().toString(36)}`;
+      commitState(
+        (prev) => ({
+          ...prev,
+          esg: {
+            ...prev.esg,
+            notes: [{ id, ...note }, ...prev.esg.notes],
+          },
+        }),
+        {
+          action: "Added ESG sustainability note",
+          target: id,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleDeleteSustainabilityNote = useCallback(
+    (noteId: string) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          esg: {
+            ...prev.esg,
+            notes: prev.esg.notes.filter((n) => n.id !== noteId),
+          },
+        }),
+        {
+          action: "Removed ESG sustainability note",
+          target: noteId,
+        },
+      );
+    },
+    [commitState],
+  );
+
+  const handleUpdateSdgCoverage = useCallback(
+    (
+      sdgId: string,
+      patch: Parameters<
+        Parameters<typeof ModulesDataTab>[0]["onUpdateSdgCoverage"]
+      >[1],
+    ) => {
+      commitState(
+        (prev) => ({
+          ...prev,
+          esg: {
+            ...prev.esg,
+            sdgCoverage: prev.esg.sdgCoverage.map((row) =>
+              row.id === sdgId ? { ...row, ...patch } : row,
+            ),
+          },
+        }),
+        {
+          action: "Updated SDG coverage status",
+          target: sdgId.toUpperCase(),
+        },
+      );
+    },
+    [commitState],
+  );
+
   const overallReadinessKpi = useMemo(
     () => state.overview.kpis.find((k) => k.id === "overall-readiness"),
     [state.overview.kpis],
@@ -815,6 +1159,28 @@ export function AdminControlCenterView() {
             domainOwners={state.domainOwners}
             onUpdateModule={handleUpdateModule}
             onUpdateDomainOwner={handleUpdateDomainOwner}
+          />
+        )}
+
+        {activeTab === "modules-data" && (
+          <ModulesDataTab
+            accreditation={state.accreditation}
+            ranking={state.ranking}
+            esg={state.esg}
+            onUpdateCriterion={handleUpdateCriterion}
+            onUpdateGapAlert={handleUpdateGapAlert}
+            onAddGapAlert={handleAddGapAlert}
+            onDeleteGapAlert={handleDeleteGapAlert}
+            onUpdateSubmission={handleUpdateSubmission}
+            onUpdateNirfPillar={handleUpdateNirfPillar}
+            onUpdateRankingInsight={handleUpdateRankingInsight}
+            onAddRankingInsight={handleAddRankingInsight}
+            onDeleteRankingInsight={handleDeleteRankingInsight}
+            onUpdateEsgPillar={handleUpdateEsgPillar}
+            onUpdateSustainabilityNote={handleUpdateSustainabilityNote}
+            onAddSustainabilityNote={handleAddSustainabilityNote}
+            onDeleteSustainabilityNote={handleDeleteSustainabilityNote}
+            onUpdateSdgCoverage={handleUpdateSdgCoverage}
           />
         )}
 
