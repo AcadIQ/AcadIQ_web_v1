@@ -1,0 +1,265 @@
+import { renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  CONTROL_STORAGE_KEY,
+  createDefaultControlState,
+  writeStoredControlState,
+} from "@/lib/admin/controlStore";
+import {
+  SESSION_IDENTITY_STORAGE_KEY,
+  readSessionIdentity,
+  writeSessionIdentity,
+} from "@/lib/session/sessionIdentity";
+import { useRequireSession } from "@/lib/session/useRequireSession";
+
+const mockReplace = vi.fn();
+const mockGetSupabaseSession = vi.fn();
+const mockGetSupabaseClient = vi.fn();
+const mockSignOutSupabaseSession = vi.fn();
+const mockHydrateControlStateFromApi = vi.fn();
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    replace: mockReplace,
+    push: vi.fn(),
+    refresh: vi.fn(),
+  }),
+}));
+
+vi.mock("@/lib/admin/controlStore", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/lib/admin/controlStore")
+  >("@/lib/admin/controlStore");
+  return {
+    ...actual,
+    hydrateControlStateFromApi: (...args: unknown[]) =>
+      mockHydrateControlStateFromApi(...args),
+  };
+});
+
+vi.mock("@/lib/supabase/client", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/supabase/client")>(
+    "@/lib/supabase/client",
+  );
+  return {
+    ...actual,
+    getSupabaseClient: () => mockGetSupabaseClient(),
+    getSupabaseSession: () => mockGetSupabaseSession(),
+    signOutSupabaseSession: () => mockSignOutSupabaseSession(),
+  };
+});
+
+describe("useRequireSession", () => {
+  const originalBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    mockReplace.mockReset();
+    mockGetSupabaseSession.mockReset();
+    mockGetSupabaseClient.mockReturnValue(null);
+    mockSignOutSupabaseSession.mockReset();
+    mockSignOutSupabaseSession.mockResolvedValue(undefined);
+    mockHydrateControlStateFromApi.mockReset();
+    mockHydrateControlStateFromApi.mockResolvedValue(undefined);
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (originalBaseUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    } else {
+      process.env.NEXT_PUBLIC_API_BASE_URL = originalBaseUrl;
+    }
+  });
+
+  it("redirects to /login and returns unauthenticated when there is no Supabase session", async () => {
+    mockGetSupabaseSession.mockResolvedValueOnce(null);
+
+    const { result } = renderHook(() => useRequireSession());
+
+    await waitFor(() => {
+      expect(result.current.status).toBe("unauthenticated");
+    });
+    expect(mockReplace).toHaveBeenCalledWith("/login");
+  });
+
+  it("returns must_change_password when /api/v1/auth/me reports must_change_password: true", async () => {
+    mockGetSupabaseSession.mockResolvedValueOnce({
+      access_token: "fake-jwt-1",
+      user: { id: "u-1", email: "alice@example.edu" },
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          user_id: "u-1",
+          institution_name: "Christ University",
+          full_name: "Alice Doe",
+          username: "alice.doe",
+          email: "alice@example.edu",
+          role: "viewer",
+          is_admin: false,
+          active: true,
+          must_change_password: true,
+          permissions: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { result } = renderHook(() => useRequireSession());
+
+    await waitFor(() => {
+      expect(result.current.status).toBe("must_change_password");
+    });
+    expect(result.current.email).toBe("alice@example.edu");
+    expect(result.current.username).toBe("alice.doe");
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it("redirects non-admin users to /dashboard?notice=admin_required when requireAdmin is true", async () => {
+    mockGetSupabaseSession.mockResolvedValueOnce({
+      access_token: "fake-jwt-viewer",
+      user: { id: "u-2", email: "viewer@example.edu" },
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          user_id: "u-2",
+          institution_name: "Christ University",
+          full_name: "Viewer User",
+          email: "viewer@example.edu",
+          role: "viewer",
+          is_admin: false,
+          active: true,
+          must_change_password: false,
+          permissions: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { result } = renderHook(() =>
+      useRequireSession({ requireAdmin: true }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.status).toBe("forbidden_admin");
+    });
+    expect(mockReplace).toHaveBeenCalledWith("/dashboard?notice=admin_required");
+  });
+
+  it("signs out and redirects to /login on 401 from /api/v1/auth/me", async () => {
+    mockGetSupabaseSession.mockResolvedValueOnce({
+      access_token: "expired-jwt",
+      user: { id: "u-3", email: "alice@example.edu" },
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: "unauthorized", message: "expired" }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { result } = renderHook(() => useRequireSession());
+
+    await waitFor(() => {
+      expect(result.current.status).toBe("unauthenticated");
+    });
+    expect(mockSignOutSupabaseSession).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith("/login");
+  });
+
+  it("signs out and redirects to /login?reason=... on 403 account_inactive or temp_password_expired", async () => {
+    mockGetSupabaseSession
+      .mockResolvedValueOnce({
+        access_token: "jwt-a",
+        user: { id: "u-4", email: "a@example.edu" },
+      })
+      .mockResolvedValueOnce({
+        access_token: "jwt-b",
+        user: { id: "u-5", email: "b@example.edu" },
+      });
+
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: "account_inactive", message: "disabled" }),
+          { status: 403, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: "temp_password_expired",
+            message: "expired",
+          }),
+          { status: 403, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+    const { result: first } = renderHook(() => useRequireSession());
+    await waitFor(() => {
+      expect(first.current.status).toBe("unauthenticated");
+    });
+    expect(mockReplace).toHaveBeenCalledWith("/login?reason=account_inactive");
+
+    const { result: second } = renderHook(() => useRequireSession());
+    await waitFor(() => {
+      expect(second.current.status).toBe("unauthenticated");
+    });
+    expect(mockReplace).toHaveBeenCalledWith(
+      "/login?reason=temp_password_expired",
+    );
+  });
+
+  it("clears acadiq_control_state_v1 and re-hydrates when user identity changes", async () => {
+    const prevState = createDefaultControlState();
+    prevState.overview.institutionName = "Old University";
+    writeStoredControlState(prevState, false);
+    writeSessionIdentity("old-user");
+
+    mockGetSupabaseSession.mockResolvedValueOnce({
+      access_token: "new-user-jwt",
+      user: { id: "new-user", email: "new@example.edu" },
+    });
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          user_id: "new-user",
+          institution_name: "New College",
+          full_name: "New User",
+          email: "new@example.edu",
+          role: "admin",
+          is_admin: true,
+          active: true,
+          must_change_password: false,
+          permissions: [],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const { result } = renderHook(() =>
+      useRequireSession({ requireAdmin: true }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.status).toBe("authenticated");
+    });
+
+    expect(result.current.me?.institution_name).toBe("New College");
+    expect(window.localStorage.getItem(CONTROL_STORAGE_KEY)).toBeNull();
+    expect(readSessionIdentity()).toBe("new-user");
+    expect(window.localStorage.getItem(SESSION_IDENTITY_STORAGE_KEY)).toBe(
+      "new-user",
+    );
+    expect(mockHydrateControlStateFromApi).toHaveBeenCalledWith(
+      "new-user-jwt",
+    );
+  });
+});

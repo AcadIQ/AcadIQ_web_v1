@@ -26,21 +26,21 @@ type mockAdminRepo struct {
 	gotState  AcadIQControlState
 }
 
-func (m *mockAdminRepo) GetMe(_ context.Context, _, _ string) (MeResponse, error) {
+func (m *mockAdminRepo) GetMe(_ context.Context, _ string) (MeResponse, error) {
 	if m.meErr != nil {
 		return MeResponse{}, m.meErr
 	}
 	return m.me, nil
 }
 
-func (m *mockAdminRepo) GetControlState(_ context.Context, _, _ string) (AcadIQControlState, error) {
+func (m *mockAdminRepo) GetControlState(_ context.Context, _ string) (AcadIQControlState, error) {
 	if m.getErr != nil {
 		return AcadIQControlState{}, m.getErr
 	}
 	return m.state, nil
 }
 
-func (m *mockAdminRepo) UpsertControlState(_ context.Context, _, _ string, state AcadIQControlState) (AcadIQControlState, error) {
+func (m *mockAdminRepo) UpsertControlState(_ context.Context, _ string, state AcadIQControlState) (AcadIQControlState, error) {
 	m.gotState = state
 	if m.upsertErr != nil {
 		return AcadIQControlState{}, m.upsertErr
@@ -206,9 +206,8 @@ func TestDecodeAndValidateControlStateRejectsInvalidInputs(t *testing.T) {
 
 func TestGetMeHandler(t *testing.T) {
 	claims := auth.Claims{
-		UserID:   "22222222-2222-2222-2222-222222222222",
-		TenantID: "11111111-1111-1111-1111-111111111111",
-		Role:     "admin",
+		UserID: "22222222-2222-2222-2222-222222222222",
+		Role:   "admin",
 	}
 
 	t.Run("401 without claims", func(t *testing.T) {
@@ -232,21 +231,19 @@ func TestGetMeHandler(t *testing.T) {
 		}
 	})
 
-	t.Run("200 matches db/CONTRACT.md 9.2 JSON contract", func(t *testing.T) {
+	t.Run("200 matches docs/auth-provisioning/CONTRACT.md 3.4 JSON contract", func(t *testing.T) {
 		username := "alice.iqac"
 		want := MeResponse{
-			UserID:       claims.UserID,
-			TenantID:     claims.TenantID,
-			TenantName:   "CHRIST University",
-			TenantSlug:   "christ-blr",
-			TenantTier:   "dedicated",
-			TenantStatus: "active",
-			FullName:     "Dr. Alice",
-			Username:     &username,
-			Email:        "alice@christuniversity.in",
-			Role:         "admin",
-			IsApexAdmin:  true,
-			Active:       true,
+			UserID:             claims.UserID,
+			InstitutionName:    "AcadIQ University",
+			FullName:           "Dr. Alice",
+			Username:           &username,
+			Email:              "alice@christuniversity.in",
+			Role:               "admin",
+			IsAdmin:            true,
+			IsApexAdmin:        true,
+			Active:             true,
+			MustChangePassword: false,
 			Permissions: []PermissionDTO{
 				{Action: "read", Resource: "report"},
 				{Action: "manage", Resource: "user"},
@@ -268,17 +265,15 @@ func TestGetMeHandler(t *testing.T) {
 		}
 		expectedKeys := []string{
 			"user_id",
-			"tenant_id",
-			"tenant_name",
-			"tenant_slug",
-			"tenant_tier",
-			"tenant_status",
+			"institution_name",
 			"full_name",
 			"username",
 			"email",
 			"role",
+			"is_admin",
 			"is_apex_admin",
 			"active",
+			"must_change_password",
 			"permissions",
 		}
 		for _, k := range expectedKeys {
@@ -291,7 +286,7 @@ func TestGetMeHandler(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatalf("unmarshal into MeResponse failed: %v", err)
 		}
-		if got.UserID != want.UserID || got.TenantSlug != want.TenantSlug || len(got.Permissions) != 2 ||
+		if got.UserID != want.UserID || got.InstitutionName != want.InstitutionName || len(got.Permissions) != 2 ||
 			got.Username == nil || *got.Username != username || !got.IsApexAdmin {
 			t.Errorf("decoded MeResponse mismatch: got=%+v want=%+v", got, want)
 		}
@@ -300,9 +295,8 @@ func TestGetMeHandler(t *testing.T) {
 
 func TestControlStateHandlers(t *testing.T) {
 	claims := auth.Claims{
-		UserID:   "22222222-2222-2222-2222-222222222222",
-		TenantID: "11111111-1111-1111-1111-111111111111",
-		Role:     "admin",
+		UserID: "22222222-2222-2222-2222-222222222222",
+		Role:   "admin",
 	}
 
 	t.Run("GET /api/v1/admin/control-state", func(t *testing.T) {
@@ -426,4 +420,35 @@ func TestControlStateHandlers(t *testing.T) {
 			t.Fatalf("status = %d, want 500", rec500.Code)
 		}
 	})
+}
+
+func TestPGRepositoryInMemoryControlState(t *testing.T) {
+	repo := NewPGRepository(nil, "Test University")
+	ctx := context.Background()
+	userID := "22222222-2222-2222-2222-222222222222"
+
+	got, err := repo.GetControlState(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetControlState failed: %v", err)
+	}
+	if got.Overview.InstitutionName != "Test University" {
+		t.Fatalf("InstitutionName = %q, want Test University", got.Overview.InstitutionName)
+	}
+
+	got.AutoDeriveKpis = false
+	persisted, err := repo.UpsertControlState(ctx, userID, got)
+	if err != nil {
+		t.Fatalf("UpsertControlState failed: %v", err)
+	}
+	if persisted.AutoDeriveKpis {
+		t.Fatalf("expected persisted AutoDeriveKpis=false")
+	}
+
+	reloaded, err := repo.GetControlState(ctx, userID)
+	if err != nil {
+		t.Fatalf("GetControlState after upsert failed: %v", err)
+	}
+	if reloaded.AutoDeriveKpis {
+		t.Fatalf("expected reloaded AutoDeriveKpis=false")
+	}
 }

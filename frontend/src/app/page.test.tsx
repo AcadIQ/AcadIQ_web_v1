@@ -27,40 +27,30 @@ vi.mock("next/link", () => ({
 }));
 
 describe("HomePage (/)", () => {
-  it("renders the simplified single-flow Auth Portal with plain top bar and no placeholders or dev banners", () => {
+  it("renders the single Sign in to AcadIQ card without public Sign Up or dev Turnstile banner", () => {
     render(<HomePage />);
 
     expect(
-      screen.getByRole("heading", { name: "AcadIQ Institutional Access" }),
+      screen.getByRole("heading", { name: "Sign in to AcadIQ" }),
     ).toBeInTheDocument();
 
-    const emailInput = screen.getByLabelText("Email");
-    const passwordInput = screen.getByLabelText("Password");
-    expect(emailInput).toBeInTheDocument();
-    expect(emailInput).toHaveAttribute("type", "email");
-    expect(passwordInput).toBeInTheDocument();
-    expect(emailInput).not.toHaveAttribute("placeholder");
-    expect(passwordInput).not.toHaveAttribute("placeholder");
     expect(
-      screen.queryByLabelText(/Username/i),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Forgot Password" }),
+      screen.getByText(
+        "Access is by invitation. Your administrator will email you a temporary password.",
+      ),
     ).toBeInTheDocument();
+
+    expect(screen.getByLabelText("Email or Username")).toBeInTheDocument();
+    expect(screen.getByLabelText("Password")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Sign In" }),
     ).toBeInTheDocument();
 
-    // Ensure top bar has no brand text or badge and offline notice box is removed
-    expect(screen.queryByText(/Institutional Intelligence/i)).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/Directory sign-in is offline in this environment/i),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("link", { name: /Open Institutional Overview/i }),
-    ).not.toBeInTheDocument();
-
-    // Ensure no social/OAuth or magic-link login buttons exist
+    // Ensure Sign Up tab, mode toggles, offline preview bypass, and social logins do not exist
+    expect(screen.queryByRole("tab", { name: "Sign Up" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Normal User" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Apex Admin" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Open Overview Preview/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Google/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/GitHub/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Magic Link/i)).not.toBeInTheDocument();

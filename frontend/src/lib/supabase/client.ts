@@ -8,11 +8,17 @@ import {
   type User,
 } from "@supabase/supabase-js";
 
+import {
+  clearControlStateOnAuthChange,
+  hydrateControlStateFromApi,
+} from "@/lib/admin/controlStore";
+
 const PLACEHOLDER_URL = "https://YOUR_PROJECT_REF.supabase.co";
 const PLACEHOLDER_KEY = "YOUR_SUPABASE_ANON_OR_PUBLISHABLE_KEY";
 
 let cachedClient: SupabaseClient | null = null;
 let cachedEnvSignature: string | null = null;
+let trackedAuthUserId: string | null | undefined = undefined;
 
 function readSupabaseConfig(): { url: string; anonKey: string } | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ?? "";
@@ -52,6 +58,7 @@ export function getSupabaseClient(): SupabaseClient | null {
   if (!config) {
     cachedClient = null;
     cachedEnvSignature = null;
+    trackedAuthUserId = undefined;
     return null;
   }
 
@@ -116,6 +123,56 @@ export interface SupabaseAuthStatus {
   signOut: () => Promise<void>;
 }
 
+function handleAuthSessionTransition(
+  session: Session | null,
+  isSignOutEvent = false,
+): void {
+  const nextUserId = session?.user?.id ?? null;
+
+  if (isSignOutEvent || nextUserId === null) {
+    if (trackedAuthUserId !== null) {
+      trackedAuthUserId = null;
+      clearControlStateOnAuthChange();
+    }
+    return;
+  }
+
+  if (trackedAuthUserId === undefined) {
+    trackedAuthUserId = nextUserId;
+    if (session?.access_token) {
+      void hydrateControlStateFromApi(session.access_token);
+    }
+    return;
+  }
+
+  if (trackedAuthUserId !== nextUserId) {
+    trackedAuthUserId = nextUserId;
+    clearControlStateOnAuthChange();
+    if (session?.access_token) {
+      void hydrateControlStateFromApi(session.access_token);
+    }
+  }
+}
+
+/**
+ * Signs out of Supabase Auth and clears all cached tenant control state
+ * and session identity markers so stale data never leaks across users.
+ */
+export async function signOutSupabaseSession(): Promise<void> {
+  trackedAuthUserId = null;
+  clearControlStateOnAuthChange();
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return;
+  }
+  try {
+    await client.auth.signOut();
+  } catch {
+    // Local cache has already been cleared.
+  }
+}
+
 /**
  * Hydration-safe hook tracking Supabase Auth session state in the browser.
  */
@@ -135,16 +192,18 @@ export function useSupabaseAuthStatus(): SupabaseAuthStatus {
       if (!active) {
         return;
       }
+      handleAuthSessionTransition(data.session ?? null);
       setUser(data.session?.user ?? null);
       setLoading(false);
     });
 
     const {
       data: { subscription },
-    } = client.auth.onAuthStateChange((_event, session) => {
+    } = client.auth.onAuthStateChange((event, session) => {
       if (!active) {
         return;
       }
+      handleAuthSessionTransition(session, event === "SIGNED_OUT");
       setUser(session?.user ?? null);
       setLoading(false);
     });
@@ -156,11 +215,7 @@ export function useSupabaseAuthStatus(): SupabaseAuthStatus {
   }, []);
 
   const signOut = useCallback(async () => {
-    const client = getSupabaseClient();
-    if (!client) {
-      return;
-    }
-    await client.auth.signOut();
+    await signOutSupabaseSession();
     setUser(null);
   }, []);
 

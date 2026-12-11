@@ -34,10 +34,10 @@ func (h *Handler) GetMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	me, err := h.repo.GetMe(r.Context(), claims.TenantID, claims.UserID)
+	me, err := h.repo.GetMe(r.Context(), claims.UserID)
 	if err != nil {
 		if errors.Is(err, ErrAccountInactive) {
-			httpx.WriteError(w, http.StatusForbidden, "forbidden", "account or tenant is not active")
+			httpx.WriteError(w, http.StatusForbidden, "account_inactive", "account is not active")
 			return
 		}
 		httpx.WriteRepoError(w, err)
@@ -59,7 +59,7 @@ func (h *Handler) GetControlState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	state, err := h.repo.GetControlState(r.Context(), claims.TenantID, claims.UserID)
+	state, err := h.repo.GetControlState(r.Context(), claims.UserID)
 	if err != nil {
 		httpx.WriteRepoError(w, err)
 		return
@@ -98,7 +98,7 @@ func (h *Handler) PutControlState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	persisted, err := h.repo.UpsertControlState(r.Context(), claims.TenantID, claims.UserID, state)
+	persisted, err := h.repo.UpsertControlState(r.Context(), claims.UserID, state)
 	if err != nil {
 		httpx.WriteRepoError(w, err)
 		return

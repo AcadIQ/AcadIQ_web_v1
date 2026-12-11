@@ -31,7 +31,7 @@ func (h *Handler) ListSubmissions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rows, err := h.repo.List(r.Context(), claims.TenantID, claims.UserID)
+	rows, err := h.repo.List(r.Context(), claims.UserID)
 	if err != nil {
 		httpx.WriteRepoError(w, err)
 		return
@@ -73,7 +73,7 @@ func (h *Handler) CreateSubmission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	created, err := h.repo.Create(r.Context(), claims.TenantID, claims.UserID, validated)
+	created, err := h.repo.Create(r.Context(), claims.UserID, validated)
 	if err != nil {
 		httpx.WriteRepoError(w, err)
 		return

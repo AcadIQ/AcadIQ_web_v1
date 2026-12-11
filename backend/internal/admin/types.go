@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/overview"
 )
@@ -17,21 +18,20 @@ type PermissionDTO struct {
 	Resource string `json:"resource"`
 }
 
-// MeResponse mirrors the GET /api/v1/auth/me response contract in db/CONTRACT.md 9.2.
+// MeResponse mirrors the GET /api/v1/auth/me response contract in docs/auth-provisioning/CONTRACT.md 3.4.
 type MeResponse struct {
-	UserID       string          `json:"user_id"`
-	TenantID     string          `json:"tenant_id"`
-	TenantName   string          `json:"tenant_name"`
-	TenantSlug   string          `json:"tenant_slug"`
-	TenantTier   string          `json:"tenant_tier"`
-	TenantStatus string          `json:"tenant_status"`
-	FullName     string          `json:"full_name"`
-	Username     *string         `json:"username,omitempty"`
-	Email        string          `json:"email"`
-	Role         string          `json:"role"`
-	IsApexAdmin  bool            `json:"is_apex_admin"`
-	Active       bool            `json:"active"`
-	Permissions  []PermissionDTO `json:"permissions"`
+	UserID                string          `json:"user_id"`
+	InstitutionName       string          `json:"institution_name"`
+	FullName              string          `json:"full_name"`
+	Username              *string         `json:"username,omitempty"`
+	Email                 string          `json:"email"`
+	Role                  string          `json:"role"`
+	IsAdmin               bool            `json:"is_admin"`
+	IsApexAdmin           bool            `json:"is_apex_admin"`
+	Active                bool            `json:"active"`
+	MustChangePassword    bool            `json:"must_change_password"`
+	TempPasswordExpiresAt *time.Time      `json:"temp_password_expires_at,omitempty"`
+	Permissions           []PermissionDTO `json:"permissions"`
 }
 
 // ModuleControlRecord mirrors ModuleControlRecord in frontend/src/lib/admin/controlStore.ts.

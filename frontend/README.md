@@ -1,36 +1,50 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AcadIQ Frontend (Next.js 16 + React 19)
 
-## Getting Started
+Next.js 16 (App Router, React 19, TypeScript, Tailwind CSS v4) web application for the AcadIQ Institutional Intelligence Platform.
 
-First, run the development server:
+---
 
-```bash
+## Key Routes & Auth Flow
+
+- `/login` (and `/`) — `AuthPortalView`: Single-university institutional sign-in portal backed by the 3-table auth model (`public.users`, `public.login_events`, `public.audit_log`), Cloudflare Turnstile widget (`TurnstileWidget`), and Go login proxy integration (`POST /api/v1/auth/login`). Public self-signup and self-service password reset are intentionally excluded.
+- Forced First-Login Password Reset — When `must_change_password` is `true` (on `/login` or guarded routes inside `DashboardShell`), `ChangePasswordView` gates access and enforces the S2 password policy before calling `POST /api/v1/auth/change-password`.
+- `/dashboard` — **Module 01: Institutional Overview** (`InstitutionalOverviewView`) + data submission panel (`DataSubmissionPanel`).
+- `/dashboard/[module]` — Registered platform modules (`01–15`).
+- `/dashboard/admin` — **Platform Control Center** (`AdminControlCenterView`), including institutional cycle settings, KPIs, framework readiness, observations, module rollouts, validation gates, and **Users** (`UsersTab`) for admin-provisioned onboarding and Resend invite management (`POST /api/v1/admin/users`, `PATCH /api/v1/admin/users/{id}`, `POST /api/v1/admin/users/{id}/resend-invite`).
+
+---
+
+## Environment Setup
+
+Copy [`frontend/.env.example`](./.env.example) to `frontend/.env.local`:
+
+- `NEXT_PUBLIC_API_BASE_URL` — Go backend base URL (e.g. `http://localhost:8080`)
+- `NEXT_PUBLIC_SUPABASE_URL` — Supabase project URL
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Browser-safe Supabase Anon / Publishable key (`public.users` RLS locks down `anon` with zero grants and restricts `authenticated` to reading its own row only)
+- `NEXT_PUBLIC_TURNSTILE_SITE_KEY` — Cloudflare Turnstile site key (optional in local dev; required in staging/production)
+
+Never place `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, `TURNSTILE_SECRET_KEY`, or `DATABASE_URL` in `NEXT_PUBLIC_*` variables.
+
+---
+
+## Development
+
+```powershell
+cd frontend
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open `http://localhost:3000/login` to authenticate or `http://localhost:3000/dashboard` for Module 01 (`Institutional Overview`).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+---
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Verification
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```powershell
+cd frontend
+npm test
+npx tsc --noEmit
+npm run lint
+npm run build
+```

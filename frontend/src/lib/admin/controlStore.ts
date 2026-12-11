@@ -10,6 +10,7 @@ import {
   getApiBaseUrl,
 } from "@/lib/api/overview";
 import { getSupabaseAccessToken } from "@/lib/supabase/client";
+import { clearSessionIdentity } from "@/lib/session/sessionIdentity";
 import type {
   DataConfidenceSegment,
   FrameworkReadinessItem,
@@ -473,6 +474,9 @@ export function writeStoredControlState(
 }
 
 export function clearStoredControlState(emitEvent = true): void {
+  hydratedForToken = null;
+  inFlightHydrationToken = null;
+
   if (typeof window === "undefined") {
     return;
   }
@@ -637,7 +641,8 @@ const overviewListeners = new Set<() => void>();
 const shellMetaListeners = new Set<() => void>();
 
 let windowListenersAttached = false;
-let apiHydrationStarted = false;
+let hydratedForToken: string | null = null;
+let inFlightHydrationToken: string | null = null;
 let apiPutTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingRemoteState: AcadIQControlState | null = null;
 let revisionCounter = 0;
@@ -758,7 +763,9 @@ function detachWindowListenersIfIdle(): void {
   window.removeEventListener("storage", handleStorageEvent);
 }
 
-export async function hydrateControlStateFromApi(): Promise<void> {
+export async function hydrateControlStateFromApi(
+  explicitToken?: string | null,
+): Promise<void> {
   if (typeof window === "undefined") {
     return;
   }
@@ -768,48 +775,66 @@ export async function hydrateControlStateFromApi(): Promise<void> {
     return;
   }
 
-  const token = await getSupabaseAccessToken();
+  const token = explicitToken ?? (await getSupabaseAccessToken());
   if (!token) {
     return;
   }
 
+  if (inFlightHydrationToken === token) {
+    return;
+  }
+
+  inFlightHydrationToken = token;
   const startRevision = revisionCounter;
-  const result = await fetchControlStateFromApi(token);
-  if (revisionCounter !== startRevision) {
-    // User already made newer local edits while initial GET was in flight.
-    return;
-  }
 
-  if (result.ok && result.state) {
-    const serialized = writeStoredControlState(result.state, false);
-    lastKnownStorageRaw = serialized;
-    updateSnapshot({
-      state: result.state,
-      hasPersistedOverrides: true,
-      syncStatus: "synced",
-      syncError: null,
-    });
-    return;
-  }
+  try {
+    const result = await fetchControlStateFromApi(token);
+    if (revisionCounter !== startRevision) {
+      // User already made newer local edits or auth state changed while GET was in flight.
+      return;
+    }
 
-  if (result.status === 401 || result.status === 403) {
-    updateSnapshot({
-      ...storeSnapshot,
-      syncStatus: "error",
-      syncError: result.error ?? "Authentication required to sync with API.",
-    });
+    if (result.ok && result.state) {
+      hydratedForToken = token;
+      const serialized = writeStoredControlState(result.state, false);
+      lastKnownStorageRaw = serialized;
+      updateSnapshot({
+        state: result.state,
+        hasPersistedOverrides: true,
+        syncStatus: "synced",
+        syncError: null,
+      });
+      return;
+    }
+
+    if (result.status === 401 || result.status === 403) {
+      hydratedForToken = null;
+      updateSnapshot({
+        ...storeSnapshot,
+        syncStatus: "error",
+        syncError: result.error ?? "Authentication required to sync with API.",
+      });
+    }
+  } finally {
+    if (inFlightHydrationToken === token) {
+      inFlightHydrationToken = null;
+    }
   }
 }
 
 function ensureApiHydrationStarted(): void {
-  if (apiHydrationStarted || typeof window === "undefined") {
+  if (typeof window === "undefined" || !getApiBaseUrl()) {
     return;
   }
-  if (!getApiBaseUrl()) {
-    return;
-  }
-  apiHydrationStarted = true;
-  void hydrateControlStateFromApi();
+  void getSupabaseAccessToken().then((token) => {
+    if (!token) {
+      return;
+    }
+    if (hydratedForToken === token || inFlightHydrationToken === token) {
+      return;
+    }
+    void hydrateControlStateFromApi(token);
+  });
 }
 
 async function flushRemoteSave(targetRevision: number): Promise<void> {
@@ -999,6 +1024,23 @@ function resetStoreState(): void {
     syncStatus: "local-only",
     syncError: null,
   });
+}
+
+/**
+ * Resets the in-memory control store cache, localStorage overrides, and
+ * API hydration latch.
+ */
+export function resetControlCache(): void {
+  resetStoreState();
+}
+
+/**
+ * Clears all persisted and in-memory tenant control state and session identity
+ * markers when authentication state changes (sign-out or user/tenant switch).
+ */
+export function clearControlStateOnAuthChange(): void {
+  resetStoreState();
+  clearSessionIdentity();
 }
 
 /**

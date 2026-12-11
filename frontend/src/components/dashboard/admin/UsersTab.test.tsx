@@ -1,0 +1,635 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { UsersTab } from "@/components/dashboard/admin/UsersTab";
+import * as usersApi from "@/lib/api/users";
+import * as supabaseClient from "@/lib/supabase/client";
+
+function makeUser(
+  overrides: Partial<usersApi.AdminUserRecord> = {},
+): usersApi.AdminUserRecord {
+  return {
+    id: "user-1",
+    full_name: "Dr. Priya Nair",
+    username: "priya.nair",
+    email: "priya@university.edu",
+    role: "admin",
+    is_admin: true,
+    is_apex_admin: true,
+    active: true,
+    must_change_password: false,
+    temp_password_expires_at: null,
+    invite_status: "accepted",
+    invite_seq: 1,
+    password_changed_at: "2026-12-01T10:00:00Z",
+    last_login_at: "2026-12-10T09:00:00Z",
+    created_at: "2026-12-01T08:00:00Z",
+    updated_at: "2026-12-10T09:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("UsersTab", () => {
+  const originalBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
+    vi.spyOn(supabaseClient, "getSupabaseAccessToken").mockResolvedValue(
+      "jwt-admin",
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (originalBaseUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    } else {
+      process.env.NEXT_PUBLIC_API_BASE_URL = originalBaseUrl;
+    }
+  });
+
+  it("renders users table with badges, pagination, and no password fields", async () => {
+    const adminUser = makeUser();
+    const invitedViewer = makeUser({
+      id: "user-2",
+      full_name: "Ravi Kumar",
+      username: "ravi.k",
+      email: "ravi@university.edu",
+      role: "viewer",
+      is_admin: false,
+      is_apex_admin: false,
+      active: true,
+      must_change_password: true,
+      invite_status: "sent",
+      last_login_at: null,
+    });
+    const pageTwoUser = makeUser({
+      id: "user-3",
+      full_name: "Meera Shah",
+      username: null,
+      email: "meera@university.edu",
+      role: "reviewer",
+      is_admin: false,
+      is_apex_admin: false,
+      active: false,
+      must_change_password: false,
+      invite_status: "accepted",
+    });
+
+    const listSpy = vi
+      .spyOn(usersApi, "listAdminUsers")
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: {
+          items: [adminUser, invitedViewer],
+          next_cursor: "cursor-page-2",
+        },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: {
+          items: [pageTwoUser],
+        },
+      });
+
+    const { container } = render(<UsersTab currentUserId="user-1" />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Dr. Priya Nair")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Ravi Kumar")).toBeInTheDocument();
+    expect(screen.getByText("Apex Admin")).toBeInTheDocument();
+    expect(screen.getByText("Accepted")).toBeInTheDocument();
+    expect(screen.getByText("Sent")).toBeInTheDocument();
+    expect(screen.getByText("Never")).toBeInTheDocument();
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+
+    const loadMoreBtn = screen.getByRole("button", { name: "Load more" });
+    fireEvent.click(loadMoreBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("Meera Shah")).toBeInTheDocument();
+    });
+
+    expect(listSpy).toHaveBeenNthCalledWith(1, "jwt-admin", 50);
+    expect(listSpy).toHaveBeenNthCalledWith(2, "jwt-admin", 50, "cursor-page-2");
+    expect(
+      screen.queryByRole("button", { name: "Load more" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("validates invite form, syncs Make admin checkbox, and updates table only after 201 success", async () => {
+    vi.spyOn(usersApi, "listAdminUsers").mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [makeUser()] },
+    });
+
+    let resolveCreate:
+      | ((value: usersApi.UsersApiResult<usersApi.CreateAdminUserResponse>) => void)
+      | null = null;
+    const createSpy = vi
+      .spyOn(usersApi, "createAdminUser")
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveCreate = resolve;
+          }),
+      );
+
+    render(<UsersTab currentUserId="user-1" />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Dr. Priya Nair")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Invite user" }));
+    const dialog = screen.getByRole("dialog", { name: "Invite User" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+
+    // Trigger client-side validation errors
+    fireEvent.change(within(dialog).getByLabelText("Full Name"), {
+      target: { value: "A" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Email"), {
+      target: { value: "not-an-email" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Username (optional)"), {
+      target: { value: "Bad Name!" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
+
+    expect(
+      within(dialog).getByText("Full name must be between 2 and 120 characters."),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Enter a valid email address."),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/Username must be 3–32 characters/),
+    ).toBeInTheDocument();
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // Verify Make admin checkbox <-> Role select synchronization
+    const roleSelect = within(dialog).getByLabelText("Role") as HTMLSelectElement;
+    const makeAdminCheckbox = within(dialog).getByLabelText(
+      "Make admin",
+    ) as HTMLInputElement;
+
+    fireEvent.click(makeAdminCheckbox);
+    expect(makeAdminCheckbox.checked).toBe(true);
+    expect(roleSelect.value).toBe("admin");
+    expect(roleSelect).toBeDisabled();
+
+    fireEvent.click(makeAdminCheckbox);
+    expect(makeAdminCheckbox.checked).toBe(false);
+    expect(roleSelect).not.toBeDisabled();
+    expect(roleSelect.value).toBe("viewer");
+
+    fireEvent.change(roleSelect, { target: { value: "admin" } });
+    expect(makeAdminCheckbox.checked).toBe(true);
+    expect(roleSelect).toBeDisabled();
+
+    // Uncheck Make admin and choose reviewer for submission
+    fireEvent.click(makeAdminCheckbox);
+    fireEvent.change(roleSelect, { target: { value: "reviewer" } });
+    fireEvent.change(within(dialog).getByLabelText("Full Name"), {
+      target: { value: "Alice Doe" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Email"), {
+      target: { value: "alice@example.edu" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Username (optional)"), {
+      target: { value: "alice.doe" },
+    });
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith("jwt-admin", {
+        full_name: "Alice Doe",
+        email: "alice@example.edu",
+        username: "alice.doe",
+        role: "reviewer",
+        is_admin: false,
+      });
+    });
+
+    // Must not appear before server 2xx resolves
+    expect(screen.queryByText("Alice Doe")).not.toBeInTheDocument();
+
+    const createdUser = makeUser({
+      id: "user-alice",
+      full_name: "Alice Doe",
+      email: "alice@example.edu",
+      username: "alice.doe",
+      role: "reviewer",
+      is_admin: false,
+      is_apex_admin: false,
+      must_change_password: true,
+      invite_status: "sent",
+    });
+
+    resolveCreate!({
+      ok: true,
+      status: 201,
+      data: {
+        user: createdUser,
+        invite: {
+          status: "sent",
+          expires_at: "2026-12-12T14:00:00Z",
+        },
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Alice Doe")).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText("Invitation sent to alice@example.edu"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows warning banner with Resend invite button when email_delivery_failed warning is returned", async () => {
+    vi.spyOn(usersApi, "listAdminUsers").mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [makeUser()] },
+    });
+
+    const failedUser = makeUser({
+      id: "user-failed",
+      full_name: "Kiran Rao",
+      email: "kiran@example.edu",
+      username: "kiran.rao",
+      role: "viewer",
+      is_admin: false,
+      is_apex_admin: false,
+      must_change_password: true,
+      invite_status: "failed",
+    });
+
+    vi.spyOn(usersApi, "createAdminUser").mockResolvedValue({
+      ok: true,
+      status: 201,
+      data: {
+        user: failedUser,
+        invite: {
+          status: "failed",
+          expires_at: "2026-12-12T14:00:00Z",
+        },
+        warnings: ["email_delivery_failed"],
+      },
+    });
+
+    const resendSpy = vi
+      .spyOn(usersApi, "resendAdminUserInvite")
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: {
+          invite: {
+            status: "sent",
+            expires_at: "2026-12-12T15:00:00Z",
+          },
+        },
+      });
+
+    render(<UsersTab currentUserId="user-1" />);
+    await waitFor(() => {
+      expect(screen.getByText("Dr. Priya Nair")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Invite user" }));
+    const dialog = screen.getByRole("dialog", { name: "Invite User" });
+    fireEvent.change(within(dialog).getByLabelText("Full Name"), {
+      target: { value: "Kiran Rao" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Email"), {
+      target: { value: "kiran@example.edu" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send invitation" }));
+
+    const alertBanner = await screen.findByRole("alert");
+    expect(alertBanner).toHaveTextContent("email_delivery_failed");
+
+    const retryButton = within(alertBanner).getByRole("button", {
+      name: "Resend invite",
+    });
+    fireEvent.click(retryButton);
+
+    await waitFor(() => {
+      expect(resendSpy).toHaveBeenCalledWith("jwt-admin", "user-failed");
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText(/email_delivery_failed/)).not.toBeInTheDocument();
+    });
+    const kiranRow = screen.getByText("Kiran Rao").closest("tr")!;
+    expect(within(kiranRow).getByText("Sent")).toBeInTheDocument();
+  });
+
+  it("requires confirmation to deactivate, updates only after 2xx, and surfaces 409 last-admin conflict", async () => {
+    const otherAdmin = makeUser({
+      id: "user-admin-2",
+      full_name: "Second Admin",
+      email: "admin2@university.edu",
+      username: "admin2",
+      role: "admin",
+      is_admin: true,
+      is_apex_admin: false,
+      active: true,
+      invite_status: "accepted",
+    });
+    const viewerUser = makeUser({
+      id: "user-viewer-2",
+      full_name: "Viewer User",
+      email: "viewer@university.edu",
+      username: "viewer2",
+      role: "viewer",
+      is_admin: false,
+      is_apex_admin: false,
+      active: true,
+      invite_status: "accepted",
+    });
+
+    vi.spyOn(usersApi, "listAdminUsers").mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [otherAdmin, viewerUser] },
+    });
+
+    let resolveDeactivate:
+      | ((value: usersApi.UsersApiResult<usersApi.AdminUserRecord>) => void)
+      | null = null;
+    const updateSpy = vi
+      .spyOn(usersApi, "updateAdminUser")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveDeactivate = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        errorCode: "conflict",
+        error: "cannot deactivate the last active admin",
+      });
+
+    render(<UsersTab currentUserId="user-self" />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Viewer User")).toBeInTheDocument();
+    });
+
+    const viewerRow = screen.getByText("Viewer User").closest("tr")!;
+    fireEvent.click(within(viewerRow).getByRole("button", { name: "Deactivate" }));
+
+    const confirmDialog = screen.getByRole("dialog", {
+      name: "Deactivate Viewer User?",
+    });
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", { name: "Confirm Deactivate" }),
+    );
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith("jwt-admin", "user-viewer-2", {
+        active: false,
+      });
+    });
+
+    // Still Active until 2xx returns
+    expect(within(viewerRow).getByText("Active")).toBeInTheDocument();
+
+    resolveDeactivate!({
+      ok: true,
+      status: 200,
+      data: { ...viewerUser, active: false },
+    });
+
+    await waitFor(() => {
+      expect(within(viewerRow).getByText("Inactive")).toBeInTheDocument();
+    });
+
+    // Now test 409 conflict on last active admin
+    const adminRow = screen.getByText("Second Admin").closest("tr")!;
+    fireEvent.click(within(adminRow).getByRole("button", { name: "Deactivate" }));
+    const adminConfirm = screen.getByRole("dialog", {
+      name: "Deactivate Second Admin?",
+    });
+    fireEvent.click(
+      within(adminConfirm).getByRole("button", { name: "Confirm Deactivate" }),
+    );
+
+    const errorAlert = await screen.findByRole("alert");
+    expect(errorAlert).toHaveTextContent(
+      "cannot deactivate the last active admin",
+    );
+    expect(within(adminRow).getByText("Active")).toBeInTheDocument();
+  });
+
+  it("updates role only after 2xx and reverts/shows 409 error on last-admin role change conflict", async () => {
+    const adminUser = makeUser({
+      id: "user-admin-1",
+      full_name: "Only Admin",
+      email: "admin@university.edu",
+      role: "admin",
+      is_admin: true,
+      is_apex_admin: false,
+      active: true,
+      invite_status: "accepted",
+    });
+    const viewerUser = makeUser({
+      id: "user-viewer-1",
+      full_name: "Normal Viewer",
+      email: "viewer@university.edu",
+      role: "viewer",
+      is_admin: false,
+      is_apex_admin: false,
+      active: true,
+      invite_status: "accepted",
+    });
+
+    vi.spyOn(usersApi, "listAdminUsers").mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [adminUser, viewerUser] },
+    });
+
+    const updateSpy = vi
+      .spyOn(usersApi, "updateAdminUser")
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { ...viewerUser, role: "reviewer" },
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        errorCode: "conflict",
+        error: "cannot demote the last active admin",
+      });
+
+    render(<UsersTab currentUserId="user-self" />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Normal Viewer")).toBeInTheDocument();
+    });
+
+    const viewerRoleSelect = screen.getByLabelText(
+      "Role for Normal Viewer",
+    ) as HTMLSelectElement;
+    fireEvent.change(viewerRoleSelect, { target: { value: "reviewer" } });
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenCalledWith("jwt-admin", "user-viewer-1", {
+        role: "reviewer",
+      });
+      expect(viewerRoleSelect.value).toBe("reviewer");
+    });
+
+    const adminRoleSelect = screen.getByLabelText(
+      "Role for Only Admin",
+    ) as HTMLSelectElement;
+    fireEvent.change(adminRoleSelect, { target: { value: "viewer" } });
+
+    const errorAlert = await screen.findByRole("alert");
+    expect(errorAlert).toHaveTextContent("cannot demote the last active admin");
+    expect(adminRoleSelect.value).toBe("admin");
+  });
+
+  it("hides Resend invite action for accepted or inactive users and supports Escape closing dialogs", async () => {
+    const acceptedUser = makeUser({
+      id: "user-accepted",
+      full_name: "Accepted User",
+      email: "accepted@university.edu",
+      invite_status: "accepted",
+      must_change_password: false,
+      active: true,
+    });
+    const inactiveUser = makeUser({
+      id: "user-inactive",
+      full_name: "Inactive User",
+      email: "inactive@university.edu",
+      invite_status: "sent",
+      must_change_password: true,
+      active: false,
+    });
+    const pendingUser = makeUser({
+      id: "user-pending",
+      full_name: "Pending User",
+      email: "pending@university.edu",
+      invite_status: "pending",
+      must_change_password: true,
+      active: true,
+    });
+
+    vi.spyOn(usersApi, "listAdminUsers").mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [acceptedUser, inactiveUser, pendingUser] },
+    });
+
+    render(<UsersTab currentUserId="user-self" />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Accepted User")).toBeInTheDocument();
+    });
+
+    const acceptedRow = screen.getByText("Accepted User").closest("tr")!;
+    expect(
+      within(acceptedRow).queryByRole("button", { name: "Resend invite" }),
+    ).not.toBeInTheDocument();
+
+    const inactiveRow = screen.getByText("Inactive User").closest("tr")!;
+    expect(
+      within(inactiveRow).queryByRole("button", { name: "Resend invite" }),
+    ).not.toBeInTheDocument();
+
+    const pendingRow = screen.getByText("Pending User").closest("tr")!;
+    expect(
+      within(pendingRow).getByRole("button", { name: "Resend invite" }),
+    ).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Invite user" }));
+    expect(
+      screen.getByRole("dialog", { name: "Invite User" }),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(
+      screen.queryByRole("dialog", { name: "Invite User" }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("users API client", () => {
+  const originalBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    if (originalBaseUrl === undefined) {
+      delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    } else {
+      process.env.NEXT_PUBLIC_API_BASE_URL = originalBaseUrl;
+    }
+  });
+
+  it("calls admin users endpoints with no-store, Bearer auth, and parses 409 error envelope", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ items: [], next_cursor: "next-1" }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: "conflict",
+            message: "cannot deactivate the last active admin",
+          }),
+          { status: 409 },
+        ),
+      );
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const listRes = await usersApi.listAdminUsers("tok-123", 25, "cur-0");
+    expect(listRes.ok).toBe(true);
+    expect(listRes.data?.next_cursor).toBe("next-1");
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "http://localhost:8080/api/v1/admin/users?limit=25&cursor=cur-0",
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: "Bearer tok-123",
+        },
+        cache: "no-store",
+      },
+    );
+
+    const patchRes = await usersApi.updateAdminUser("tok-123", "u-9", {
+      active: false,
+    });
+    expect(patchRes.ok).toBe(false);
+    expect(patchRes.status).toBe(409);
+    expect(patchRes.errorCode).toBe("conflict");
+    expect(patchRes.error).toBe("cannot deactivate the last active admin");
+  });
+});

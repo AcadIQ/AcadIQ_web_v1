@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -20,8 +22,10 @@ import (
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/config"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/httpx"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/mailer"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/overview"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/submissions"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/users"
 )
 
 // DBPinger checks database readiness for /healthz.
@@ -33,13 +37,71 @@ type DBPinger interface {
 type Dependencies struct {
 	Logger             *slog.Logger
 	AllowedOrigins     []string
+	TrustedCIDRs       []*net.IPNet
 	Pinger             DBPinger
 	Verifier           auth.TokenVerifier
+	GateRepo           auth.GateRepository
 	PermissionChecker  auth.PermissionChecker
 	AuthHandler        *auth.Handler
 	OverviewHandler    *overview.Handler
 	AdminHandler       *admin.Handler
+	UsersHandler       *users.Handler
 	SubmissionsHandler *submissions.Handler
+}
+
+type usersAuthAdminAdapter struct {
+	provisioner auth.AuthProvisioner
+}
+
+func (a usersAuthAdminAdapter) CreateUser(ctx context.Context, email, password, fullName, username string) (string, error) {
+	id, err := a.provisioner.CreateUser(ctx, auth.CreateAuthUserInput{
+		Email:    email,
+		Password: password,
+		FullName: fullName,
+		Username: username,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, auth.ErrDuplicateAccount):
+			return "", users.ErrDuplicateAccount
+		case errors.Is(err, auth.ErrAuthProvisionerUnavailable):
+			return "", users.ErrAuthUnavailable
+		default:
+			return "", fmt.Errorf("%w: %v", users.ErrAuthUpstream, err)
+		}
+	}
+	return id, nil
+}
+
+func (a usersAuthAdminAdapter) DeleteUser(ctx context.Context, userID string) error {
+	return a.provisioner.DeleteUser(ctx, userID)
+}
+
+func (a usersAuthAdminAdapter) UpdateUserPassword(ctx context.Context, userID, newPassword string) error {
+	if err := a.provisioner.UpdateUserPassword(ctx, userID, newPassword); err != nil {
+		if errors.Is(err, auth.ErrAuthProvisionerUnavailable) {
+			return users.ErrAuthUnavailable
+		}
+		return fmt.Errorf("%w: %v", users.ErrAuthUpstream, err)
+	}
+	return nil
+}
+
+type usersMailerAdapter struct {
+	client mailer.Mailer
+}
+
+func (a usersMailerAdapter) SendInvite(ctx context.Context, msg users.InviteMessage) error {
+	return a.client.SendInvite(ctx, mailer.InviteEmail{
+		UserID:          msg.UserID,
+		InviteSeq:       msg.InviteSeq,
+		ToEmail:         msg.ToEmail,
+		FullName:        msg.FullName,
+		InstitutionName: msg.InstitutionName,
+		LoginURL:        msg.LoginURL,
+		TempPassword:    msg.TempPassword,
+		ExpiresAt:       msg.ExpiresAt,
+	})
 }
 
 func main() {
@@ -50,6 +112,10 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		logger.Error("configuration load failed", "error", err)
+		os.Exit(1)
+	}
+	if err := auth.RequireInProduction(cfg.Env, cfg.TurnstileSecretKey); err != nil {
+		logger.Error("production security check failed", "error", err)
 		os.Exit(1)
 	}
 
@@ -75,27 +141,48 @@ func main() {
 		SupabaseURL: cfg.SupabaseURL,
 	})
 	permChecker := auth.NewPGPermissionChecker(runner)
-	turnstileVerifier := auth.NewTurnstileVerifier(cfg.TurnstileSecretKey, cfg.Env)
-	authProvisioner := auth.NewSupabaseAuthProvisioner(cfg.SupabaseURL, cfg.SupabaseServiceRoleKey, nil)
-	authHandler := auth.NewHandler(auth.HandlerOptions{
-		Repo:                 auth.NewPGRepository(runner),
-		Turnstile:            turnstileVerifier,
-		Provisioner:          authProvisioner,
-		AdminProvisionSecret: cfg.AdminProvisionSecret,
+	turnstileVerifier := auth.NewTurnstileVerifierWithOptions(auth.TurnstileOptions{
+		SecretKey: cfg.TurnstileSecretKey,
+		Env:       cfg.Env,
+		Logger:    logger,
 	})
-	overviewHandler := overview.NewHandler(overview.NewPGRepository(runner))
-	adminHandler := admin.NewHandler(admin.NewPGRepository(runner))
-	submissionsHandler := submissions.NewHandler(submissions.NewPGRepository(runner))
+	authRepo := auth.NewPGRepository(runner)
+	authProvisioner := auth.NewSupabaseAuthProvisioner(cfg.SupabaseURL, cfg.SupabaseServiceRoleKey, cfg.SupabaseAnonKey, nil)
+	resendMailer := mailer.NewResendMailer(cfg.ResendAPIKey, cfg.ResendFromEmail)
+
+	authHandler := auth.NewHandler(auth.HandlerOptions{
+		Repo:          authRepo,
+		Turnstile:     turnstileVerifier,
+		Provisioner:   authProvisioner,
+		TrustedCIDRs:  cfg.TrustedProxyCIDRs,
+		MaxFailures:   cfg.LoginMaxFailures,
+		LockoutWindow: cfg.LoginLockoutWindow,
+	})
+	overviewHandler := overview.NewHandler(overview.NewMemoryRepository(cfg.InstitutionName))
+	adminHandler := admin.NewHandler(admin.NewPGRepository(runner, cfg.InstitutionName))
+	usersHandler := users.NewHandler(users.HandlerOptions{
+		Repo:            users.NewPGRepository(runner),
+		AuthAdmin:       usersAuthAdminAdapter{provisioner: authProvisioner},
+		Mailer:          usersMailerAdapter{client: resendMailer},
+		InstitutionName: cfg.InstitutionName,
+		LoginURL:        cfg.AppLoginURL,
+		TempPasswordTTL: cfg.TempPasswordTTL,
+		Logger:          logger,
+	})
+	submissionsHandler := submissions.NewHandler(submissions.NewMemoryRepository())
 
 	router := NewRouter(Dependencies{
 		Logger:             logger,
 		AllowedOrigins:     cfg.AllowedOrigins,
+		TrustedCIDRs:       cfg.TrustedProxyCIDRs,
 		Pinger:             runner,
 		Verifier:           verifier,
+		GateRepo:           authRepo,
 		PermissionChecker:  permChecker,
 		AuthHandler:        authHandler,
 		OverviewHandler:    overviewHandler,
 		AdminHandler:       adminHandler,
+		UsersHandler:       usersHandler,
 		SubmissionsHandler: submissionsHandler,
 	})
 
@@ -145,7 +232,8 @@ func NewRouter(deps Dependencies) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
+	r.Use(auth.ClientIPMiddleware(deps.TrustedCIDRs))
+	r.Use(auth.SecurityHeaders())
 	r.Use(requestLogger(deps.Logger))
 	r.Use(middleware.Recoverer)
 	r.Use(corsMiddleware(deps.AllowedOrigins))
@@ -155,14 +243,17 @@ func NewRouter(deps Dependencies) http.Handler {
 
 	r.Route("/api/v1", func(api chi.Router) {
 		if deps.AuthHandler != nil {
-			api.Post("/auth/resolve-login", deps.AuthHandler.ResolveLogin)
-			api.Post("/auth/signup", deps.AuthHandler.Signup)
+			api.Post("/auth/login", deps.AuthHandler.Login)
 		}
 
 		api.Group(func(authed chi.Router) {
 			authed.Use(auth.Authenticate(deps.Verifier))
+			authed.Use(auth.RequirePasswordChanged(deps.GateRepo))
 
 			authed.Get("/auth/me", deps.AdminHandler.GetMe)
+			if deps.AuthHandler != nil {
+				authed.Post("/auth/change-password", deps.AuthHandler.ChangePassword)
+			}
 
 			authed.With(
 				auth.RequireAnyPermission(
@@ -185,6 +276,28 @@ func NewRouter(deps Dependencies) http.Handler {
 				auth.RequireRole("admin"),
 				auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
 			).Put("/admin/control-state", deps.AdminHandler.PutControlState)
+
+			if deps.UsersHandler != nil {
+				authed.With(
+					auth.RequireRole("admin"),
+					auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
+				).Get("/admin/users", deps.UsersHandler.ListUsers)
+
+				authed.With(
+					auth.RequireRole("admin"),
+					auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
+				).Post("/admin/users", deps.UsersHandler.CreateUser)
+
+				authed.With(
+					auth.RequireRole("admin"),
+					auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
+				).Patch("/admin/users/{id}", deps.UsersHandler.UpdateUser)
+
+				authed.With(
+					auth.RequireRole("admin"),
+					auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
+				).Post("/admin/users/{id}/resend-invite", deps.UsersHandler.ResendInvite)
+			}
 
 			if deps.SubmissionsHandler != nil {
 				authed.With(
@@ -248,7 +361,7 @@ func corsMiddleware(allowedOrigins []string) func(http.Handler) http.Handler {
 			if origin != "" {
 				if _, ok := allowed[origin]; ok || allowWildcard {
 					w.Header().Set("Access-Control-Allow-Origin", origin)
-					w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
+					w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, POST, PATCH, OPTIONS")
 					w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 					w.Header().Set("Access-Control-Max-Age", "600")
 				}

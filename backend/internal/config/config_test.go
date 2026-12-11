@@ -15,16 +15,21 @@ func mapLookup(values map[string]string) func(string) (string, bool) {
 }
 
 func TestLoadFromDefaults(t *testing.T) {
-	cfg, err := LoadFrom(mapLookup(map[string]string{}))
+	cfg, err := LoadFrom(mapLookup(map[string]string{
+		"ENV": "development",
+	}))
 	if err != nil {
-		t.Fatalf("LoadFrom with empty env returned unexpected error: %v", err)
+		t.Fatalf("LoadFrom with development env returned unexpected error: %v", err)
 	}
 
 	if cfg.Port != "8080" {
 		t.Errorf("Port = %q, want %q", cfg.Port, "8080")
 	}
-	if cfg.Env != "production" {
-		t.Errorf("Env = %q, want %q", cfg.Env, "production")
+	if cfg.Env != "development" {
+		t.Errorf("Env = %q, want %q", cfg.Env, "development")
+	}
+	if cfg.InstitutionName != "AcadIQ University" {
+		t.Errorf("InstitutionName = %q, want %q", cfg.InstitutionName, "AcadIQ University")
 	}
 	wantOrigins := []string{"http://localhost:3000"}
 	if !reflect.DeepEqual(cfg.AllowedOrigins, wantOrigins) {
@@ -33,9 +38,56 @@ func TestLoadFromDefaults(t *testing.T) {
 	if cfg.DBQueryTimeout != 5*time.Second {
 		t.Errorf("DBQueryTimeout = %v, want %v", cfg.DBQueryTimeout, 5*time.Second)
 	}
-	if cfg.DatabaseURL != "" || cfg.SupabaseURL != "" || cfg.SupabaseJWKSURL != "" || cfg.SupabaseJWTSecret != "" ||
-		cfg.SupabaseServiceRoleKey != "" || cfg.TurnstileSecretKey != "" || cfg.AdminProvisionSecret != "" {
+	if cfg.TempPasswordTTL != 24*time.Hour {
+		t.Errorf("TempPasswordTTL = %v, want 24h", cfg.TempPasswordTTL)
+	}
+	if cfg.LoginMaxFailures != 5 {
+		t.Errorf("LoginMaxFailures = %d, want 5", cfg.LoginMaxFailures)
+	}
+	if cfg.LoginLockoutWindow != 15*time.Minute {
+		t.Errorf("LoginLockoutWindow = %v, want 15m", cfg.LoginLockoutWindow)
+	}
+	if cfg.AppLoginURL != "http://localhost:3000/login" {
+		t.Errorf("AppLoginURL = %q", cfg.AppLoginURL)
+	}
+	if cfg.InstitutionName != "AcadIQ University" {
+		t.Errorf("InstitutionName = %q, want AcadIQ University", cfg.InstitutionName)
+	}
+	if cfg.DatabaseURL != "" || cfg.SupabaseURL != "" || cfg.SupabaseAnonKey != "" || cfg.SupabaseJWKSURL != "" || cfg.SupabaseJWTSecret != "" ||
+		cfg.SupabaseServiceRoleKey != "" || cfg.TurnstileSecretKey != "" || cfg.ResendAPIKey != "" || cfg.ResendFromEmail != "" {
 		t.Errorf("expected empty optional credentials by default, got %+v", cfg)
+	}
+}
+
+func TestLoadFromRequiresTurnstileInNonDevelopment(t *testing.T) {
+	for _, env := range []string{"", "production", "staging"} {
+		t.Run("missing_secret_"+env, func(t *testing.T) {
+			envMap := map[string]string{}
+			if env != "" {
+				envMap["ENV"] = env
+			}
+			if _, err := LoadFrom(mapLookup(envMap)); err == nil || !strings.Contains(err.Error(), "TURNSTILE_SECRET_KEY") {
+				t.Fatalf("expected TURNSTILE_SECRET_KEY error for ENV=%q, got %v", env, err)
+			}
+		})
+	}
+
+	cfg, err := LoadFrom(mapLookup(map[string]string{
+		"TURNSTILE_SECRET_KEY": "fake-prod-turnstile-secret",
+	}))
+	if err != nil {
+		t.Fatalf("unexpected error when TURNSTILE_SECRET_KEY set in production: %v", err)
+	}
+	if cfg.Env != "production" {
+		t.Errorf("Env = %q, want production", cfg.Env)
+	}
+
+	if _, err := LoadFrom(mapLookup(map[string]string{
+		"ENV":                  "production",
+		"TURNSTILE_SECRET_KEY": "fake-prod-turnstile-secret",
+		"ALLOWED_ORIGIN":       "*",
+	})); err == nil || !strings.Contains(err.Error(), "wildcard") {
+		t.Fatalf("expected wildcard ALLOWED_ORIGIN error in production, got %v", err)
 	}
 }
 
@@ -66,6 +118,7 @@ func TestLoadFromAllowedOriginsParsingAndNormalization(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := LoadFrom(mapLookup(map[string]string{
+				"ENV":            "development",
 				"ALLOWED_ORIGIN": tc.raw,
 			}))
 			if tc.expectError {
@@ -89,14 +142,22 @@ func TestLoadFromCustomValidValues(t *testing.T) {
 		"PORT":                      " 9090 ",
 		"ENV":                       " Development ",
 		"ALLOWED_ORIGIN":            "https://example.edu/",
+		"INSTITUTION_NAME":          " CHRIST University ",
 		"DB_QUERY_TIMEOUT":          "15s",
 		"DATABASE_URL":              " postgres://user:pass@localhost:5432/db ",
 		"SUPABASE_URL":              " https://proj.supabase.co/ ",
+		"SUPABASE_ANON_KEY":         " anon-key-value ",
 		"SUPABASE_JWKS_URL":         " https://proj.supabase.co/auth/v1/.well-known/jwks.json ",
 		"SUPABASE_JWT_SECRET":       "super-secret",
 		"SUPABASE_SERVICE_ROLE_KEY": " service-role-key ",
 		"TURNSTILE_SECRET_KEY":      " turnstile-secret ",
-		"ADMIN_PROVISION_SECRET":    " apex-admin-code ",
+		"TRUSTED_PROXY_CIDRS":       "10.0.0.0/8, 192.168.1.10",
+		"RESEND_API_KEY":            " resend-key-value ",
+		"RESEND_FROM_EMAIL":         " noreply@example.edu ",
+		"APP_LOGIN_URL":             " https://app.example.edu/login ",
+		"TEMP_PASSWORD_TTL":         "12h",
+		"LOGIN_MAX_FAILURES":        "7",
+		"LOGIN_LOCKOUT_WINDOW":      "30m",
 	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -108,6 +169,9 @@ func TestLoadFromCustomValidValues(t *testing.T) {
 	if cfg.Env != "development" {
 		t.Errorf("Env = %q, want %q", cfg.Env, "development")
 	}
+	if cfg.InstitutionName != "CHRIST University" {
+		t.Errorf("InstitutionName = %q, want %q", cfg.InstitutionName, "CHRIST University")
+	}
 	if cfg.DBQueryTimeout != 15*time.Second {
 		t.Errorf("DBQueryTimeout = %v, want %v", cfg.DBQueryTimeout, 15*time.Second)
 	}
@@ -116,6 +180,9 @@ func TestLoadFromCustomValidValues(t *testing.T) {
 	}
 	if cfg.SupabaseURL != "https://proj.supabase.co" {
 		t.Errorf("SupabaseURL = %q, want trailing slash trimmed", cfg.SupabaseURL)
+	}
+	if cfg.SupabaseAnonKey != "anon-key-value" {
+		t.Errorf("SupabaseAnonKey = %q", cfg.SupabaseAnonKey)
 	}
 	if cfg.SupabaseJWKSURL != "https://proj.supabase.co/auth/v1/.well-known/jwks.json" {
 		t.Errorf("SupabaseJWKSURL = %q", cfg.SupabaseJWKSURL)
@@ -129,15 +196,33 @@ func TestLoadFromCustomValidValues(t *testing.T) {
 	if cfg.TurnstileSecretKey != "turnstile-secret" {
 		t.Errorf("TurnstileSecretKey = %q", cfg.TurnstileSecretKey)
 	}
-	if cfg.AdminProvisionSecret != "apex-admin-code" {
-		t.Errorf("AdminProvisionSecret = %q", cfg.AdminProvisionSecret)
+	if len(cfg.TrustedProxyCIDRs) != 2 {
+		t.Errorf("len(TrustedProxyCIDRs) = %d, want 2", len(cfg.TrustedProxyCIDRs))
+	}
+	if cfg.ResendAPIKey != "resend-key-value" {
+		t.Errorf("ResendAPIKey = %q", cfg.ResendAPIKey)
+	}
+	if cfg.ResendFromEmail != "noreply@example.edu" {
+		t.Errorf("ResendFromEmail = %q", cfg.ResendFromEmail)
+	}
+	if cfg.AppLoginURL != "https://app.example.edu/login" {
+		t.Errorf("AppLoginURL = %q", cfg.AppLoginURL)
+	}
+	if cfg.TempPasswordTTL != 12*time.Hour {
+		t.Errorf("TempPasswordTTL = %v, want 12h", cfg.TempPasswordTTL)
+	}
+	if cfg.LoginMaxFailures != 7 {
+		t.Errorf("LoginMaxFailures = %d, want 7", cfg.LoginMaxFailures)
+	}
+	if cfg.LoginLockoutWindow != 30*time.Minute {
+		t.Errorf("LoginLockoutWindow = %v, want 30m", cfg.LoginLockoutWindow)
 	}
 }
 
 func TestLoadFromInvalidPort(t *testing.T) {
 	for _, raw := range []string{"abc", "0", "-1", "65536", "99999"} {
 		t.Run("port_"+raw, func(t *testing.T) {
-			_, err := LoadFrom(mapLookup(map[string]string{"PORT": raw}))
+			_, err := LoadFrom(mapLookup(map[string]string{"ENV": "development", "PORT": raw}))
 			if err == nil || !strings.Contains(err.Error(), "PORT") {
 				t.Fatalf("expected invalid PORT error for %q, got %v", raw, err)
 			}
@@ -159,7 +244,7 @@ func TestLoadFromInvalidEnv(t *testing.T) {
 func TestLoadFromInvalidDBQueryTimeout(t *testing.T) {
 	for _, raw := range []string{"not-a-duration", "0s", "-5s", "61s", "2m"} {
 		t.Run("timeout_"+raw, func(t *testing.T) {
-			_, err := LoadFrom(mapLookup(map[string]string{"DB_QUERY_TIMEOUT": raw}))
+			_, err := LoadFrom(mapLookup(map[string]string{"ENV": "development", "DB_QUERY_TIMEOUT": raw}))
 			if err == nil || !strings.Contains(err.Error(), "DB_QUERY_TIMEOUT") {
 				t.Fatalf("expected invalid DB_QUERY_TIMEOUT error for %q, got %v", raw, err)
 			}

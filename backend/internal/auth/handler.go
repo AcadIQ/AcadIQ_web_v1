@@ -3,10 +3,10 @@ package auth
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -16,44 +16,112 @@ import (
 )
 
 const (
-	maxAuthBodyBytes    int64 = 32 * 1024
-	rollbackDeleteLimit       = 3 * time.Second
+	maxAuthBodyBytes     int64 = 32 * 1024
+	defaultMaxFailures         = 5
+	defaultLockoutWindow       = 15 * time.Minute
+	defaultDummyWorkTime       = 150 * time.Millisecond
 )
 
-// HandlerOptions configures the pre-authentication auth Handler.
+// HandlerOptions configures the auth HTTP Handler.
 type HandlerOptions struct {
-	Repo                 AuthRepository
-	Turnstile            HumanVerifier
-	Provisioner          AuthProvisioner
-	AdminProvisionSecret string
+	Repo          AuthRepository
+	Turnstile     HumanVerifier
+	Provisioner   AuthProvisioner
+	TrustedCIDRs  []*net.IPNet
+	MaxFailures   int
+	LockoutWindow time.Duration
+	DummyWork     func(context.Context)
 }
 
-// Handler serves public pre-authentication endpoints (/auth/resolve-login and /auth/signup).
+// Handler serves /api/v1/auth/login and /api/v1/auth/change-password.
 type Handler struct {
-	repo                 AuthRepository
-	turnstile            HumanVerifier
-	provisioner          AuthProvisioner
-	adminProvisionSecret string
+	repo          AuthRepository
+	turnstile     HumanVerifier
+	provisioner   AuthProvisioner
+	trustedCIDRs  []*net.IPNet
+	maxFailures   int
+	lockoutWindow time.Duration
+	dummyWork     func(context.Context)
 }
 
-// NewHandler constructs a public auth HTTP handler.
+// LoginRequest is the request body for POST /api/v1/auth/login.
+type LoginRequest struct {
+	Identifier          string `json:"identifier"`
+	Password            string `json:"password"`
+	TurnstileToken      string `json:"turnstile_token,omitempty"`
+	CFTurnstileResponse string `json:"cf_turnstile_response,omitempty"`
+}
+
+// LoginUserDTO is the user summary returned inside LoginResponse.
+type LoginUserDTO struct {
+	ID       string `json:"id"`
+	Email    string `json:"email"`
+	FullName string `json:"full_name"`
+	Role     string `json:"role"`
+	IsAdmin  bool   `json:"is_admin"`
+}
+
+// LoginResponse is the 200 OK response body for POST /api/v1/auth/login.
+type LoginResponse struct {
+	AccessToken        string       `json:"access_token"`
+	RefreshToken       string       `json:"refresh_token"`
+	ExpiresIn          int          `json:"expires_in"`
+	TokenType          string       `json:"token_type"`
+	MustChangePassword bool         `json:"must_change_password"`
+	User               LoginUserDTO `json:"user"`
+}
+
+// ChangePasswordRequest is the request body for POST /api/v1/auth/change-password.
+type ChangePasswordRequest struct {
+	NewPassword string `json:"new_password"`
+}
+
+type weakPasswordErrorBody struct {
+	Error   string   `json:"error"`
+	Message string   `json:"message"`
+	Reasons []string `json:"reasons"`
+}
+
+type tooManyAttemptsErrorBody struct {
+	Error             string `json:"error"`
+	Message           string `json:"message"`
+	RetryAfterSeconds int    `json:"retry_after_seconds"`
+}
+
+// NewHandler constructs an auth HTTP Handler with secure defaults.
 func NewHandler(opts HandlerOptions) *Handler {
+	maxFailures := opts.MaxFailures
+	if maxFailures <= 0 {
+		maxFailures = defaultMaxFailures
+	}
+	lockoutWindow := opts.LockoutWindow
+	if lockoutWindow <= 0 {
+		lockoutWindow = defaultLockoutWindow
+	}
+	dummyWork := opts.DummyWork
+	if dummyWork == nil {
+		dummyWork = defaultDummyWork
+	}
+
 	return &Handler{
-		repo:                 opts.Repo,
-		turnstile:            opts.Turnstile,
-		provisioner:          opts.Provisioner,
-		adminProvisionSecret: strings.TrimSpace(opts.AdminProvisionSecret),
+		repo:          opts.Repo,
+		turnstile:     opts.Turnstile,
+		provisioner:   opts.Provisioner,
+		trustedCIDRs:  opts.TrustedCIDRs,
+		maxFailures:   maxFailures,
+		lockoutWindow: lockoutWindow,
+		dummyWork:     dummyWork,
 	}
 }
 
-// ResolveLogin handles POST /api/v1/auth/resolve-login.
-func (h *Handler) ResolveLogin(w http.ResponseWriter, r *http.Request) {
+// Login handles POST /api/v1/auth/login.
+func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.repo == nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "auth repository unavailable")
 		return
 	}
 
-	var req ResolveLoginRequest
+	var req LoginRequest
 	if err := decodeStrictJSON(w, r, maxAuthBodyBytes, &req); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
@@ -64,112 +132,27 @@ func (h *Handler) ResolveLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rawIdent := req.Identifier
-	if strings.TrimSpace(rawIdent) == "" {
-		rawIdent = req.Username
-	}
-	identifier, err := validateLoginIdentifier(rawIdent)
+	identifier, err := validateLoginIdentifier(req.Identifier)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
 		return
 	}
-
-	var tenantSlugPtr *string
-	if strings.TrimSpace(req.TenantSlug) != "" {
-		slug, err := validateTenantSlug(req.TenantSlug)
-		if err != nil {
-			httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
-			return
-		}
-		tenantSlugPtr = &slug
-	}
-
-	email, err := h.repo.ResolveLoginEmail(r.Context(), identifier, tenantSlugPtr)
-	if err != nil {
-		if errors.Is(err, ErrInvalidCredentials) {
-			httpx.WriteError(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
-			return
-		}
-		httpx.WriteRepoError(w, err)
+	if req.Password == "" || len(req.Password) > maxPasswordLen || strings.ContainsRune(req.Password, '\x00') {
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "password is required and must be at most 128 characters")
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusOK, ResolveLoginResponse{Email: email})
-}
-
-// Signup handles POST /api/v1/auth/signup.
-func (h *Handler) Signup(w http.ResponseWriter, r *http.Request) {
-	if h == nil || h.repo == nil {
-		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "auth repository unavailable")
-		return
-	}
-
-	var req SignupRequest
-	if err := decodeStrictJSON(w, r, maxAuthBodyBytes, &req); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds size limit")
-			return
-		}
-		httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-
+	clientIP := h.resolveClientIP(r)
 	token := req.TurnstileToken
 	if strings.TrimSpace(token) == "" {
 		token = req.CFTurnstileResponse
 	}
 	if h.turnstile == nil {
-		httpx.WriteError(w, http.StatusForbidden, "forbidden", "human verification failed")
+		httpx.WriteError(w, http.StatusForbidden, "human_verification_failed", "human verification failed")
 		return
 	}
-	if err := h.turnstile.Verify(r.Context(), token, extractClientIP(r)); err != nil {
-		httpx.WriteError(w, http.StatusForbidden, "forbidden", "human verification failed")
-		return
-	}
-
-	fullName, err := validateFullName(req.FullName)
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	username, err := validateUsername(req.Username)
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	email, err := validateEmail(req.Email)
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	tenantSlug, err := validateTenantSlug(req.TenantSlug)
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	if len(req.Password) < 8 || len(req.Password) > 128 || strings.ContainsRune(req.Password, '\x00') {
-		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "password must be between 8 and 128 characters")
-		return
-	}
-
-	accountType := strings.ToLower(strings.TrimSpace(req.AccountType))
-	role := "owner"
-	isApexAdmin := false
-	switch accountType {
-	case "user":
-	case "admin":
-		// Fail closed: admin provisioning NEVER falls back to creating a normal user.
-		if h.adminProvisionSecret == "" ||
-			len(req.AdminCode) == 0 ||
-			subtle.ConstantTimeCompare([]byte(req.AdminCode), []byte(h.adminProvisionSecret)) != 1 {
-			httpx.WriteError(w, http.StatusForbidden, "forbidden", "Invalid admin authorization code")
-			return
-		}
-		role = "admin"
-		isApexAdmin = true
-	default:
-		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "account_type must be 'user' or 'admin'")
+	if err := h.turnstile.Verify(r.Context(), token, clientIP); err != nil {
+		httpx.WriteError(w, http.StatusForbidden, "human_verification_failed", "human verification failed")
 		return
 	}
 
@@ -178,81 +161,233 @@ func (h *Handler) Signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tenantID, err := h.repo.LookupActiveTenantForSignup(r.Context(), tenantSlug)
+	account, found, err := h.repo.LookupLoginAccount(r.Context(), identifier)
 	if err != nil {
-		switch {
-		case errors.Is(err, ErrTenantNotFound):
-			httpx.WriteError(w, http.StatusNotFound, "not_found", "institution tenant not found")
-		case errors.Is(err, ErrTenantInactive):
-			httpx.WriteError(w, http.StatusForbidden, "forbidden", "institution tenant is not active")
-		default:
-			httpx.WriteRepoError(w, err)
-		}
+		httpx.WriteRepoError(w, err)
 		return
 	}
 
-	if err := h.repo.CheckAccountAvailable(r.Context(), tenantID, email, username); err != nil {
-		if errors.Is(err, ErrDuplicateAccount) {
-			httpx.WriteError(w, http.StatusConflict, "conflict", "an account with this email or username already exists")
+	attemptEmail := identifier
+	var userPtr *string
+	if found {
+		attemptEmail = strings.ToLower(strings.TrimSpace(account.Email))
+		userPtr = &account.UserID
+	}
+
+	emailFailures, ipFailures, err := h.repo.CountRecentLoginFailures(r.Context(), attemptEmail, clientIP, h.lockoutWindow)
+	if err != nil {
+		httpx.WriteRepoError(w, err)
+		return
+	}
+	if emailFailures >= int64(h.maxFailures) || ipFailures >= int64(h.maxFailures) {
+		if err := h.repo.RecordLoginEvent(r.Context(), userPtr, attemptEmail, clientIP, LoginResultLocked); err != nil {
+			httpx.WriteRepoError(w, err)
+			return
+		}
+		retryAfter := int(h.lockoutWindow.Seconds())
+		if retryAfter < 1 {
+			retryAfter = 1
+		}
+		httpx.WriteJSON(w, http.StatusTooManyRequests, tooManyAttemptsErrorBody{
+			Error:             "too_many_attempts",
+			Message:           "too many failed login attempts; please wait before retrying",
+			RetryAfterSeconds: retryAfter,
+		})
+		return
+	}
+
+	if !found {
+		h.dummyWork(r.Context())
+		if err := h.repo.RecordLoginEvent(r.Context(), nil, attemptEmail, clientIP, LoginResultFailure); err != nil {
+			httpx.WriteRepoError(w, err)
+			return
+		}
+		httpx.WriteError(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
+		return
+	}
+
+	tokenRes, signInErr := h.provisioner.SignInWithPassword(r.Context(), account.Email, req.Password)
+	if signInErr != nil && !errors.Is(signInErr, ErrHookAccountInactive) {
+		if errors.Is(signInErr, ErrInvalidCredentials) {
+			if err := h.repo.RecordLoginEvent(r.Context(), userPtr, attemptEmail, clientIP, LoginResultFailure); err != nil {
+				httpx.WriteRepoError(w, err)
+				return
+			}
+			httpx.WriteError(w, http.StatusUnauthorized, "invalid_credentials", "invalid credentials")
+			return
+		}
+		if errors.Is(signInErr, ErrAuthProvisionerUnavailable) {
+			httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "authentication provider unavailable")
+			return
+		}
+		httpx.WriteError(w, http.StatusBadGateway, "upstream_error", "authentication provider failed")
+		return
+	}
+
+	gate, err := h.repo.GetGateState(r.Context(), account.UserID)
+	if err != nil {
+		httpx.WriteRepoError(w, err)
+		return
+	}
+
+	if !gate.Exists || !gate.Active || errors.Is(signInErr, ErrHookAccountInactive) {
+		if err := h.repo.RecordLoginEvent(r.Context(), userPtr, attemptEmail, clientIP, LoginResultDisabled); err != nil {
+			httpx.WriteRepoError(w, err)
+			return
+		}
+		httpx.WriteError(w, http.StatusForbidden, "account_inactive", "user account is inactive")
+		return
+	}
+
+	if gate.MustChangePassword && gate.TempExpired {
+		if err := h.repo.RecordLoginEvent(r.Context(), userPtr, attemptEmail, clientIP, LoginResultFailure); err != nil {
+			httpx.WriteRepoError(w, err)
+			return
+		}
+		httpx.WriteError(w, http.StatusForbidden, "temp_password_expired", "temporary password has expired; contact your administrator")
+		return
+	}
+
+	if err := h.repo.RecordLoginEvent(r.Context(), userPtr, attemptEmail, clientIP, LoginResultSuccess); err != nil {
+		httpx.WriteRepoError(w, err)
+		return
+	}
+	if err := h.repo.TouchLastLogin(r.Context(), account.UserID); err != nil {
+		httpx.WriteRepoError(w, err)
+		return
+	}
+
+	tokenType := tokenRes.TokenType
+	if tokenType == "" {
+		tokenType = "bearer"
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, LoginResponse{
+		AccessToken:        tokenRes.AccessToken,
+		RefreshToken:       tokenRes.RefreshToken,
+		ExpiresIn:          tokenRes.ExpiresIn,
+		TokenType:          tokenType,
+		MustChangePassword: gate.MustChangePassword,
+		User: LoginUserDTO{
+			ID:       account.UserID,
+			Email:    account.Email,
+			FullName: account.FullName,
+			Role:     account.Role,
+			IsAdmin:  account.IsAdmin,
+		},
+	})
+}
+
+// ChangePassword handles POST /api/v1/auth/change-password.
+func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	if h == nil || h.repo == nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "auth repository unavailable")
+		return
+	}
+
+	claims, ok := ClaimsFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication context missing")
+		return
+	}
+	bearerToken, ok := extractBearerToken(r.Header.Get("Authorization"))
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "missing or malformed bearer token")
+		return
+	}
+	if h.provisioner == nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "auth provisioner unavailable")
+		return
+	}
+
+	var req ChangePasswordRequest
+	if err := decodeStrictJSON(w, r, maxAuthBodyBytes, &req); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds size limit")
+			return
+		}
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+
+	email, username, err := h.repo.GetUserForPasswordChange(r.Context(), claims.UserID)
+	if err != nil {
+		if errors.Is(err, ErrAccountNotFound) {
+			httpx.WriteError(w, http.StatusForbidden, "account_inactive", "user account is inactive")
 			return
 		}
 		httpx.WriteRepoError(w, err)
 		return
 	}
 
-	userID, err := h.provisioner.CreateUser(r.Context(), CreateAuthUserInput{
-		Email:       email,
-		Password:    req.Password,
-		FullName:    fullName,
-		Username:    username,
-		TenantID:    tenantID,
-		Role:        role,
-		IsApexAdmin: isApexAdmin,
-	})
-	if err != nil {
-		switch {
-		case errors.Is(err, ErrDuplicateAccount):
-			httpx.WriteError(w, http.StatusConflict, "conflict", "an account with this email already exists")
-		case errors.Is(err, ErrAuthProvisionerUnavailable):
-			httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "auth provisioning service is not configured")
-		default:
-			httpx.WriteError(w, http.StatusBadGateway, "upstream_error", "failed to provision authentication account")
-		}
+	if reasons := ValidateNewPassword(req.NewPassword, email, username); len(reasons) > 0 {
+		httpx.WriteJSON(w, http.StatusBadRequest, weakPasswordErrorBody{
+			Error:   "weak_password",
+			Message: "password does not meet policy requirements",
+			Reasons: reasons,
+		})
 		return
 	}
 
-	profile, err := h.repo.CreateProfile(r.Context(), CreateProfileInput{
-		UserID:      userID,
-		TenantID:    tenantID,
-		FullName:    fullName,
-		Username:    username,
-		Email:       email,
-		Role:        role,
-		IsApexAdmin: isApexAdmin,
-	})
-	if err != nil {
-		rollbackCtx, cancel := context.WithTimeout(context.Background(), rollbackDeleteLimit)
-		_ = h.provisioner.DeleteUser(rollbackCtx, userID)
-		cancel()
+	// Verify the candidate password differs from the user's current/temporary password.
+	if _, err := h.provisioner.SignInWithPassword(r.Context(), email, req.NewPassword); err == nil {
+		httpx.WriteJSON(w, http.StatusBadRequest, weakPasswordErrorBody{
+			Error:   "weak_password",
+			Message: "password does not meet policy requirements",
+			Reasons: []string{"must_differ_from_current"},
+		})
+		return
+	} else if errors.Is(err, ErrHookAccountInactive) {
+		httpx.WriteError(w, http.StatusForbidden, "account_inactive", "user account is inactive")
+		return
+	} else if errors.Is(err, ErrAuthProvisionerUnavailable) {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "authentication provider unavailable")
+		return
+	} else if !errors.Is(err, ErrInvalidCredentials) {
+		httpx.WriteError(w, http.StatusBadGateway, "upstream_error", "failed to verify password against authentication provider")
+		return
+	}
+
+	if err := h.provisioner.UpdateUserPassword(r.Context(), claims.UserID, req.NewPassword); err != nil {
+		if errors.Is(err, ErrAuthProvisionerUnavailable) {
+			httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "authentication provider unavailable")
+			return
+		}
+		httpx.WriteError(w, http.StatusBadGateway, "upstream_error", "failed to update password in authentication provider")
+		return
+	}
+
+	if err := h.repo.CompletePasswordChange(r.Context(), claims.UserID); err != nil {
+		if errors.Is(err, ErrAccountNotFound) {
+			httpx.WriteError(w, http.StatusForbidden, "account_inactive", "user account is inactive")
+			return
+		}
 		httpx.WriteRepoError(w, err)
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusCreated, profile)
+	if err := h.provisioner.LogoutOthers(r.Context(), bearerToken, claims.UserID); err != nil {
+		slog.Default().Warn("failed to revoke other sessions after password change", "user_id", claims.UserID)
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
-func validateLoginIdentifier(raw string) (string, error) {
-	cleaned := strings.ToLower(strings.TrimSpace(raw))
-	if cleaned == "" || len(cleaned) > 254 {
-		return "", errors.New("identifier must be between 1 and 254 characters")
+func (h *Handler) resolveClientIP(r *http.Request) string {
+	if ip, ok := ClientIPFromContext(r.Context()); ok && ip != "" {
+		return ip
 	}
-	if hasControlOrWhitespace(cleaned) {
-		return "", errors.New("identifier contains invalid characters")
+	return ExtractClientIP(r, h.trustedCIDRs)
+}
+
+func defaultDummyWork(ctx context.Context) {
+	timer := time.NewTimer(defaultDummyWorkTime)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
 	}
-	if strings.Contains(cleaned, "@") {
-		return validateEmail(cleaned)
-	}
-	return validateUsername(cleaned)
 }
 
 func decodeStrictJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) error {
@@ -268,31 +403,13 @@ func decodeStrictJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, ds
 	}
 
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return errors.New("invalid JSON payload")
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err == nil {
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return errors.New("unexpected trailing JSON data")
 	}
 	return nil
-}
-
-func extractClientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		first := strings.TrimSpace(strings.Split(xff, ",")[0])
-		if ip := net.ParseIP(first); ip != nil {
-			return ip.String()
-		}
-	}
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil {
-		if ip := net.ParseIP(host); ip != nil {
-			return ip.String()
-		}
-	}
-	if ip := net.ParseIP(strings.TrimSpace(r.RemoteAddr)); ip != nil {
-		return ip.String()
-	}
-	return ""
 }

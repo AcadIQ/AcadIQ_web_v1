@@ -1,21 +1,28 @@
 import { afterEach, describe, expect, it, beforeEach, vi } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
 import {
   CONTROL_STORAGE_KEY,
+  clearControlStateOnAuthChange,
   clearStoredControlState,
   createDefaultControlState,
   fetchControlStateFromApi,
+  hydrateControlStateFromApi,
   normalizeConfidenceMix,
   readStoredControlState,
   recomputeDerivedKpis,
+  resetControlCache,
   saveControlStateToApi,
+  useAcadIQControlState,
   writeStoredControlState,
 } from "@/lib/admin/controlStore";
+import * as supabaseClient from "@/lib/supabase/client";
 
 describe("controlStore", () => {
   const originalBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
 
   beforeEach(() => {
     window.localStorage.clear();
+    resetControlCache();
   });
 
   afterEach(() => {
@@ -126,5 +133,75 @@ describe("controlStore", () => {
         cache: "no-store",
       }),
     );
+  });
+
+  it("does not latch hydration when initial mount has no token, and re-hydrates once a token becomes available", async () => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
+    const remoteState = createDefaultControlState();
+    remoteState.overview.institutionName = "Post-Login Institution";
+
+    const tokenSpy = vi
+      .spyOn(supabaseClient, "getSupabaseAccessToken")
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce("jwt-after-login");
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify(remoteState), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const { result, unmount } = renderHook(() => useAcadIQControlState());
+    await waitFor(() => {
+      expect(tokenSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    await hydrateControlStateFromApi();
+
+    await waitFor(() => {
+      expect(result.current.state.overview.institutionName).toBe(
+        "Post-Login Institution",
+      );
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("clearControlStateOnAuthChange clears localStorage, resets in-memory snapshot, and allows subsequent re-hydration", async () => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
+    const tenantAState = createDefaultControlState();
+    tenantAState.overview.institutionName = "Tenant A";
+    writeStoredControlState(tenantAState, false);
+
+    const { result, unmount } = renderHook(() => useAcadIQControlState());
+    expect(readStoredControlState()?.overview.institutionName).toBe("Tenant A");
+
+    clearControlStateOnAuthChange();
+
+    await waitFor(() => {
+      expect(result.current.hasPersistedOverrides).toBe(false);
+    });
+    expect(window.localStorage.getItem(CONTROL_STORAGE_KEY)).toBeNull();
+    expect(result.current.state.overview.institutionName).not.toBe("Tenant A");
+
+    const tenantBState = createDefaultControlState();
+    tenantBState.overview.institutionName = "Tenant B";
+    vi.spyOn(supabaseClient, "getSupabaseAccessToken").mockResolvedValueOnce(
+      "jwt-tenant-b",
+    );
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify(tenantBState), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    await hydrateControlStateFromApi();
+    await waitFor(() => {
+      expect(result.current.state.overview.institutionName).toBe("Tenant B");
+    });
+    unmount();
   });
 });

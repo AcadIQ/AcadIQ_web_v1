@@ -43,7 +43,7 @@ func WriteRepoError(w http.ResponseWriter, err error) {
 		return
 	}
 	if errors.Is(err, db.ErrInvalidContextID) {
-		WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid tenant or user context")
+		WriteError(w, http.StatusUnauthorized, "unauthorized", "invalid user context")
 		return
 	}
 	if pgHTTP, ok := db.MapPGError(err); ok {

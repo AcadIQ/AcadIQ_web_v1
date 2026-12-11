@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
-import { LogIn, Menu, SlidersHorizontal, UserCheck } from "lucide-react";
+import { AlertCircle, LogIn, Menu, SlidersHorizontal, UserCheck } from "lucide-react";
+import { ChangePasswordView } from "@/components/auth/ChangePasswordView";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
 import { useDashboardShellMeta } from "@/lib/admin/controlStore";
+import { useRequireSession } from "@/lib/session/useRequireSession";
 import { useSupabaseAuthStatus } from "@/lib/supabase/client";
 
 export interface DashboardShellProps {
@@ -15,6 +17,7 @@ export interface DashboardShellProps {
   institutionName?: string;
   briefLabel?: string;
   dataLayerStatus?: string;
+  requireAdmin?: boolean;
   children: ReactNode;
 }
 
@@ -26,14 +29,64 @@ export function DashboardShell({
   institutionName = "CHRIST (Deemed to be University), Bengaluru",
   briefLabel = "Confidential working brief",
   dataLayerStatus = "Live Data Layer",
+  requireAdmin,
   children,
 }: DashboardShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [adminNoticeDismissed, setAdminNoticeDismissed] = useState(false);
+  const adminRequiredNotice = useSyncExternalStore(
+    (onStoreChange) => {
+      if (typeof window === "undefined") {
+        return () => {};
+      }
+      window.addEventListener("popstate", onStoreChange);
+      return () => window.removeEventListener("popstate", onStoreChange);
+    },
+    () =>
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("notice") === "admin_required",
+    () => false,
+  );
+  const {
+    status: sessionStatus,
+    accessToken,
+    email: sessionEmail,
+    username: sessionUsername,
+    refresh: refreshSession,
+  } = useRequireSession({
+    requireAdmin: requireAdmin ?? activeModuleId <= 0,
+  });
+
   const {
     institutionName: effectiveInstitutionName,
     dataLayerStatus: effectiveDataLayerStatus,
   } = useDashboardShellMeta(institutionName, dataLayerStatus);
   const { email: authEmail } = useSupabaseAuthStatus();
+
+  if (sessionStatus === "loading") {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] px-4 text-sm font-medium text-[#011F7B]">
+        Verifying institutional session...
+      </div>
+    );
+  }
+
+  if (sessionStatus === "must_change_password") {
+    return (
+      <ChangePasswordView
+        accessToken={accessToken ?? ""}
+        email={sessionEmail ?? ""}
+        username={sessionUsername}
+        onSuccess={() => {
+          void refreshSession();
+        }}
+      />
+    );
+  }
+
+  if (sessionStatus === "unauthenticated" || sessionStatus === "forbidden_admin") {
+    return null;
+  }
 
   const code =
     activeModuleId <= 0
@@ -164,6 +217,24 @@ export function DashboardShell({
 
         {/* Main Content Area */}
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 max-w-[1440px] w-full mx-auto">
+          {adminRequiredNotice && !adminNoticeDismissed && (
+            <div
+              role="status"
+              className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-[#FFBA09]/65 bg-[#FFBA09]/15 px-4 py-3 text-xs font-medium text-[#0F172A]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-[#011F7B]" aria-hidden="true" />
+                Administrator privileges are required to open that page.
+              </span>
+              <button
+                type="button"
+                onClick={() => setAdminNoticeDismissed(true)}
+                className="font-semibold text-[#011F7B] hover:underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           {children}
         </main>
 

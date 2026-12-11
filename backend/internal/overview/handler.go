@@ -29,7 +29,7 @@ func (h *Handler) GetOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	payload, err := h.repo.GetOverview(r.Context(), claims.TenantID, claims.UserID)
+	payload, err := h.repo.GetOverview(r.Context(), claims.UserID)
 	if err != nil {
 		httpx.WriteRepoError(w, err)
 		return

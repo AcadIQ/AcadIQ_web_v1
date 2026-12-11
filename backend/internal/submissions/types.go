@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -18,10 +19,9 @@ var (
 	reportingPeriodPattern = regexp.MustCompile(`^[A-Za-z0-9._/ -]{2,40}$`)
 )
 
-// SubmissionRecord represents a persisted tenant submission joined with submitter profile info.
+// SubmissionRecord represents an institutional submission joined with submitter profile info.
 type SubmissionRecord struct {
 	ID                  string    `json:"id"`
-	TenantID            string    `json:"tenant_id"`
 	SubmittedBy         string    `json:"submitted_by"`
 	SubmittedByName     string    `json:"submitted_by_name"`
 	SubmittedByUsername *string   `json:"submitted_by_username,omitempty"`
@@ -122,7 +122,7 @@ func DecodeAndValidateCreateRequest(raw []byte) (ValidatedSubmission, error) {
 		return ValidatedSubmission{}, fmt.Errorf("invalid submission payload: %w", err)
 	}
 	var trailing any
-	if err := dec.Decode(&trailing); err == nil {
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return ValidatedSubmission{}, errors.New("unexpected trailing JSON data")
 	}
 

@@ -18,6 +18,7 @@ import (
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/auth"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/overview"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/submissions"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/users"
 )
 
 type mockPinger struct {
@@ -32,71 +33,35 @@ func (m mockPinger) Ping(context.Context) error {
 type contractPermChecker struct{}
 
 func (contractPermChecker) HasAnyPermission(_ context.Context, claims auth.Claims, perms ...auth.Permission) (bool, error) {
-	matrix := map[string]map[auth.Permission]bool{
-		"admin": {
-			{Action: "read", Resource: "report"}:   true,
-			{Action: "read", Resource: "snapshot"}: true,
-			{Action: "read", Resource: "record"}:   true,
-			{Action: "write", Resource: "record"}:  true,
-			{Action: "manage", Resource: "user"}:   true,
-		},
-		"owner": {
-			{Action: "read", Resource: "record"}:  true,
-			{Action: "write", Resource: "record"}: true,
-		},
-		"reviewer": {
-			{Action: "read", Resource: "report"}:   true,
-			{Action: "read", Resource: "snapshot"}: true,
-			{Action: "read", Resource: "record"}:   true,
-		},
-		"viewer": {
-			{Action: "read", Resource: "report"}:   true,
-			{Action: "read", Resource: "snapshot"}: true,
-			{Action: "read", Resource: "record"}:   true,
-		},
-		"guest": {
-			{Action: "read", Resource: "snapshot"}: true,
-		},
-	}
-
-	rolePerms := matrix[claims.Role]
-	for _, p := range perms {
-		if rolePerms[p] {
-			return true, nil
-		}
-	}
-	return false, nil
+	return auth.RoleHasAnyPermission(claims.Role, perms...), nil
 }
 
 type stubOverviewRepo struct{}
 
-func (stubOverviewRepo) GetOverview(_ context.Context, _, _ string) (overview.Payload, error) {
+func (stubOverviewRepo) GetOverview(_ context.Context, _ string) (overview.Payload, error) {
 	return overview.DefaultOverview(), nil
 }
 
 type stubAdminRepo struct{}
 
-func (stubAdminRepo) GetMe(_ context.Context, tenantID, userID string) (admin.MeResponse, error) {
+func (stubAdminRepo) GetMe(_ context.Context, userID string) (admin.MeResponse, error) {
 	return admin.MeResponse{
-		UserID:       userID,
-		TenantID:     tenantID,
-		TenantName:   "CHRIST University",
-		TenantSlug:   "christ-blr",
-		TenantTier:   "standard",
-		TenantStatus: "active",
-		FullName:     "Test User",
-		Email:        "user@christuniversity.in",
-		Role:         "admin",
-		Active:       true,
-		Permissions:  []admin.PermissionDTO{{Action: "read", Resource: "report"}},
+		UserID:          userID,
+		InstitutionName: "AcadIQ University",
+		FullName:        "Test User",
+		Email:           "user@christuniversity.in",
+		Role:            "admin",
+		IsAdmin:         true,
+		Active:          true,
+		Permissions:     []admin.PermissionDTO{{Action: "read", Resource: "report"}},
 	}, nil
 }
 
-func (stubAdminRepo) GetControlState(_ context.Context, _, _ string) (admin.AcadIQControlState, error) {
+func (stubAdminRepo) GetControlState(_ context.Context, _ string) (admin.AcadIQControlState, error) {
 	return admin.DefaultControlState(), nil
 }
 
-func (stubAdminRepo) UpsertControlState(_ context.Context, _, _ string, s admin.AcadIQControlState) (admin.AcadIQControlState, error) {
+func (stubAdminRepo) UpsertControlState(_ context.Context, _ string, s admin.AcadIQControlState) (admin.AcadIQControlState, error) {
 	return s, nil
 }
 
@@ -107,8 +72,7 @@ func signTestJWT(t *testing.T, secret, role string) string {
 		"email": role + "@christuniversity.in",
 		"exp":   time.Now().Add(10 * time.Minute).Unix(),
 		"app_metadata": map[string]any{
-			"tenant_id": "11111111-1111-1111-1111-111111111111",
-			"role":      role,
+			"role": role,
 		},
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
@@ -119,34 +83,54 @@ func signTestJWT(t *testing.T, secret, role string) string {
 	return signed
 }
 
-type stubAuthRepo struct{}
+type stubAuthRepo struct {
+	gateState auth.GateState
+}
 
-func (stubAuthRepo) ResolveLoginEmail(_ context.Context, identifier string, _ *string) (string, error) {
-	if identifier == "unknown_user" {
-		return "", auth.ErrInvalidCredentials
+func (s stubAuthRepo) GetGateState(_ context.Context, _ string) (auth.GateState, error) {
+	if s.gateState.Exists {
+		return s.gateState, nil
 	}
-	return "user@christuniversity.in", nil
+	return auth.GateState{
+		Exists:             true,
+		Active:             true,
+		MustChangePassword: false,
+		TempExpired:        false,
+	}, nil
 }
 
-func (stubAuthRepo) LookupActiveTenantForSignup(_ context.Context, _ string) (string, error) {
-	return "11111111-1111-1111-1111-111111111111", nil
+func (stubAuthRepo) LookupLoginAccount(_ context.Context, identifier string) (auth.LoginAccount, bool, error) {
+	if identifier == "unknown_user" {
+		return auth.LoginAccount{}, false, nil
+	}
+	return auth.LoginAccount{
+		UserID:   "22222222-2222-2222-2222-222222222222",
+		Email:    "user@christuniversity.in",
+		FullName: "Test User",
+		Role:     "admin",
+		IsAdmin:  true,
+		Active:   true,
+	}, true, nil
 }
 
-func (stubAuthRepo) CheckAccountAvailable(_ context.Context, _, _, _ string) error {
+func (stubAuthRepo) CountRecentLoginFailures(_ context.Context, _, _ string, _ time.Duration) (int64, int64, error) {
+	return 0, 0, nil
+}
+
+func (stubAuthRepo) RecordLoginEvent(_ context.Context, _ *string, _, _ string, _ auth.LoginResult) error {
 	return nil
 }
 
-func (stubAuthRepo) CreateProfile(_ context.Context, input auth.CreateProfileInput) (auth.SignupResponse, error) {
-	return auth.SignupResponse{
-		UserID:      input.UserID,
-		TenantID:    input.TenantID,
-		FullName:    input.FullName,
-		Username:    input.Username,
-		Email:       input.Email,
-		Role:        input.Role,
-		IsApexAdmin: input.IsApexAdmin,
-		Active:      true,
-	}, nil
+func (stubAuthRepo) TouchLastLogin(_ context.Context, _ string) error {
+	return nil
+}
+
+func (stubAuthRepo) GetUserForPasswordChange(_ context.Context, _ string) (string, string, error) {
+	return "user@christuniversity.in", "testuser", nil
+}
+
+func (stubAuthRepo) CompletePasswordChange(_ context.Context, _ string) error {
+	return nil
 }
 
 type stubProvisioner struct{}
@@ -159,14 +143,114 @@ func (stubProvisioner) DeleteUser(_ context.Context, _ string) error {
 	return nil
 }
 
+func (stubProvisioner) UpdateUserPassword(_ context.Context, _, _ string) error {
+	return nil
+}
+
+func (stubProvisioner) SignInWithPassword(_ context.Context, _, password string) (auth.SignInTokenResult, error) {
+	if password == "WrongPass!" {
+		return auth.SignInTokenResult{}, auth.ErrInvalidCredentials
+	}
+	if password == "NewValidPass123!" {
+		return auth.SignInTokenResult{}, auth.ErrInvalidCredentials
+	}
+	return auth.SignInTokenResult{
+		AccessToken:  "fake-access-token",
+		RefreshToken: "fake-refresh-token",
+		ExpiresIn:    3600,
+		TokenType:    "bearer",
+	}, nil
+}
+
+func (stubProvisioner) LogoutOthers(_ context.Context, _, _ string) error {
+	return nil
+}
+
+type stubUsersRepo struct{}
+
+func (stubUsersRepo) CheckUserAvailable(_ context.Context, _, _ string, _ *string) error {
+	return nil
+}
+
+func (stubUsersRepo) CreateUser(_ context.Context, _ string, input users.CreateUserInput) (users.UserRecord, error) {
+	return users.UserRecord{
+		ID:                    input.UserID,
+		FullName:              input.FullName,
+		Username:              input.Username,
+		Email:                 input.Email,
+		Role:                  input.Role,
+		IsAdmin:               input.Role == "admin",
+		Active:                true,
+		MustChangePassword:    true,
+		TempPasswordExpiresAt: &input.TempPasswordExpiresAt,
+		InviteStatus:          "pending",
+		InviteSeq:             1,
+	}, nil
+}
+
+func (stubUsersRepo) UpdateInviteStatus(_ context.Context, _, _ string, _ int, _ string) error {
+	return nil
+}
+
+func (stubUsersRepo) ListUsers(_ context.Context, _ string, _ int, _ string) (users.ListUsersResponse, error) {
+	return users.ListUsersResponse{Items: []users.UserRecord{}}, nil
+}
+
+func (stubUsersRepo) UpdateUser(_ context.Context, _, userID string, _ users.UpdateUserPatch) (users.UserRecord, error) {
+	return users.UserRecord{
+		ID:       userID,
+		FullName: "Updated User",
+		Email:    "updated@example.edu",
+		Role:     "viewer",
+		Active:   true,
+	}, nil
+}
+
+func (stubUsersRepo) GetUser(_ context.Context, _, userID string) (users.UserRecord, error) {
+	return users.UserRecord{
+		ID:                 userID,
+		FullName:           "Pending User",
+		Email:              "pending@example.edu",
+		Role:               "viewer",
+		Active:             true,
+		MustChangePassword: true,
+		InviteStatus:       "sent",
+		InviteSeq:          1,
+	}, nil
+}
+
+func (stubUsersRepo) PrepareResendInvite(ctx context.Context, _, userID string, expiresAt time.Time, onLocked func(context.Context) error) (users.UserRecord, error) {
+	if onLocked != nil {
+		if err := onLocked(ctx); err != nil {
+			return users.UserRecord{}, err
+		}
+	}
+	return users.UserRecord{
+		ID:                    userID,
+		FullName:              "Pending User",
+		Email:                 "pending@example.edu",
+		Role:                  "viewer",
+		Active:                true,
+		MustChangePassword:    true,
+		TempPasswordExpiresAt: &expiresAt,
+		InviteStatus:          "pending",
+		InviteSeq:             2,
+	}, nil
+}
+
+type stubUsersMailer struct{}
+
+func (stubUsersMailer) SendInvite(_ context.Context, _ users.InviteMessage) error {
+	return nil
+}
+
 type stubSubmissionsRepo struct{}
 
-func (stubSubmissionsRepo) List(_ context.Context, tenantID, userID string) ([]submissions.SubmissionRecord, error) {
+func (stubSubmissionsRepo) List(_ context.Context, _ string) ([]submissions.SubmissionRecord, error) {
 	return []submissions.SubmissionRecord{
 		{
 			ID:              "33333333-3333-3333-3333-333333333333",
-			TenantID:        tenantID,
-			SubmittedBy:     userID,
+			SubmittedBy:     "22222222-2222-2222-2222-222222222222",
 			SubmittedByName: "Test Owner",
 			FrameworkCode:   "NAAC",
 			ElementCode:     "2.2.2",
@@ -179,10 +263,9 @@ func (stubSubmissionsRepo) List(_ context.Context, tenantID, userID string) ([]s
 	}, nil
 }
 
-func (stubSubmissionsRepo) Create(_ context.Context, tenantID, userID string, input submissions.ValidatedSubmission) (submissions.SubmissionRecord, error) {
+func (stubSubmissionsRepo) Create(_ context.Context, userID string, input submissions.ValidatedSubmission) (submissions.SubmissionRecord, error) {
 	return submissions.SubmissionRecord{
 		ID:              "33333333-3333-3333-3333-333333333333",
-		TenantID:        tenantID,
 		SubmittedBy:     userID,
 		SubmittedByName: "Test Owner",
 		FrameworkCode:   input.FrameworkCode,
@@ -198,20 +281,33 @@ func (stubSubmissionsRepo) Create(_ context.Context, tenantID, userID string, in
 }
 
 func newTestRouter(pinger DBPinger, jwtSecret string) http.Handler {
+	return newTestRouterWithGate(pinger, jwtSecret, stubAuthRepo{})
+}
+
+func newTestRouterWithGate(pinger DBPinger, jwtSecret string, authRepo auth.AuthRepository) http.Handler {
+	prov := stubProvisioner{}
 	return NewRouter(Dependencies{
 		Logger:            slog.New(slog.NewTextHandler(io.Discard, nil)),
 		AllowedOrigins:    []string{"http://localhost:3000"},
 		Pinger:            pinger,
 		Verifier:          auth.NewVerifier(auth.VerifierOptions{JWTSecret: jwtSecret}),
+		GateRepo:          authRepo,
 		PermissionChecker: contractPermChecker{},
 		AuthHandler: auth.NewHandler(auth.HandlerOptions{
-			Repo:                 stubAuthRepo{},
-			Turnstile:            auth.NewTurnstileVerifier("", "development"),
-			Provisioner:          stubProvisioner{},
-			AdminProvisionSecret: "test-admin-secret",
+			Repo:        authRepo,
+			Turnstile:   auth.NewTurnstileVerifier("", "development"),
+			Provisioner: prov,
+			DummyWork:   func(context.Context) {},
 		}),
-		OverviewHandler:    overview.NewHandler(stubOverviewRepo{}),
-		AdminHandler:       admin.NewHandler(stubAdminRepo{}),
+		OverviewHandler: overview.NewHandler(stubOverviewRepo{}),
+		AdminHandler:    admin.NewHandler(stubAdminRepo{}),
+		UsersHandler: users.NewHandler(users.HandlerOptions{
+			Repo:            stubUsersRepo{},
+			AuthAdmin:       usersAuthAdminAdapter{provisioner: prov},
+			Mailer:          stubUsersMailer{},
+			InstitutionName: "AcadIQ University",
+			LoginURL:        "http://localhost:3000/login",
+		}),
 		SubmissionsHandler: submissions.NewHandler(stubSubmissionsRepo{}),
 	})
 }
@@ -430,32 +526,88 @@ func TestNewRouterEndToEndRBAC(t *testing.T) {
 		}
 	})
 
-	t.Run("public POST /api/v1/auth/resolve-login and POST /api/v1/auth/signup work without JWT", func(t *testing.T) {
-		reqResolve := httptest.NewRequest(http.MethodPost, "/api/v1/auth/resolve-login", bytes.NewBufferString(`{"identifier":"alice.iqac"}`))
-		recResolve := httptest.NewRecorder()
-		router.ServeHTTP(recResolve, reqResolve)
-		if recResolve.Code != http.StatusOK {
-			t.Fatalf("resolve-login status = %d, want 200; body=%s", recResolve.Code, recResolve.Body.String())
+	t.Run("public POST /api/v1/auth/login works without JWT and removed legacy auth endpoints return 404/405", func(t *testing.T) {
+		reqLogin := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBufferString(`{"identifier":"user@christuniversity.in","password":"Fake-Temp-Pass-0000"}`))
+		recLogin := httptest.NewRecorder()
+		router.ServeHTTP(recLogin, reqLogin)
+		if recLogin.Code != http.StatusOK {
+			t.Fatalf("login status = %d, want 200; body=%s", recLogin.Code, recLogin.Body.String())
+		}
+		if got := recLogin.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("Cache-Control = %q, want no-store", got)
+		}
+		if got := recLogin.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
 		}
 
-		reqSignupBadAdmin := httptest.NewRequest(http.MethodPost, "/api/v1/auth/signup", bytes.NewBufferString(`{
-			"full_name":"Rogue","username":"rogue_1","email":"rogue@christuniversity.in",
-			"tenant_slug":"christ-blr","password":"Password123!","account_type":"admin","admin_code":"wrong"
-		}`))
-		recSignupBadAdmin := httptest.NewRecorder()
-		router.ServeHTTP(recSignupBadAdmin, reqSignupBadAdmin)
-		if recSignupBadAdmin.Code != http.StatusForbidden {
-			t.Fatalf("bad admin signup status = %d, want 403; body=%s", recSignupBadAdmin.Code, recSignupBadAdmin.Body.String())
+		for _, removedPath := range []string{"/api/v1/auth/" + "resolve-" + "login", "/api/v1/auth/" + "signup"} {
+			req := httptest.NewRequest(http.MethodPost, removedPath, bytes.NewBufferString(`{}`))
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("removed endpoint %s returned status = %d, want 404/405", removedPath, rec.Code)
+			}
+		}
+	})
+
+	t.Run("gated session allows /auth/me and /auth/change-password, blocks other routes with 403", func(t *testing.T) {
+		gatedRouter := newTestRouterWithGate(mockPinger{}, secret, stubAuthRepo{
+			gateState: auth.GateState{
+				Exists:             true,
+				Active:             true,
+				MustChangePassword: true,
+				TempExpired:        false,
+			},
+		})
+
+		reqOverview := httptest.NewRequest(http.MethodGet, "/api/v1/institutional/overview", nil)
+		reqOverview.Header.Set("Authorization", "Bearer "+adminTok)
+		recOverview := httptest.NewRecorder()
+		gatedRouter.ServeHTTP(recOverview, reqOverview)
+		if recOverview.Code != http.StatusForbidden {
+			t.Fatalf("gated overview status = %d, want 403; body=%s", recOverview.Code, recOverview.Body.String())
 		}
 
-		reqSignupUser := httptest.NewRequest(http.MethodPost, "/api/v1/auth/signup", bytes.NewBufferString(`{
-			"full_name":"Normal Owner","username":"owner_1","email":"owner@christuniversity.in",
-			"tenant_slug":"christ-blr","password":"Password123!","account_type":"user"
-		}`))
-		recSignupUser := httptest.NewRecorder()
-		router.ServeHTTP(recSignupUser, reqSignupUser)
-		if recSignupUser.Code != http.StatusCreated {
-			t.Fatalf("user signup status = %d, want 201; body=%s", recSignupUser.Code, recSignupUser.Body.String())
+		reqMe := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+		reqMe.Header.Set("Authorization", "Bearer "+adminTok)
+		recMe := httptest.NewRecorder()
+		gatedRouter.ServeHTTP(recMe, reqMe)
+		if recMe.Code != http.StatusOK {
+			t.Fatalf("gated /auth/me status = %d, want 200; body=%s", recMe.Code, recMe.Body.String())
+		}
+
+		reqChange := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBufferString(`{"new_password":"NewValidPass123!"}`))
+		reqChange.Header.Set("Authorization", "Bearer "+adminTok)
+		recChange := httptest.NewRecorder()
+		gatedRouter.ServeHTTP(recChange, reqChange)
+		if recChange.Code != http.StatusNoContent {
+			t.Fatalf("gated /auth/change-password status = %d, want 204; body=%s", recChange.Code, recChange.Body.String())
+		}
+	})
+
+	t.Run("admin users endpoints enforce admin role and allow PATCH in CORS", func(t *testing.T) {
+		reqCORS := httptest.NewRequest(http.MethodOptions, "/api/v1/admin/users/33333333-3333-3333-3333-333333333333", nil)
+		reqCORS.Header.Set("Origin", "http://localhost:3000")
+		recCORS := httptest.NewRecorder()
+		router.ServeHTTP(recCORS, reqCORS)
+		if recCORS.Code != http.StatusNoContent {
+			t.Fatalf("CORS OPTIONS status = %d, want 204", recCORS.Code)
+		}
+
+		reqViewer := httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
+		reqViewer.Header.Set("Authorization", "Bearer "+viewerTok)
+		recViewer := httptest.NewRecorder()
+		router.ServeHTTP(recViewer, reqViewer)
+		if recViewer.Code != http.StatusForbidden {
+			t.Fatalf("viewer GET /admin/users status = %d, want 403", recViewer.Code)
+		}
+
+		reqAdmin := httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
+		reqAdmin.Header.Set("Authorization", "Bearer "+adminTok)
+		recAdmin := httptest.NewRecorder()
+		router.ServeHTTP(recAdmin, reqAdmin)
+		if recAdmin.Code != http.StatusOK {
+			t.Fatalf("admin GET /admin/users status = %d, want 200; body=%s", recAdmin.Code, recAdmin.Body.String())
 		}
 	})
 

@@ -23,14 +23,14 @@ type mockRepo struct {
 	gotInput  ValidatedSubmission
 }
 
-func (m *mockRepo) List(_ context.Context, _, _ string) ([]SubmissionRecord, error) {
+func (m *mockRepo) List(_ context.Context, _ string) ([]SubmissionRecord, error) {
 	if m.listErr != nil {
 		return nil, m.listErr
 	}
 	return m.listOut, nil
 }
 
-func (m *mockRepo) Create(_ context.Context, tenantID, userID string, input ValidatedSubmission) (SubmissionRecord, error) {
+func (m *mockRepo) Create(_ context.Context, userID string, input ValidatedSubmission) (SubmissionRecord, error) {
 	m.gotInput = input
 	if m.createErr != nil {
 		return SubmissionRecord{}, m.createErr
@@ -40,7 +40,6 @@ func (m *mockRepo) Create(_ context.Context, tenantID, userID string, input Vali
 	}
 	return SubmissionRecord{
 		ID:              "33333333-3333-3333-3333-333333333333",
-		TenantID:        tenantID,
 		SubmittedBy:     userID,
 		SubmittedByName: "Dr. Owner",
 		FrameworkCode:   input.FrameworkCode,
@@ -57,9 +56,8 @@ func (m *mockRepo) Create(_ context.Context, tenantID, userID string, input Vali
 
 func TestListSubmissionsHandler(t *testing.T) {
 	claims := auth.Claims{
-		UserID:   "22222222-2222-2222-2222-222222222222",
-		TenantID: "11111111-1111-1111-1111-111111111111",
-		Role:     "owner",
+		UserID: "22222222-2222-2222-2222-222222222222",
+		Role:   "owner",
 	}
 
 	t.Run("401 without claims", func(t *testing.T) {
@@ -77,7 +75,6 @@ func TestListSubmissionsHandler(t *testing.T) {
 			listOut: []SubmissionRecord{
 				{
 					ID:                  "44444444-4444-4444-4444-444444444444",
-					TenantID:            claims.TenantID,
 					SubmittedBy:         claims.UserID,
 					SubmittedByName:     "Dr. Priya Nair",
 					SubmittedByUsername: &username,
@@ -126,9 +123,8 @@ func TestListSubmissionsHandler(t *testing.T) {
 
 func TestCreateSubmissionHandler(t *testing.T) {
 	claims := auth.Claims{
-		UserID:   "22222222-2222-2222-2222-222222222222",
-		TenantID: "11111111-1111-1111-1111-111111111111",
-		Role:     "owner",
+		UserID: "22222222-2222-2222-2222-222222222222",
+		Role:   "owner",
 	}
 
 	t.Run("401 without claims", func(t *testing.T) {
@@ -228,4 +224,50 @@ func TestCreateSubmissionHandler(t *testing.T) {
 			t.Fatalf("status = %d, want 403; body=%s", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+func TestMemoryRepository(t *testing.T) {
+	repo := NewMemoryRepository()
+	ctx := context.Background()
+	userID := "22222222-2222-2222-2222-222222222222"
+
+	empty, err := repo.List(ctx, userID)
+	if err != nil {
+		t.Fatalf("List empty failed: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("expected 0 records initially, got %d", len(empty))
+	}
+
+	first, err := repo.Create(ctx, userID, ValidatedSubmission{
+		FrameworkCode:   "NAAC",
+		ElementCode:     "2.2.2",
+		MetricLabel:     "First",
+		MetricValue:     "14.5",
+		ReportingPeriod: "2025-26",
+	})
+	if err != nil {
+		t.Fatalf("Create first failed: %v", err)
+	}
+	second, err := repo.Create(ctx, userID, ValidatedSubmission{
+		FrameworkCode:   "NIRF",
+		ElementCode:     "FSR",
+		MetricLabel:     "Second",
+		MetricValue:     "16.0",
+		ReportingPeriod: "2025-26",
+	})
+	if err != nil {
+		t.Fatalf("Create second failed: %v", err)
+	}
+
+	items, err := repo.List(ctx, userID)
+	if err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("len(items) = %d, want 2", len(items))
+	}
+	if items[0].ID != second.ID || items[1].ID != first.ID {
+		t.Fatalf("expected newest-first ordering (%s, %s), got (%s, %s)", second.ID, first.ID, items[0].ID, items[1].ID)
+	}
 }

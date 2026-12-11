@@ -3,15 +3,15 @@ package overview
 // Payload mirrors frontend InstitutionalOverviewPayload (camelCase, stored in
 // public.module1_control_states.state -> 'overview').
 type Payload struct {
-	InstitutionName    string                  `json:"institutionName"`
-	BriefLabel         string                  `json:"briefLabel"`
-	DataLayerStatus    string                  `json:"dataLayerStatus"`
-	ReportingCycle     string                  `json:"reportingCycle"`
-	LastUpdated        string                  `json:"lastUpdated"`
-	KPIs               []KpiMetric             `json:"kpis"`
+	InstitutionName    string                   `json:"institutionName"`
+	BriefLabel         string                   `json:"briefLabel"`
+	DataLayerStatus    string                   `json:"dataLayerStatus"`
+	ReportingCycle     string                   `json:"reportingCycle"`
+	LastUpdated        string                   `json:"lastUpdated"`
+	KPIs               []KpiMetric              `json:"kpis"`
 	FrameworkReadiness []FrameworkReadinessItem `json:"frameworkReadiness"`
-	KeyObservations    []KeyObservationItem    `json:"keyObservations"`
-	DataConfidenceMix  []DataConfidenceSegment `json:"dataConfidenceMix"`
+	KeyObservations    []KeyObservationItem     `json:"keyObservations"`
+	DataConfidenceMix  []DataConfidenceSegment  `json:"dataConfidenceMix"`
 }
 
 // KpiMetric mirrors frontend KpiMetric.
@@ -61,14 +61,14 @@ type DataConfidenceSegment struct {
 
 // GoOverviewResponseDTO mirrors frontend GoOverviewResponseDTO (snake_case).
 type GoOverviewResponseDTO struct {
-	InstitutionName    string                      `json:"institution_name"`
-	BriefLabel         string                      `json:"brief_label"`
-	DataLayerStatus    string                      `json:"data_layer_status"`
-	ReportingCycle     string                      `json:"reporting_cycle"`
-	LastUpdated        string                      `json:"last_updated"`
-	KPIs               []GoKpiMetricDTO            `json:"kpis"`
-	FrameworkReadiness []GoFrameworkReadinessDTO   `json:"framework_readiness"`
-	KeyObservations    []GoKeyObservationDTO       `json:"key_observations"`
+	InstitutionName    string                       `json:"institution_name"`
+	BriefLabel         string                       `json:"brief_label"`
+	DataLayerStatus    string                       `json:"data_layer_status"`
+	ReportingCycle     string                       `json:"reporting_cycle"`
+	LastUpdated        string                       `json:"last_updated"`
+	KPIs               []GoKpiMetricDTO             `json:"kpis"`
+	FrameworkReadiness []GoFrameworkReadinessDTO    `json:"framework_readiness"`
+	KeyObservations    []GoKeyObservationDTO        `json:"key_observations"`
 	DataConfidenceMix  []GoDataConfidenceSegmentDTO `json:"data_confidence_mix"`
 }
 

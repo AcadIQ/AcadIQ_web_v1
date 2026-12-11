@@ -1,77 +1,85 @@
 package admin
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"strings"
+	"sync"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/auth"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
 )
 
-// ErrAccountInactive indicates a missing profile, inactive profile, or non-active tenant.
-var ErrAccountInactive = errors.New("account or tenant is not active")
+const defaultInstitutionName = "AcadIQ University"
 
-// Repository provides tenant-scoped identity, RBAC profile, and control-state persistence.
+// ErrAccountInactive indicates a missing or inactive user account.
+var ErrAccountInactive = errors.New("account is not active")
+
+// Repository provides identity/RBAC profile and baseline control-state persistence.
 type Repository interface {
-	GetMe(ctx context.Context, tenantID, userID string) (MeResponse, error)
-	GetControlState(ctx context.Context, tenantID, userID string) (AcadIQControlState, error)
-	UpsertControlState(ctx context.Context, tenantID, userID string, state AcadIQControlState) (AcadIQControlState, error)
+	GetMe(ctx context.Context, userID string) (MeResponse, error)
+	GetControlState(ctx context.Context, userID string) (AcadIQControlState, error)
+	UpsertControlState(ctx context.Context, userID string, state AcadIQControlState) (AcadIQControlState, error)
 }
 
-// PGRepository implements Repository using ssdf_app RLS transactions.
+// PGRepository implements Repository using ssdf_app RLS transactions for public.users
+// and thread-safe in-memory state for Module 1 control-state while domain tables are omitted.
 type PGRepository struct {
-	runner db.TxRunner
+	runner          db.TxRunner
+	institutionName string
+	mu              sync.RWMutex
+	controlState    *AcadIQControlState
 }
 
-// NewPGRepository creates a PostgreSQL-backed admin Repository.
-func NewPGRepository(runner db.TxRunner) *PGRepository {
-	return &PGRepository{runner: runner}
+// NewPGRepository creates an admin Repository backed by runner and configured institutionName.
+func NewPGRepository(runner db.TxRunner, institutionName string) *PGRepository {
+	name := strings.TrimSpace(institutionName)
+	if name == "" {
+		name = defaultInstitutionName
+	}
+	return &PGRepository{
+		runner:          runner,
+		institutionName: name,
+	}
 }
 
-// GetMe fetches the caller's profile, tenant metadata, and role permissions.
-func (r *PGRepository) GetMe(ctx context.Context, tenantID, userID string) (MeResponse, error) {
+// GetMe fetches the caller's profile from public.users and canonical role permissions.
+func (r *PGRepository) GetMe(ctx context.Context, userID string) (MeResponse, error) {
 	if r == nil || r.runner == nil {
 		return MeResponse{}, db.ErrPoolUnavailable
 	}
 
 	var out MeResponse
-	err := r.runner.WithTenantTx(ctx, tenantID, userID, func(tx pgx.Tx) error {
-		const profileQuery = `
+	err := r.runner.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		const userQuery = `
 			SELECT
-				p.id::text,
-				p.tenant_id::text,
-				t.name,
-				t.slug,
-				t.tier::text,
-				t.status::text,
-				p.full_name,
-				p.username,
-				p.email,
-				p.role::text,
-				p.is_apex_admin,
-				p.active
-			FROM public.profiles p
-			JOIN public.tenants t ON t.id = p.tenant_id
-			WHERE p.id = (SELECT app.current_user_id())
-			  AND p.tenant_id = (SELECT app.current_tenant_id())
+				id::text,
+				full_name,
+				username,
+				email,
+				role::text,
+				is_admin,
+				is_apex_admin,
+				active,
+				must_change_password,
+				temp_password_expires_at
+			FROM public.users
+			WHERE id = (SELECT app.current_user_id())
 		`
-		err := tx.QueryRow(ctx, profileQuery).Scan(
+		err := tx.QueryRow(ctx, userQuery).Scan(
 			&out.UserID,
-			&out.TenantID,
-			&out.TenantName,
-			&out.TenantSlug,
-			&out.TenantTier,
-			&out.TenantStatus,
 			&out.FullName,
 			&out.Username,
 			&out.Email,
 			&out.Role,
+			&out.IsAdmin,
 			&out.IsApexAdmin,
 			&out.Active,
+			&out.MustChangePassword,
+			&out.TempPasswordExpiresAt,
 		)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -80,94 +88,66 @@ func (r *PGRepository) GetMe(ctx context.Context, tenantID, userID string) (MeRe
 			return err
 		}
 
-		if !out.Active || out.TenantStatus != "active" {
+		if !out.Active {
 			return ErrAccountInactive
 		}
-
-		const permsQuery = `
-			SELECT action::text, resource::text
-			FROM public.role_permissions
-			WHERE role = $1::public.app_role
-			ORDER BY resource, action
-		`
-		rows, err := tx.Query(ctx, permsQuery, out.Role)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-
-		perms := make([]PermissionDTO, 0, 16)
-		for rows.Next() {
-			var perm PermissionDTO
-			if err := rows.Scan(&perm.Action, &perm.Resource); err != nil {
-				return err
-			}
-			perms = append(perms, perm)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-
-		out.Permissions = perms
 		return nil
 	})
 	if err != nil {
 		return MeResponse{}, err
 	}
+
+	out.InstitutionName = r.institutionName
+	authPerms := auth.PermissionsForRole(out.Role)
+	perms := make([]PermissionDTO, len(authPerms))
+	for i, p := range authPerms {
+		perms[i] = PermissionDTO{Action: p.Action, Resource: p.Resource}
+	}
+	out.Permissions = perms
 	return out, nil
 }
 
-// GetControlState returns the tenant's persisted AcadIQControlState or DefaultControlState().
-func (r *PGRepository) GetControlState(ctx context.Context, tenantID, userID string) (AcadIQControlState, error) {
-	if r == nil || r.runner == nil {
-		return AcadIQControlState{}, db.ErrPoolUnavailable
-	}
-
-	var rawState []byte
-	err := r.runner.WithTenantTx(ctx, tenantID, userID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT app.get_control_state_json()`).Scan(&rawState)
-	})
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return DefaultControlState(), nil
-		}
-		return AcadIQControlState{}, err
-	}
-
-	trimmed := bytes.TrimSpace(rawState)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+// GetControlState returns the in-memory AcadIQControlState or DefaultControlState().
+func (r *PGRepository) GetControlState(_ context.Context, _ string) (AcadIQControlState, error) {
+	if r == nil {
 		return DefaultControlState(), nil
 	}
 
-	var state AcadIQControlState
-	if err := json.Unmarshal(trimmed, &state); err != nil {
-		return AcadIQControlState{}, fmt.Errorf("decode stored control state json: %w", err)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	if r.controlState == nil {
+		st := DefaultControlState()
+		if r.institutionName != "" {
+			st.Overview.InstitutionName = r.institutionName
+		}
+		return st, nil
 	}
-	return state, nil
+	return cloneControlState(*r.controlState), nil
 }
 
-// UpsertControlState persists the validated AcadIQControlState under tenant RLS.
-func (r *PGRepository) UpsertControlState(ctx context.Context, tenantID, userID string, state AcadIQControlState) (AcadIQControlState, error) {
-	if r == nil || r.runner == nil {
+// UpsertControlState persists the validated AcadIQControlState in memory.
+func (r *PGRepository) UpsertControlState(_ context.Context, _ string, state AcadIQControlState) (AcadIQControlState, error) {
+	if r == nil {
 		return AcadIQControlState{}, db.ErrPoolUnavailable
 	}
 
-	payloadBytes, err := json.Marshal(state)
-	if err != nil {
-		return AcadIQControlState{}, fmt.Errorf("encode control state json: %w", err)
-	}
+	stored := cloneControlState(state)
+	r.mu.Lock()
+	r.controlState = &stored
+	r.mu.Unlock()
 
-	var storedBytes []byte
-	err = r.runner.WithTenantTx(ctx, tenantID, userID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT app.save_module1_control_state($1::jsonb)`, string(payloadBytes)).Scan(&storedBytes)
-	})
-	if err != nil {
-		return AcadIQControlState{}, err
-	}
+	return cloneControlState(stored), nil
+}
 
-	var persisted AcadIQControlState
-	if err := json.Unmarshal(storedBytes, &persisted); err != nil {
-		return AcadIQControlState{}, fmt.Errorf("decode persisted control state json: %w", err)
+func cloneControlState(s AcadIQControlState) AcadIQControlState {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return s
 	}
-	return persisted, nil
+	var out AcadIQControlState
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return s
+	}
+	return out
 }

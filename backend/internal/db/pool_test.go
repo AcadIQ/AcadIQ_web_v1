@@ -162,14 +162,13 @@ func TestIsValidUUID(t *testing.T) {
 	}
 }
 
-func TestWithTenantTxValidation(t *testing.T) {
+func TestWithUserTxValidation(t *testing.T) {
 	ctx := context.Background()
-	validTenant := "11111111-1111-1111-1111-111111111111"
 	validUser := "22222222-2222-2222-2222-222222222222"
 	noop := func(pgx.Tx) error { return nil }
 
 	t.Run("nil pool returns ErrPoolUnavailable", func(t *testing.T) {
-		err := WithTenantTx(ctx, nil, validTenant, validUser, noop)
+		err := WithUserTx(ctx, nil, validUser, noop)
 		if !errors.Is(err, ErrPoolUnavailable) {
 			t.Fatalf("err = %v, want ErrPoolUnavailable", err)
 		}
@@ -177,7 +176,7 @@ func TestWithTenantTxValidation(t *testing.T) {
 
 	t.Run("nil PoolRunner returns ErrPoolUnavailable", func(t *testing.T) {
 		var runner *PoolRunner
-		if err := runner.WithTenantTx(ctx, validTenant, validUser, noop); !errors.Is(err, ErrPoolUnavailable) {
+		if err := runner.WithUserTx(ctx, validUser, noop); !errors.Is(err, ErrPoolUnavailable) {
 			t.Fatalf("err = %v, want ErrPoolUnavailable", err)
 		}
 		if err := runner.Ping(ctx); !errors.Is(err, ErrPoolUnavailable) {
@@ -187,7 +186,7 @@ func TestWithTenantTxValidation(t *testing.T) {
 
 	t.Run("PoolRunner with nil pool returns ErrPoolUnavailable", func(t *testing.T) {
 		runner := NewPoolRunner(nil, 0)
-		if err := runner.WithTenantTx(ctx, validTenant, validUser, noop); !errors.Is(err, ErrPoolUnavailable) {
+		if err := runner.WithUserTx(ctx, validUser, noop); !errors.Is(err, ErrPoolUnavailable) {
 			t.Fatalf("err = %v, want ErrPoolUnavailable", err)
 		}
 		if err := runner.Ping(ctx); !errors.Is(err, ErrPoolUnavailable) {
@@ -195,25 +194,19 @@ func TestWithTenantTxValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid tenantID returns ErrInvalidContextID", func(t *testing.T) {
-		dummyPool := new(pgxpool.Pool)
-		err := WithTenantTx(ctx, dummyPool, "not-a-uuid", validUser, noop)
-		if !errors.Is(err, ErrInvalidContextID) {
-			t.Fatalf("err = %v, want ErrInvalidContextID", err)
-		}
-	})
-
 	t.Run("invalid userID returns ErrInvalidContextID", func(t *testing.T) {
 		dummyPool := new(pgxpool.Pool)
-		err := WithTenantTx(ctx, dummyPool, validTenant, "", noop)
-		if !errors.Is(err, ErrInvalidContextID) {
-			t.Fatalf("err = %v, want ErrInvalidContextID", err)
+		for _, badID := range []string{"", "not-a-uuid"} {
+			err := WithUserTx(ctx, dummyPool, badID, noop)
+			if !errors.Is(err, ErrInvalidContextID) {
+				t.Fatalf("WithUserTx(%q) err = %v, want ErrInvalidContextID", badID, err)
+			}
 		}
 	})
 
 	t.Run("PoolRunner rejects invalid UUID with ErrInvalidContextID", func(t *testing.T) {
 		runner := NewPoolRunner(new(pgxpool.Pool), 0)
-		err := runner.WithTenantTx(ctx, "bad-tenant", validUser, noop)
+		err := runner.WithUserTx(ctx, "bad-user", noop)
 		if !errors.Is(err, ErrInvalidContextID) {
 			t.Fatalf("err = %v, want ErrInvalidContextID", err)
 		}
@@ -221,7 +214,7 @@ func TestWithTenantTxValidation(t *testing.T) {
 
 	t.Run("nil callback rejected", func(t *testing.T) {
 		dummyPool := new(pgxpool.Pool)
-		err := WithTenantTx(ctx, dummyPool, validTenant, validUser, nil)
+		err := WithUserTx(ctx, dummyPool, validUser, nil)
 		if err == nil {
 			t.Fatal("expected error for nil callback, got nil")
 		}

@@ -35,12 +35,11 @@ var (
 	ErrVerifierNotConfigured = errors.New("jwt verifier not configured")
 )
 
-// Claims holds the verified tenant, user, and role identity extracted from a Supabase JWT.
+// Claims holds the verified user and role identity extracted from a Supabase JWT.
 type Claims struct {
-	UserID   string `json:"user_id"`
-	TenantID string `json:"tenant_id"`
-	Role     string `json:"role"`
-	Email    string `json:"email,omitempty"`
+	UserID string `json:"user_id"`
+	Role   string `json:"role"`
+	Email  string `json:"email,omitempty"`
 }
 
 // TokenVerifier validates a raw JWT string and returns verified Claims.
@@ -173,21 +172,15 @@ func (v *Verifier) Verify(ctx context.Context, tokenString string) (Claims, erro
 		return Claims{}, fmt.Errorf("%w: missing or invalid subject uuid", ErrUnauthorized)
 	}
 
-	tenantID, _ := rawClaims.AppMetadata["tenant_id"].(string)
-	if !db.IsValidUUID(tenantID) {
-		return Claims{}, fmt.Errorf("%w: missing or invalid app_metadata.tenant_id", ErrUnauthorized)
-	}
-
 	role, _ := rawClaims.AppMetadata["role"].(string)
 	if !IsValidRole(role) {
 		return Claims{}, fmt.Errorf("%w: missing or invalid app_metadata.role", ErrUnauthorized)
 	}
 
 	return Claims{
-		UserID:   rawClaims.Subject,
-		TenantID: tenantID,
-		Role:     role,
-		Email:    rawClaims.Email,
+		UserID: rawClaims.Subject,
+		Role:   role,
+		Email:  rawClaims.Email,
 	}, nil
 }
 

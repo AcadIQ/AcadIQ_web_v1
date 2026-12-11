@@ -15,6 +15,7 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Users,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import {
@@ -33,13 +34,15 @@ import { KpisReadinessTab } from "./KpisReadinessTab";
 import { ObservationsTab } from "./ObservationsTab";
 import { ModulesOwnersTab } from "./ModulesOwnersTab";
 import { ValidationGatesTab } from "./ValidationGatesTab";
+import { UsersTab } from "./UsersTab";
 
 type AdminTabId =
   | "system"
   | "kpis"
   | "observations"
   | "modules"
-  | "validation";
+  | "validation"
+  | "users";
 
 const ADMIN_TABS: {
   id: AdminTabId;
@@ -51,6 +54,7 @@ const ADMIN_TABS: {
   { id: "observations", label: "Observations", Icon: BellRing },
   { id: "modules", label: "Modules & Owners", Icon: Layers },
   { id: "validation", label: "5-Level Validation", Icon: ShieldCheck },
+  { id: "users", label: "Users", Icon: Users },
 ];
 
 const ADMIN_TAB_LABELS: Record<AdminTabId, string> = {
@@ -59,6 +63,7 @@ const ADMIN_TAB_LABELS: Record<AdminTabId, string> = {
   observations: "Observations",
   modules: "Modules & Owners",
   validation: "5-Level Validation",
+  users: "Users",
 };
 
 const SYNC_STATUS_BADGE: Record<
@@ -820,6 +825,8 @@ export function AdminControlCenterView() {
             onRunSweep={handleRunSweep}
           />
         )}
+
+        {activeTab === "users" && <UsersTab currentUserId={roleCheck?.userId} />}
       </div>
     </div>
   );

@@ -1,8 +1,11 @@
 package auth
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -13,19 +16,88 @@ import (
 
 type claimsContextKey struct{}
 
-// Permission represents an action + resource tuple checked against public.role_permissions.
+// Permission represents an action + resource tuple checked against the canonical RBAC matrix.
 type Permission struct {
 	Action   string
 	Resource string
 }
 
-// PermissionChecker verifies whether an authenticated user's active DB profile
+// canonicalRolePermissions mirrors the canonical RBAC matrix for the 5 public.app_role values.
+var canonicalRolePermissions = buildCanonicalRolePermissions()
+
+func buildCanonicalRolePermissions() map[string]map[Permission]struct{} {
+	m := map[string]map[Permission]struct{}{
+		"admin":    make(map[Permission]struct{}),
+		"owner":    make(map[Permission]struct{}),
+		"reviewer": make(map[Permission]struct{}),
+		"viewer":   make(map[Permission]struct{}),
+		"guest":    make(map[Permission]struct{}),
+	}
+	add := func(role string, actions, resources []string) {
+		for _, res := range resources {
+			for _, act := range actions {
+				m[role][Permission{Action: act, Resource: res}] = struct{}{}
+			}
+		}
+	}
+
+	allActions := []string{"read", "write", "verify", "publish", "manage"}
+	add("admin", allActions, []string{"element", "record", "import", "finding", "snapshot", "report", "user", "ownership"})
+	add("admin", []string{"read"}, []string{"audit"})
+
+	add("owner", []string{"read", "write"}, []string{"record", "import"})
+
+	add("reviewer", []string{"read"}, []string{"element", "record", "import", "finding", "snapshot", "report", "user", "ownership", "audit"})
+	add("reviewer", []string{"verify"}, []string{"record"})
+	add("reviewer", []string{"write"}, []string{"finding"})
+
+	add("viewer", []string{"read"}, []string{"element", "record", "snapshot", "report"})
+
+	add("guest", []string{"read"}, []string{"snapshot"})
+
+	return m
+}
+
+// PermissionsForRole returns a deterministically sorted slice of canonical permissions for role.
+func PermissionsForRole(role string) []Permission {
+	perms, ok := canonicalRolePermissions[role]
+	if !ok || len(perms) == 0 {
+		return []Permission{}
+	}
+	out := make([]Permission, 0, len(perms))
+	for p := range perms {
+		out = append(out, p)
+	}
+	slices.SortFunc(out, func(a, b Permission) int {
+		if c := cmp.Compare(a.Resource, b.Resource); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Action, b.Action)
+	})
+	return out
+}
+
+// RoleHasAnyPermission reports whether role holds at least one of perms in the canonical RBAC matrix.
+func RoleHasAnyPermission(role string, perms ...Permission) bool {
+	rolePerms, ok := canonicalRolePermissions[role]
+	if !ok {
+		return false
+	}
+	for _, p := range perms {
+		if _, allowed := rolePerms[p]; allowed {
+			return true
+		}
+	}
+	return false
+}
+
+// PermissionChecker verifies whether an authenticated user's active DB user record
 // holds at least one of the requested permissions.
 type PermissionChecker interface {
 	HasAnyPermission(ctx context.Context, claims Claims, perms ...Permission) (bool, error)
 }
 
-// PGPermissionChecker enforces RBAC against public.role_permissions inside an RLS transaction.
+// PGPermissionChecker enforces RBAC against live public.users and the canonical Go RBAC matrix.
 type PGPermissionChecker struct {
 	runner db.TxRunner
 }
@@ -35,7 +107,8 @@ func NewPGPermissionChecker(runner db.TxRunner) *PGPermissionChecker {
 	return &PGPermissionChecker{runner: runner}
 }
 
-// HasAnyPermission checks active profile/tenant status and role_permissions in one round-trip.
+// HasAnyPermission checks live user active status and role in public.users via WithUserTx,
+// then verifies (role, action, resource) against the canonical Go RBAC matrix.
 func (c *PGPermissionChecker) HasAnyPermission(ctx context.Context, claims Claims, perms ...Permission) (bool, error) {
 	if c == nil || c.runner == nil {
 		return false, db.ErrPoolUnavailable
@@ -44,35 +117,23 @@ func (c *PGPermissionChecker) HasAnyPermission(ctx context.Context, claims Claim
 		return false, nil
 	}
 
-	actions := make([]string, len(perms))
-	resources := make([]string, len(perms))
-	for i, p := range perms {
-		actions[i] = p.Action
-		resources[i] = p.Resource
-	}
-
-	var allowed bool
-	err := c.runner.WithTenantTx(ctx, claims.TenantID, claims.UserID, func(tx pgx.Tx) error {
+	var role string
+	err := c.runner.WithUserTx(ctx, claims.UserID, func(tx pgx.Tx) error {
 		const query = `
-			SELECT EXISTS (
-				SELECT 1
-				FROM public.profiles p
-				JOIN public.tenants t ON t.id = p.tenant_id
-				JOIN public.role_permissions rp ON rp.role = p.role
-				JOIN unnest($1::text[], $2::text[]) AS req(action, resource)
-				  ON rp.action::text = req.action AND rp.resource::text = req.resource
-				WHERE p.id = app.current_user_id()
-				  AND p.tenant_id = app.current_tenant_id()
-				  AND p.active = true
-				  AND t.status = 'active'
-			)
+			SELECT role::text
+			FROM public.users
+			WHERE id = app.current_user_id()
+			  AND active = true
 		`
-		return tx.QueryRow(ctx, query, actions, resources).Scan(&allowed)
+		return tx.QueryRow(ctx, query).Scan(&role)
 	})
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
 		return false, err
 	}
-	return allowed, nil
+	return RoleHasAnyPermission(role, perms...), nil
 }
 
 // WithClaims stores verified Claims in ctx.

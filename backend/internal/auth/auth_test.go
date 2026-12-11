@@ -24,16 +24,12 @@ import (
 )
 
 const (
-	testUserID   = "22222222-2222-2222-2222-222222222222"
-	testTenantID = "11111111-1111-1111-1111-111111111111"
-	testSecret   = "unit-test-super-secret-hs256-key-32bytes"
+	testUserID = "22222222-2222-2222-2222-222222222222"
+	testSecret = "unit-test-super-secret-hs256-key-32bytes"
 )
 
-func makeClaims(sub, tenantID, role, iss string, exp time.Time) supabaseJWTClaims {
+func makeClaims(sub, role, iss string, exp time.Time) supabaseJWTClaims {
 	appMeta := map[string]any{}
-	if tenantID != "" {
-		appMeta["tenant_id"] = tenantID
-	}
 	if role != "" {
 		appMeta["role"] = role
 	}
@@ -61,7 +57,7 @@ func signHS256(t *testing.T, secret string, claims supabaseJWTClaims) string {
 
 func TestVerifierFailClosedWhenUnconfigured(t *testing.T) {
 	v := NewVerifier(VerifierOptions{})
-	token := signHS256(t, testSecret, makeClaims(testUserID, testTenantID, "admin", "", time.Now().Add(time.Hour)))
+	token := signHS256(t, testSecret, makeClaims(testUserID, "admin", "", time.Now().Add(time.Hour)))
 
 	_, err := v.Verify(context.Background(), token)
 	if !errors.Is(err, ErrUnauthorized) {
@@ -88,7 +84,6 @@ func TestVerifierHS256(t *testing.T) {
 		for _, role := range []string{"admin", "owner", "reviewer", "viewer", "guest"} {
 			tok := signHS256(t, testSecret, makeClaims(
 				testUserID,
-				testTenantID,
 				role,
 				"https://acadiq-test.supabase.co/auth/v1",
 				time.Now().Add(10*time.Minute),
@@ -97,7 +92,7 @@ func TestVerifierHS256(t *testing.T) {
 			if err != nil {
 				t.Fatalf("role %q Verify failed: %v", role, err)
 			}
-			if got.UserID != testUserID || got.TenantID != testTenantID || got.Role != role || got.Email != "alice@christuniversity.in" {
+			if got.UserID != testUserID || got.Role != role || got.Email != "alice@christuniversity.in" {
 				t.Errorf("role %q claims mismatch: %+v", role, got)
 			}
 		}
@@ -114,39 +109,31 @@ func TestVerifierHS256(t *testing.T) {
 		},
 		{
 			name:  "expired token",
-			token: signHS256(t, testSecret, makeClaims(testUserID, testTenantID, "admin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(-5*time.Minute))),
+			token: signHS256(t, testSecret, makeClaims(testUserID, "admin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(-5*time.Minute))),
 		},
 		{
 			name:  "wrong secret",
-			token: signHS256(t, "wrong-secret", makeClaims(testUserID, testTenantID, "admin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
-		},
-		{
-			name:  "missing app_metadata.tenant_id",
-			token: signHS256(t, testSecret, makeClaims(testUserID, "", "admin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
-		},
-		{
-			name:  "invalid app_metadata.tenant_id uuid",
-			token: signHS256(t, testSecret, makeClaims(testUserID, "bad-uuid", "admin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
+			token: signHS256(t, "wrong-secret", makeClaims(testUserID, "admin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
 		},
 		{
 			name:  "invalid role",
-			token: signHS256(t, testSecret, makeClaims(testUserID, testTenantID, "superadmin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
+			token: signHS256(t, testSecret, makeClaims(testUserID, "superadmin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
 		},
 		{
 			name:  "missing role",
-			token: signHS256(t, testSecret, makeClaims(testUserID, testTenantID, "", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
+			token: signHS256(t, testSecret, makeClaims(testUserID, "", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
 		},
 		{
 			name:  "missing sub uuid",
-			token: signHS256(t, testSecret, makeClaims("", testTenantID, "admin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
+			token: signHS256(t, testSecret, makeClaims("", "admin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
 		},
 		{
 			name:  "invalid sub uuid",
-			token: signHS256(t, testSecret, makeClaims("not-a-uuid", testTenantID, "admin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
+			token: signHS256(t, testSecret, makeClaims("not-a-uuid", "admin", "https://acadiq-test.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
 		},
 		{
 			name:  "issuer mismatch when SUPABASE_URL is configured",
-			token: signHS256(t, testSecret, makeClaims(testUserID, testTenantID, "admin", "https://other.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
+			token: signHS256(t, testSecret, makeClaims(testUserID, "admin", "https://other.supabase.co/auth/v1", time.Now().Add(10*time.Minute))),
 		},
 	}
 
@@ -217,7 +204,7 @@ func TestVerifierJWKSES256RS256CachingAndAlgRejection(t *testing.T) {
 	})
 
 	// 1. ES256 valid token triggers initial JWKS fetch.
-	ecTok := jwt.NewWithClaims(jwt.SigningMethodES256, makeClaims(testUserID, testTenantID, "admin", "", time.Now().Add(10*time.Minute)))
+	ecTok := jwt.NewWithClaims(jwt.SigningMethodES256, makeClaims(testUserID, "admin", "", time.Now().Add(10*time.Minute)))
 	ecTok.Header["kid"] = "ec-kid-1"
 	ecSigned, err := ecTok.SignedString(ecKey)
 	if err != nil {
@@ -228,7 +215,7 @@ func TestVerifierJWKSES256RS256CachingAndAlgRejection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify(ES256 #1) failed: %v", err)
 	}
-	if claims.Role != "admin" || claims.TenantID != testTenantID {
+	if claims.Role != "admin" || claims.UserID != testUserID {
 		t.Errorf("unexpected claims: %+v", claims)
 	}
 	if got := fetchCount.Load(); got != 1 {
@@ -244,7 +231,7 @@ func TestVerifierJWKSES256RS256CachingAndAlgRejection(t *testing.T) {
 	}
 
 	// 3. RS256 valid token also uses cached JWKS.
-	rsaTok := jwt.NewWithClaims(jwt.SigningMethodRS256, makeClaims(testUserID, testTenantID, "reviewer", "", time.Now().Add(10*time.Minute)))
+	rsaTok := jwt.NewWithClaims(jwt.SigningMethodRS256, makeClaims(testUserID, "reviewer", "", time.Now().Add(10*time.Minute)))
 	rsaTok.Header["kid"] = "rsa-kid-1"
 	rsaSigned, err := rsaTok.SignedString(rsaKey)
 	if err != nil {
@@ -263,7 +250,7 @@ func TestVerifierJWKSES256RS256CachingAndAlgRejection(t *testing.T) {
 	}
 
 	// 4. Reject alg=none.
-	noneTok := jwt.NewWithClaims(jwt.SigningMethodNone, makeClaims(testUserID, testTenantID, "admin", "", time.Now().Add(10*time.Minute)))
+	noneTok := jwt.NewWithClaims(jwt.SigningMethodNone, makeClaims(testUserID, "admin", "", time.Now().Add(10*time.Minute)))
 	noneSigned, err := noneTok.SignedString(jwt.UnsafeAllowNoneSignatureType)
 	if err != nil {
 		t.Fatalf("SignedString(none) failed: %v", err)
@@ -273,13 +260,13 @@ func TestVerifierJWKSES256RS256CachingAndAlgRejection(t *testing.T) {
 	}
 
 	// 5. Reject algorithm confusion: HS256 token sent to JWKS-only verifier.
-	hsConfusion := signHS256(t, string(jwksPayload), makeClaims(testUserID, testTenantID, "admin", "", time.Now().Add(10*time.Minute)))
+	hsConfusion := signHS256(t, string(jwksPayload), makeClaims(testUserID, "admin", "", time.Now().Add(10*time.Minute)))
 	if _, err := v.Verify(ctx, hsConfusion); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("expected ErrUnauthorized for HS256 algorithm confusion, got %v", err)
 	}
 
 	// 6. Reject algorithm mismatch between token alg (RS256) and JWK kid (ec-kid-1 / ES256).
-	mismatchedTok := jwt.NewWithClaims(jwt.SigningMethodRS256, makeClaims(testUserID, testTenantID, "admin", "", time.Now().Add(10*time.Minute)))
+	mismatchedTok := jwt.NewWithClaims(jwt.SigningMethodRS256, makeClaims(testUserID, "admin", "", time.Now().Add(10*time.Minute)))
 	mismatchedTok.Header["kid"] = "ec-kid-1"
 	mismatchedSigned, err := mismatchedTok.SignedString(rsaKey)
 	if err != nil {
@@ -305,9 +292,9 @@ func (m *mockPermChecker) HasAnyPermission(_ context.Context, _ Claims, perms ..
 
 func TestAuthMiddlewares(t *testing.T) {
 	verifier := NewVerifier(VerifierOptions{JWTSecret: testSecret})
-	validViewerToken := signHS256(t, testSecret, makeClaims(testUserID, testTenantID, "viewer", "", time.Now().Add(10*time.Minute)))
-	validAdminToken := signHS256(t, testSecret, makeClaims(testUserID, testTenantID, "admin", "", time.Now().Add(10*time.Minute)))
-	expiredToken := signHS256(t, testSecret, makeClaims(testUserID, testTenantID, "admin", "", time.Now().Add(-10*time.Minute)))
+	validViewerToken := signHS256(t, testSecret, makeClaims(testUserID, "viewer", "", time.Now().Add(10*time.Minute)))
+	validAdminToken := signHS256(t, testSecret, makeClaims(testUserID, "admin", "", time.Now().Add(10*time.Minute)))
+	expiredToken := signHS256(t, testSecret, makeClaims(testUserID, "admin", "", time.Now().Add(-10*time.Minute)))
 
 	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -442,4 +429,38 @@ func TestAuthMiddlewares(t *testing.T) {
 			t.Fatalf("RequireAnyPermission without claims status = %d, want 401", rec2.Code)
 		}
 	})
+}
+
+func TestCanonicalRBACMatrix(t *testing.T) {
+	if len(PermissionsForRole("admin")) != 41 {
+		t.Fatalf("admin permission count = %d, want 41", len(PermissionsForRole("admin")))
+	}
+	if len(PermissionsForRole("owner")) != 4 {
+		t.Fatalf("owner permission count = %d, want 4", len(PermissionsForRole("owner")))
+	}
+	if len(PermissionsForRole("reviewer")) != 11 {
+		t.Fatalf("reviewer permission count = %d, want 11", len(PermissionsForRole("reviewer")))
+	}
+	if len(PermissionsForRole("viewer")) != 4 {
+		t.Fatalf("viewer permission count = %d, want 4", len(PermissionsForRole("viewer")))
+	}
+	if len(PermissionsForRole("guest")) != 1 {
+		t.Fatalf("guest permission count = %d, want 1", len(PermissionsForRole("guest")))
+	}
+	if len(PermissionsForRole("unknown")) != 0 {
+		t.Fatalf("unknown role permission count = %d, want 0", len(PermissionsForRole("unknown")))
+	}
+
+	if !RoleHasAnyPermission("admin", Permission{Action: "manage", Resource: "user"}) {
+		t.Fatal("admin must have manage:user")
+	}
+	if RoleHasAnyPermission("viewer", Permission{Action: "write", Resource: "record"}) {
+		t.Fatal("viewer must not have write:record")
+	}
+	if !RoleHasAnyPermission("owner", Permission{Action: "write", Resource: "record"}) {
+		t.Fatal("owner must have write:record")
+	}
+	if !RoleHasAnyPermission("guest", Permission{Action: "read", Resource: "snapshot"}) {
+		t.Fatal("guest must have read:snapshot")
+	}
 }

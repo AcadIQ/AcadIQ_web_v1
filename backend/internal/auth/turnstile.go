@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,9 +25,23 @@ const (
 // ErrTurnstileFailed indicates missing, rejected, or unverifiable Turnstile human verification.
 var ErrTurnstileFailed = errors.New("human verification failed")
 
+var turnstileSkipWarnOnce sync.Once
+
 // HumanVerifier verifies anti-bot challenge tokens (e.g. Cloudflare Turnstile).
 type HumanVerifier interface {
 	Verify(ctx context.Context, token, remoteIP string) error
+}
+
+// RequireInProduction fails closed when any non-development environment starts without a Turnstile secret key.
+func RequireInProduction(env, secret string) error {
+	normalizedEnv := strings.ToLower(strings.TrimSpace(env))
+	if normalizedEnv != "development" && strings.TrimSpace(secret) == "" {
+		if normalizedEnv == "" {
+			normalizedEnv = "production"
+		}
+		return fmt.Errorf("TURNSTILE_SECRET_KEY is required when ENV=%s", normalizedEnv)
+	}
+	return nil
 }
 
 // TurnstileOptions configures TurnstileVerifier.
@@ -34,11 +50,12 @@ type TurnstileOptions struct {
 	Env        string
 	VerifyURL  string
 	HTTPClient *http.Client
+	Logger     *slog.Logger
 }
 
 // TurnstileVerifier validates Cloudflare Turnstile tokens against siteverify.
-// When SecretKey is empty, verification is skipped cleanly; when configured,
-// verification fails closed on missing, invalid, or unreachable tokens.
+// When SecretKey is empty in development, verification is skipped after logging a warning;
+// in non-development environments or when SecretKey is configured, verification fails closed.
 type TurnstileVerifier struct {
 	secretKey  string
 	env        string
@@ -66,9 +83,22 @@ func NewTurnstileVerifierWithOptions(opts TurnstileOptions) *TurnstileVerifier {
 		client = &http.Client{Timeout: turnstileHTTPTimeout}
 	}
 
+	secret := strings.TrimSpace(opts.SecretKey)
+	env := strings.ToLower(strings.TrimSpace(opts.Env))
+
+	if secret == "" && env == "development" {
+		if opts.Logger != nil {
+			opts.Logger.Warn("TURNSTILE_SECRET_KEY is empty in development environment; skipping human verification", "env", env)
+		} else {
+			turnstileSkipWarnOnce.Do(func() {
+				slog.Default().Warn("TURNSTILE_SECRET_KEY is empty in development environment; skipping human verification", "env", env)
+			})
+		}
+	}
+
 	return &TurnstileVerifier{
-		secretKey:  strings.TrimSpace(opts.SecretKey),
-		env:        strings.ToLower(strings.TrimSpace(opts.Env)),
+		secretKey:  secret,
+		env:        env,
 		verifyURL:  verifyURL,
 		httpClient: client,
 	}
@@ -85,6 +115,9 @@ func (v *TurnstileVerifier) Verify(ctx context.Context, token, remoteIP string) 
 		return fmt.Errorf("%w: verifier unavailable", ErrTurnstileFailed)
 	}
 	if v.secretKey == "" {
+		if v.env != "development" {
+			return fmt.Errorf("%w: turnstile secret required outside development", ErrTurnstileFailed)
+		}
 		return nil
 	}
 
@@ -109,32 +142,33 @@ func (v *TurnstileVerifier) Verify(ctx context.Context, token, remoteIP string) 
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, v.verifyURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return fmt.Errorf("%w: build verification request: %v", ErrTurnstileFailed, err)
+		return fmt.Errorf("%w: build verification request", ErrTurnstileFailed)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := v.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("%w: siteverify request failed: %v", ErrTurnstileFailed, err)
+		return fmt.Errorf("%w: siteverify request failed", ErrTurnstileFailed)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxTurnstileBodyBytes))
 		return fmt.Errorf("%w: unexpected siteverify status %d", ErrTurnstileFailed, resp.StatusCode)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTurnstileBodyBytes))
 	if err != nil {
-		return fmt.Errorf("%w: read siteverify response: %v", ErrTurnstileFailed, err)
+		return fmt.Errorf("%w: read siteverify response", ErrTurnstileFailed)
 	}
 
 	var parsed turnstileSiteverifyResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return fmt.Errorf("%w: decode siteverify response: %v", ErrTurnstileFailed, err)
+		return fmt.Errorf("%w: decode siteverify response", ErrTurnstileFailed)
 	}
 	if !parsed.Success {
-		return fmt.Errorf("%w: token rejected (%v)", ErrTurnstileFailed, parsed.ErrorCodes)
+		return fmt.Errorf("%w: token rejected", ErrTurnstileFailed)
 	}
 	return nil
 }

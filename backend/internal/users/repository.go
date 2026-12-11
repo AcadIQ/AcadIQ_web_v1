@@ -1,0 +1,520 @@
+package users
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
+)
+
+const (
+	defaultListLimit = 50
+	maxListLimit     = 200
+)
+
+// Repository persists and queries user accounts in public.users.
+type Repository interface {
+	CheckUserAvailable(ctx context.Context, actorID, email string, username *string) error
+	CreateUser(ctx context.Context, actorID string, input CreateUserInput) (UserRecord, error)
+	UpdateInviteStatus(ctx context.Context, actorID, userID string, inviteSeq int, status string) error
+	ListUsers(ctx context.Context, actorID string, limit int, cursor string) (ListUsersResponse, error)
+	UpdateUser(ctx context.Context, actorID, userID string, patch UpdateUserPatch) (UserRecord, error)
+	GetUser(ctx context.Context, actorID, userID string) (UserRecord, error)
+	PrepareResendInvite(ctx context.Context, actorID, userID string, expiresAt time.Time, onLocked func(context.Context) error) (UserRecord, error)
+}
+
+// PGRepository implements Repository using ssdf_app RLS transactions.
+type PGRepository struct {
+	runner db.TxRunner
+}
+
+// NewPGRepository creates a PostgreSQL-backed users Repository.
+func NewPGRepository(runner db.TxRunner) *PGRepository {
+	return &PGRepository{runner: runner}
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanUserRecord(s rowScanner, u *UserRecord) error {
+	return s.Scan(
+		&u.ID,
+		&u.FullName,
+		&u.Username,
+		&u.Email,
+		&u.Role,
+		&u.IsAdmin,
+		&u.IsApexAdmin,
+		&u.Active,
+		&u.MustChangePassword,
+		&u.TempPasswordExpiresAt,
+		&u.InviteStatus,
+		&u.InviteSeq,
+		&u.PasswordChangedAt,
+		&u.LastLoginAt,
+		&u.CreatedAt,
+		&u.UpdatedAt,
+	)
+}
+
+// CheckUserAvailable verifies neither email nor optional username is already used in public.users.
+func (r *PGRepository) CheckUserAvailable(ctx context.Context, actorID, email string, username *string) error {
+	if r == nil || r.runner == nil {
+		return db.ErrPoolUnavailable
+	}
+
+	var exists bool
+	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		const query = `
+			SELECT EXISTS (
+				SELECT 1
+				FROM public.users
+				WHERE lower(email) = lower($1)
+				   OR ($2::text IS NOT NULL AND username IS NOT NULL AND lower(username) = lower($2::text))
+			)
+		`
+		return tx.QueryRow(ctx, query, email, username).Scan(&exists)
+	})
+	if err != nil {
+		return err
+	}
+	if exists {
+		return ErrDuplicateAccount
+	}
+	return nil
+}
+
+// CreateUser inserts a newly provisioned user into public.users.
+func (r *PGRepository) CreateUser(ctx context.Context, actorID string, input CreateUserInput) (UserRecord, error) {
+	if r == nil || r.runner == nil {
+		return UserRecord{}, db.ErrPoolUnavailable
+	}
+
+	var rec UserRecord
+	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		const query = `
+			INSERT INTO public.users (
+				id,
+				full_name,
+				username,
+				email,
+				role,
+				active,
+				must_change_password,
+				temp_password_expires_at,
+				invite_status,
+				invite_seq,
+				created_by
+			)
+			VALUES (
+				$1::uuid,
+				$2,
+				$3,
+				$4,
+				$5::public.app_role,
+				true,
+				true,
+				$6,
+				'pending',
+				1,
+				(SELECT app.current_user_id())
+			)
+			RETURNING
+				id::text,
+				full_name,
+				username,
+				email,
+				role::text,
+				is_admin,
+				is_apex_admin,
+				active,
+				must_change_password,
+				temp_password_expires_at,
+				invite_status,
+				invite_seq,
+				password_changed_at,
+				last_login_at,
+				created_at,
+				updated_at
+		`
+		return scanUserRecord(
+			tx.QueryRow(
+				ctx,
+				query,
+				input.UserID,
+				input.FullName,
+				input.Username,
+				input.Email,
+				input.Role,
+				input.TempPasswordExpiresAt,
+			),
+			&rec,
+		)
+	})
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return UserRecord{}, ErrDuplicateAccount
+		}
+		return UserRecord{}, err
+	}
+	return rec, nil
+}
+
+// UpdateInviteStatus records the delivery outcome ('sent' or 'failed') for a given invite sequence.
+func (r *PGRepository) UpdateInviteStatus(ctx context.Context, actorID, userID string, inviteSeq int, status string) error {
+	if r == nil || r.runner == nil {
+		return db.ErrPoolUnavailable
+	}
+	switch status {
+	case "pending", "sent", "failed", "accepted":
+	default:
+		return fmt.Errorf("invalid invite status %q", status)
+	}
+
+	return r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		const query = `
+			UPDATE public.users
+			SET invite_status = $1
+			WHERE id = $2::uuid
+			  AND invite_seq = $3
+		`
+		tag, err := tx.Exec(ctx, query, status, userID, inviteSeq)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrUserNotFound
+		}
+		return nil
+	})
+}
+
+// ListUsers returns a keyset-paginated page of users ordered by created_at DESC, id DESC.
+func (r *PGRepository) ListUsers(ctx context.Context, actorID string, limit int, cursor string) (ListUsersResponse, error) {
+	if r == nil || r.runner == nil {
+		return ListUsersResponse{}, db.ErrPoolUnavailable
+	}
+
+	if limit <= 0 {
+		limit = defaultListLimit
+	}
+	if limit > maxListLimit {
+		limit = maxListLimit
+	}
+
+	var hasCursor bool
+	var cursorTime time.Time
+	var cursorID string
+	if cursor != "" {
+		var err error
+		cursorTime, cursorID, err = decodeCursor(cursor)
+		if err != nil {
+			return ListUsersResponse{}, err
+		}
+		hasCursor = true
+	}
+
+	items := make([]UserRecord, 0, limit)
+	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		var (
+			rows pgx.Rows
+			err  error
+		)
+		if hasCursor {
+			const query = `
+				SELECT
+					id::text,
+					full_name,
+					username,
+					email,
+					role::text,
+					is_admin,
+					is_apex_admin,
+					active,
+					must_change_password,
+					temp_password_expires_at,
+					invite_status,
+					invite_seq,
+					password_changed_at,
+					last_login_at,
+					created_at,
+					updated_at
+				FROM public.users
+				WHERE (created_at, id) < ($1::timestamptz, $2::uuid)
+				ORDER BY created_at DESC, id DESC
+				LIMIT $3
+			`
+			rows, err = tx.Query(ctx, query, cursorTime, cursorID, limit+1)
+		} else {
+			const query = `
+				SELECT
+					id::text,
+					full_name,
+					username,
+					email,
+					role::text,
+					is_admin,
+					is_apex_admin,
+					active,
+					must_change_password,
+					temp_password_expires_at,
+					invite_status,
+					invite_seq,
+					password_changed_at,
+					last_login_at,
+					created_at,
+					updated_at
+				FROM public.users
+				ORDER BY created_at DESC, id DESC
+				LIMIT $1
+			`
+			rows, err = tx.Query(ctx, query, limit+1)
+		}
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var u UserRecord
+			if err := scanUserRecord(rows, &u); err != nil {
+				return err
+			}
+			items = append(items, u)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return ListUsersResponse{}, err
+	}
+
+	var nextCursor string
+	if len(items) > limit {
+		items = items[:limit]
+		last := items[limit-1]
+		nextCursor = encodeCursor(last.CreatedAt, last.ID)
+	}
+
+	return ListUsersResponse{
+		Items:      items,
+		NextCursor: nextCursor,
+	}, nil
+}
+
+// UpdateUser applies partial updates to a user; PG triggers guard invariants and log audits.
+func (r *PGRepository) UpdateUser(ctx context.Context, actorID, userID string, patch UpdateUserPatch) (UserRecord, error) {
+	if r == nil || r.runner == nil {
+		return UserRecord{}, db.ErrPoolUnavailable
+	}
+
+	setClauses := make([]string, 0, 3)
+	args := make([]any, 0, 4)
+	if patch.FullName != nil {
+		args = append(args, *patch.FullName)
+		setClauses = append(setClauses, fmt.Sprintf("full_name = $%d", len(args)))
+	}
+	if patch.Role != nil {
+		args = append(args, *patch.Role)
+		setClauses = append(setClauses, fmt.Sprintf("role = $%d::public.app_role", len(args)))
+	}
+	if patch.Active != nil {
+		args = append(args, *patch.Active)
+		setClauses = append(setClauses, fmt.Sprintf("active = $%d", len(args)))
+	}
+	if len(setClauses) == 0 {
+		return UserRecord{}, errors.New("empty update patch")
+	}
+
+	args = append(args, userID)
+	query := fmt.Sprintf(`
+		UPDATE public.users
+		SET %s
+		WHERE id = $%d::uuid
+		RETURNING
+			id::text,
+			full_name,
+			username,
+			email,
+			role::text,
+			is_admin,
+			is_apex_admin,
+			active,
+			must_change_password,
+			temp_password_expires_at,
+			invite_status,
+			invite_seq,
+			password_changed_at,
+			last_login_at,
+			created_at,
+			updated_at
+	`, strings.Join(setClauses, ", "), len(args))
+
+	var updated UserRecord
+	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		return scanUserRecord(tx.QueryRow(ctx, query, args...), &updated)
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return UserRecord{}, ErrUserNotFound
+		}
+		return UserRecord{}, err
+	}
+	return updated, nil
+}
+
+// GetUser fetches a single user from public.users.
+func (r *PGRepository) GetUser(ctx context.Context, actorID, userID string) (UserRecord, error) {
+	if r == nil || r.runner == nil {
+		return UserRecord{}, db.ErrPoolUnavailable
+	}
+
+	var user UserRecord
+	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		const query = `
+			SELECT
+				id::text,
+				full_name,
+				username,
+				email,
+				role::text,
+				is_admin,
+				is_apex_admin,
+				active,
+				must_change_password,
+				temp_password_expires_at,
+				invite_status,
+				invite_seq,
+				password_changed_at,
+				last_login_at,
+				created_at,
+				updated_at
+			FROM public.users
+			WHERE id = $1::uuid
+		`
+		return scanUserRecord(tx.QueryRow(ctx, query, userID), &user)
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return UserRecord{}, ErrUserNotFound
+		}
+		return UserRecord{}, err
+	}
+	return user, nil
+}
+
+// PrepareResendInvite locks the target user row, verifies resend eligibility, executes
+// onLocked while holding the FOR UPDATE row lock, bumps invite_seq, resets invite_status
+// to 'pending' and temp_password_expires_at, and records an audit event.
+func (r *PGRepository) PrepareResendInvite(ctx context.Context, actorID, userID string, expiresAt time.Time, onLocked func(context.Context) error) (UserRecord, error) {
+	if r == nil || r.runner == nil {
+		return UserRecord{}, db.ErrPoolUnavailable
+	}
+
+	var updated UserRecord
+	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		const lockQuery = `
+			SELECT must_change_password, active
+			FROM public.users
+			WHERE id = $1::uuid
+			FOR UPDATE
+		`
+		var mustChange bool
+		var active bool
+		if err := tx.QueryRow(ctx, lockQuery, userID).Scan(&mustChange, &active); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrUserNotFound
+			}
+			return err
+		}
+		if !mustChange || !active {
+			return ErrResendNotAllowed
+		}
+
+		if onLocked != nil {
+			if err := onLocked(ctx); err != nil {
+				return err
+			}
+		}
+
+		const updateQuery = `
+			UPDATE public.users
+			SET invite_seq = invite_seq + 1,
+				invite_status = 'pending',
+				temp_password_expires_at = $1
+			WHERE id = $2::uuid
+			RETURNING
+				id::text,
+				full_name,
+				username,
+				email,
+				role::text,
+				is_admin,
+				is_apex_admin,
+				active,
+				must_change_password,
+				temp_password_expires_at,
+				invite_status,
+				invite_seq,
+				password_changed_at,
+				last_login_at,
+				created_at,
+				updated_at
+		`
+		if err := scanUserRecord(tx.QueryRow(ctx, updateQuery, expiresAt, userID), &updated); err != nil {
+			return err
+		}
+
+		const auditQuery = `
+			INSERT INTO public.audit_log (actor_id, action, target_type, target_id, detail)
+			VALUES (
+				(SELECT app.current_user_id()),
+				'user.invite_resent',
+				'user',
+				$1,
+				jsonb_build_object('invite_seq', $2::int)
+			)
+		`
+		_, err := tx.Exec(ctx, auditQuery, updated.ID, updated.InviteSeq)
+		return err
+	})
+	if err != nil {
+		return UserRecord{}, err
+	}
+	return updated, nil
+}
+
+func encodeCursor(createdAt time.Time, id string) string {
+	raw := createdAt.UTC().Format(time.RFC3339Nano) + "|" + id
+	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+}
+
+func decodeCursor(cursor string) (time.Time, string, error) {
+	decoded, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		decoded, err = base64.URLEncoding.DecodeString(cursor)
+		if err != nil {
+			return time.Time{}, "", ErrInvalidCursor
+		}
+	}
+	parts := strings.SplitN(string(decoded), "|", 3)
+	if len(parts) != 2 {
+		return time.Time{}, "", ErrInvalidCursor
+	}
+	ts, err := time.Parse(time.RFC3339Nano, parts[0])
+	if err != nil {
+		return time.Time{}, "", ErrInvalidCursor
+	}
+	if !db.IsValidUUID(parts[1]) {
+		return time.Time{}, "", ErrInvalidCursor
+	}
+	return ts, parts[1], nil
+}

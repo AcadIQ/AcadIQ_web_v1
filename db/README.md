@@ -1,35 +1,39 @@
-# Module 1 Identity, Tenancy & Access Control — Database Guide
+# AcadIQ Auth & Identity Core — Database Guide
 
 Canonical contract: [`db/CONTRACT.md`](./CONTRACT.md)  
+Auth & provisioning contract: [`docs/auth-provisioning/CONTRACT.md`](../docs/auth-provisioning/CONTRACT.md)  
 Target migration: [`db/0001_module1_supabase.sql`](./0001_module1_supabase.sql) (single combined Supabase-SQL-Editor-ready script)  
 PostgreSQL target: **PostgreSQL 15+ / Supabase Cloud**
 
 ---
 
-## 1. Architecture Overview (Deployment Tiers)
+## 1. Architecture Overview (Single-University Auth & Security Core)
 
-All three deployment tiers share the **exact same migration** ([`db/0001_module1_supabase.sql`](./0001_module1_supabase.sql)) and identical schema/RLS guarantees:
+This migration establishes the single-university **3-table, 2-enum** Auth & Security core in `public`. Module 1 domain tables (such as accreditation frameworks, dashboard items, and institutional submissions) are omitted here and will be added in future migrations.
 
-| Tier (`public.tenant_tier`) | Tenancy Model | How `0001_module1_supabase.sql` Applies |
-| :--- | :--- | :--- |
-| **`standard`** | Multi-tenant shared Supabase project & PostgreSQL database | Shared tables isolated by `tenant_id` RLS policies using `app.current_tenant_id()`. |
-| **`dedicated`** | Single-tenant dedicated Supabase project / database instance | Same schema & RLS enforced for defense-in-depth (`tenant_id` still required on all tenant rows). |
-| **`private`** | Customer-isolated / self-hosted / VPC PostgreSQL 15+ | Same schema & RLS; `auth` schema provided by Supabase self-hosted Auth or stubbed in isolated test environments. |
-
-### Schema Layout (10 Humanized Tables)
-- **`public`**: 10 tables (`tenants`, `profiles`, `role_permissions`, `element_owners`, `guest_grants`, `login_events`, `audit_log`, `frameworks`, `submissions`, `dashboard_items`), 7 enums (`app_role`, `tenant_tier`, `tenant_status`, `ownership_kind`, `login_result`, `permission_action`, `permission_resource`), and `public.custom_access_token_hook(jsonb)`.
-- **`app`**: Tenant/user context helpers (`app.current_tenant_id()`, `app.current_user_id()`), ownership helper (`app.is_owner_of(text)`), failure counter (`app.count_recent_login_failures(text, interval)`), login identifier resolver (`app.resolve_login_email(text, text)`), single-roundtrip ACID overview/control-state RPCs (`app.get_overview_json()`, `app.get_control_state_json()`, `app.save_module1_control_state(jsonb, uuid, uuid)`), and trigger functions (`app.guard_last_active_admin()`, `app.audit_profile_changes()`, `app.audit_submission_changes()`, `app.enforce_audit_log_timestamp()`, `app.set_updated_at()`).
+### Schema Layout (3 Tables, 2 Enums)
+- **`public` (3 tables, 2 enums, 1 auth hook):**
+  - **Tables (3):** `users`, `login_events`, `audit_log`.
+    - `public.users` stores admin-provisioned single-university accounts 1:1 with `auth.users(id)`, including `must_change_password`, `temp_password_expires_at`, `invite_status` (`pending` | `sent` | `failed` | `accepted`), `invite_seq`, `password_changed_at`, `last_login_at`, `is_admin` (generated), and `is_apex_admin`.
+    - `public.login_events` records append-only authentication outcomes (`success`, `failure`, `locked`, `disabled`) for lockout and audit checks.
+    - `public.audit_log` records append-only user lifecycle and security mutations with an unspoofable server timestamp.
+  - **Enums (2):** `app_role` (`admin`, `owner`, `reviewer`, `viewer`, `guest`), `login_result` (`success`, `failure`, `locked`, `disabled`).
+  - **Auth Hook:** `public.custom_access_token_hook(event jsonb)` (`SECURITY INVOKER`, `EXECUTE` granted exclusively to `supabase_auth_admin`).
+- **`app` schema helpers & triggers (`SET search_path = public, pg_temp`, except `app.current_user_id` with `public, auth, pg_temp`):**
+  - **Context helpers:** `app.current_user_id()`, `app.current_is_admin()`.
+  - **Login, gate & bootstrap helpers (`SECURITY DEFINER`, `EXECUTE` only `ssdf_app`):** `app.resolve_login_email(text)`, `app.lookup_login_account(text)`, `app.count_recent_login_failures(text, interval)`, `app.count_recent_login_failures_ip(inet, interval)`, `app.record_login_event(uuid, text, inet, public.login_result)`, `app.touch_last_login(uuid)`, `app.get_gate_state(uuid)`, `app.bootstrap_first_admin(uuid, text, text, text)`.
+  - **Trigger functions:** `app.guard_last_active_admin()`, `app.audit_user_changes()`, `app.enforce_audit_log_timestamp()`, `app.set_updated_at()`.
 - **`auth`**: Supabase-managed Auth schema (`auth.users`, `auth.uid()`, `auth.jwt()`). Stubbed only in isolated local PostgreSQL verification runs.
 
-### Key Invariants
-- **Idempotent, upgrade-safe SQL-Editor DDL**: Zero `psql` meta-commands (`\c`, `\i`, `\dt`, etc.); safe to paste directly into the Supabase SQL Editor on a fresh database or to upgrade seamlessly from the previous 16-table or legacy JSONB schema.
-- **Single Active Apex Admin per University**: `public.profiles` enforces `CHECK (NOT is_apex_admin OR role = 'admin')` and a partial unique index `profiles_single_apex_admin_uniq` on `(tenant_id) WHERE is_apex_admin = true AND active = true`.
-- **Optional Per-Tenant Username & Login Resolution**: `public.profiles.username` (`^[a-z0-9_.-]{3,32}$`) is unique case-insensitively per tenant, and `app.resolve_login_email(p_identifier, p_tenant_slug)` safely resolves active email or username logins for active tenants.
-- **Last-active-admin guard**: Deleting, demoting, deactivating, or moving the last active `'admin'` of a tenant raises custom `SQLSTATE 'P0409'` (mapped to HTTP `409 Conflict` in the Go API) under an advisory transaction lock and `FOR UPDATE` row lock.
-- **Audit trails**:
-  - `INSERT`, `UPDATE`, and `DELETE` operations on `public.profiles` automatically emit rows into `public.audit_log` (`profile.created`, `profile.role_changed`, `profile.active_changed`, `profile.updated`, `profile.tenant_moved_out`/`in`, `profile.deleted`).
-  - `INSERT` and status `UPDATE` operations on `public.submissions` automatically emit `submission.created` and `submission.status_changed` rows in `public.audit_log`.
-  - `app.save_module1_control_state(...)` atomically updates `public.tenants` cycle metadata, `public.frameworks`, and `public.dashboard_items`, and writes `control_state.updated` to `public.audit_log`.
+### Key Invariants & Triggers
+- **Idempotent, upgrade-safe SQL-Editor DDL**: Zero `psql` meta-commands (`\c`, `\i`, `\dt`, etc.); safe to paste directly into the Supabase SQL Editor. Top-of-script `v_do_reset boolean := true;` cleanly drops old/legacy tables, functions, and enums before recreating the 3-table, 2-enum contract.
+- **Single Active Apex Admin**: `public.users` enforces `CHECK (NOT is_apex_admin OR role = 'admin')` and partial unique index `users_single_apex_admin_uniq` on `((true)) WHERE is_apex_admin = true AND active = true`.
+- **Last-Active-Admin Guard (`trg_users_guard_last_admin`)**: `BEFORE UPDATE OR DELETE ON public.users` runs `app.guard_last_active_admin()` under `pg_advisory_xact_lock` + `FOR UPDATE` row locking and raises `SQLSTATE 'P0409'` (mapped to HTTP `409 conflict`) if removing, demoting, or deactivating the last active `'admin'`.
+- **Immutable Audit Trail**:
+  - `trg_users_audit_changes` (`AFTER INSERT OR UPDATE OR DELETE ON public.users`) automatically emits `user.created`, `user.updated`, `user.role_changed`, `user.active_changed`, and `user.deleted` into `public.audit_log`.
+  - `trg_audit_log_enforce_timestamp` (`BEFORE INSERT ON public.audit_log`) unconditionally sets `NEW.at := now()`.
+  - `trg_users_set_updated_at` maintains `public.users.updated_at`.
+- **Bootstrap Helper (`app.bootstrap_first_admin`)**: Provisions the initial active apex admin (`is_apex_admin = true`, `must_change_password = false`, `invite_status = 'accepted'`). Idempotent for the same `p_user` UUID; raises `SQLSTATE 'P0409'` if a different active admin already exists.
 
 ---
 
@@ -37,96 +41,97 @@ All three deployment tiers share the **exact same migration** ([`db/0001_module1
 
 | Role | Attributes | Allowed Access | Explicitly Forbidden |
 | :--- | :--- | :--- | :--- |
-| **`ssdf_app`** | `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS` | Go backend runtime role. `SELECT` + column-level `UPDATE` (`display_name, brief_label, data_layer_status, reporting_cycle, auto_derive_kpis, updated_by, updated_at`) on `tenants`; `SELECT` on `role_permissions`; `SELECT, INSERT, UPDATE, DELETE` on `profiles`, `element_owners`, `guest_grants`, `frameworks`, `submissions`, `dashboard_items`; `SELECT, INSERT` (append-only) on `login_events`, `audit_log`; `EXECUTE` on the 8 `app.*` runtime helpers. | **Never** owns tables/schemas/functions. Cannot bypass RLS (`NOBYPASSRLS`). Cannot `INSERT`/`DELETE` `tenants` or mutate `tenants.id/name/slug/tier/status`, cannot mutate `role_permissions`, cannot `UPDATE`/`DELETE` `audit_log` or `login_events`, cannot `SELECT` `auth.users` or execute `public.custom_access_token_hook(jsonb)`. |
-| **`authenticated`** | Supabase built-in | `SELECT` on own row only in `public.profiles` (`id = (select auth.uid())`). | Zero access to all other `public.*` tables, schema `app`, `app.resolve_login_email`, or `custom_access_token_hook`. |
+| **`ssdf_app`** | `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS` | Go backend runtime role. `SELECT, INSERT` and column-level `UPDATE` (`full_name, username, role, active, must_change_password, temp_password_expires_at, invite_status, invite_seq, password_changed_at, last_login_at, updated_at`) on `public.users`; `SELECT, INSERT` (append-only) on `public.login_events`, `public.audit_log`; `EXECUTE` on the 10 granted `app.*` functions. | **Never** owns tables/schemas/functions. Cannot bypass RLS (`NOBYPASSRLS`). **No `DELETE` on `public.users`**; cannot mutate `users.id`, `users.email`, `users.is_apex_admin`, `users.created_by`, or `users.created_at`. Cannot `UPDATE`/`DELETE` `audit_log` or `login_events`, cannot insert `users` unless `app.current_is_admin()` is true, cannot read `auth.users` or call `public.custom_access_token_hook(jsonb)`. |
+| **`authenticated`** | Supabase built-in | `SELECT` on own row only in `public.users` (`users_authenticated_select`: `id = (select auth.uid())`). | Zero access to `login_events`, `audit_log`, schema `app`, or `public.custom_access_token_hook`. |
 | **`anon`** | Supabase built-in | **Zero** table, sequence, or function grants. | All `public.*` tables, `app.*` functions, and `custom_access_token_hook`. |
-| **`supabase_auth_admin`** | Supabase built-in | `SELECT` on `public.profiles` and `public.tenants` (via `profiles_supabase_auth_admin_select` and `tenants_supabase_auth_admin_select`) and `EXECUTE` on `public.custom_access_token_hook(jsonb)`. | Business writes or unrelated tables. |
-| **`service_role`** | Supabase built-in | Supabase admin bypass role only. | **Never** used by Go API runtime queries or browser clients. |
+| **`supabase_auth_admin`** | Supabase built-in | `SELECT` on `public.users` (`users_supabase_auth_admin_select`) and `EXECUTE` on `public.custom_access_token_hook(jsonb)`. | Business writes or unrelated tables. |
+| **`service_role`** | Supabase built-in | Supabase admin bypass role only. | **Never** used by Go API runtime SQL queries or browser clients. |
 
-### Per-Request Tenant Context (Go Backend)
-The Go API connects as `ssdf_app` and sets transaction-local context at the start of every request transaction:
+### Per-Request Actor Context (Go Backend)
+The Go API connects as `ssdf_app` via the Supavisor transaction-mode pooler (port `6543`, `pgx` simple protocol) and sets transaction-local actor context at the start of authenticated transactions:
 
 ```sql
-SELECT
-  set_config('app.tenant_id', $1, true),
-  set_config('app.user_id',   $2, true);
+SELECT set_config('app.user_id', $1, true);
 ```
-
-`app.current_tenant_id()` and `app.current_user_id()` read `app.tenant_id` / `app.user_id` first and fall back to `auth.jwt()` / `auth.uid()` when invoked via Supabase PostgREST.
 
 ---
 
-## 3. Supabase Cloud Deployment Steps
+## 3. Deployment, Password Rotation & Initial Admin Bootstrap
 
 ### Step 1 — Run the Migration in Supabase SQL Editor
 1. Open your Supabase project dashboard -> **SQL Editor**.
 2. Paste the entire contents of [`db/0001_module1_supabase.sql`](./0001_module1_supabase.sql).
-3. Click **Run**. Verify it completes with zero errors. (Re-running the script is safe due to idempotent DDL, and running it on an older 16-table or JSONB schema upgrades in place automatically.)
+3. Click **Run** and confirm it completes with zero errors.
+   *(If re-running on an existing deployment without wiping data, flip `v_do_reset boolean := false;` before running.)*
 
-### Step 2 — Set a Strong Password for `ssdf_app`
-`db/0001_module1_supabase.sql` creates `ssdf_app` with placeholder password `'CHANGE_ME'` (never commit real passwords).
+### Step 2 — Rotate `ssdf_app` Password & Configure Pooler `DATABASE_URL`
+`db/0001_module1_supabase.sql` initializes `ssdf_app` with placeholder password `'CHANGE_ME'` (never commit real passwords).
 
 Immediately rotate the `ssdf_app` password in the Supabase SQL Editor:
 
 ```sql
-ALTER ROLE ssdf_app WITH PASSWORD 'REPLACE_WITH_STRONG_GENERATED_PASSWORD';
+ALTER ROLE ssdf_app WITH PASSWORD 'CHANGE_ME_STRONG_GENERATED_PASSWORD';
 ```
 
-Store that password only in your Go backend secret manager / `backend/.env` (`DATABASE_URL`).
+Configure `DATABASE_URL` in `backend/.env` to connect as `ssdf_app` through the Supabase Supavisor transaction-mode pooler on **port `6543`**:
 
-### Step 3 — Create the First Auth User
-1. Go to **Authentication > Users** in the Supabase Dashboard.
-2. Click **Add user > Create new user** (or invite the first institutional administrator).
-3. Copy the newly created user's **User UID** (`auth.users.id`) and **Email**.
+```text
+DATABASE_URL=postgres://ssdf_app:CHANGE_ME@YOUR_POOLER_HOST:6543/postgres?sslmode=require
+```
 
-### Step 4 — Bootstrap the First Tenant & Active Apex Admin Profile
-Run the commented bootstrap SQL block at the bottom of [`db/0001_module1_supabase.sql`](./0001_module1_supabase.sql) in the Supabase SQL Editor, substituting your tenant details and the `auth.users.id` UUID from Step 3:
+### Step 3 — Bootstrap the First Active Apex Admin (`cmd/bootstrap-admin`)
+Use the Go bootstrap CLI ([`backend/cmd/bootstrap-admin`](../backend/cmd/bootstrap-admin)) instead of manual SQL inserts. It provisions the Supabase Auth user via the Admin API and invokes `app.bootstrap_first_admin(...)` inside `public.users`.
 
-```sql
-BEGIN;
-SELECT set_config('app.user_id', '00000000-0000-0000-0000-000000000000', true);
+Set placeholder-substituted environment variables in your shell (never commit real emails or passwords) and run:
 
-WITH first_tenant AS (
-  INSERT INTO public.tenants (name, slug, tier, status)
-  VALUES ('CHRIST (Deemed to be University), Bengaluru', 'christ-blr', 'standard', 'active')
-  ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name
-  RETURNING id
-)
-INSERT INTO public.profiles (id, tenant_id, full_name, username, email, role, is_apex_admin, active)
-SELECT
-  '00000000-0000-0000-0000-000000000000'::uuid, -- auth.users(id) UUID from Step 3
-  first_tenant.id,
-  'Initial Administrator',
-  'apex.admin',
-  'admin@example.edu',
-  'admin'::public.app_role,
-  true,
-  true
-FROM first_tenant
-ON CONFLICT (id) DO NOTHING;
+```powershell
+cd backend
+$env:DATABASE_URL = "postgres://ssdf_app:CHANGE_ME@YOUR_POOLER_HOST:6543/postgres?sslmode=require"
+$env:SUPABASE_URL = "https://YOUR_PROJECT_REF.supabase.co"
+$env:SUPABASE_SERVICE_ROLE_KEY = "CHANGE_ME_SERVICE_ROLE_KEY"
+$env:BOOTSTRAP_ADMIN_EMAIL = "admin@example.edu"
+$env:BOOTSTRAP_ADMIN_PASSWORD = "CHANGE_ME_STRONG_ADMIN_PASSWORD"
+$env:BOOTSTRAP_ADMIN_FULL_NAME = "Initial Administrator"
+$env:BOOTSTRAP_ADMIN_USERNAME = "apex.admin"
 
-COMMIT;
+go run ./cmd/bootstrap-admin
 ```
 
 Notes:
-- `slug` must match `^[a-z0-9-]{2,40}$`; `username` must match `^[a-z0-9_.-]{3,32}$` (when provided).
-- Inserting into `public.profiles` automatically fires `trg_profiles_audit_changes` and records a `'profile.created'` row in `public.audit_log`.
-- Seeding `public.frameworks` / `public.dashboard_items` is optional at bootstrap; the Go API initializes baseline `AcadIQControlState` automatically per tenant on demand, or persists updates via `PUT /api/v1/admin/control-state`.
-
-### Step 5 — Enable the Custom Access Token Auth Hook
-1. In the Supabase Dashboard, navigate to **Authentication > Hooks**.
-2. Under **Customize Access Token (JWT) Claims Hook**, select **Postgres function**.
-3. Choose schema **`public`** and function **`custom_access_token_hook`**.
-4. Save/Enable the hook.
-5. Sign in as the bootstrapped admin user and decode the access token to confirm `claims.app_metadata.tenant_id` and `claims.app_metadata.role` are populated (or `403` `"Account is not active"` / `"Tenant is not active"` is returned for inactive/missing profiles or non-active tenants).
+- `BOOTSTRAP_ADMIN_PASSWORD` must be at least 8 characters; if shorter than 12 characters, `bootstrap-admin` emits a warning—**rotate any seed password shorter than 12 characters immediately after bootstrap** (either via `POST /api/v1/auth/change-password` or `go run ./cmd/bootstrap-admin --reset-password`).
+- Re-running `go run ./cmd/bootstrap-admin` is idempotent for the same admin user; pass `--reset-password` to rotate an existing bootstrap admin's password.
 
 ---
 
-## 4. Unverified Items (`to test`)
+## 4. Required Supabase Dashboard Settings
 
-Per Section 8 of [`db/CONTRACT.md`](./CONTRACT.md), the following items require live verification in the target environment:
+Configure the following in the Supabase Dashboard before staging or production use:
 
-1. **`FORCE ROW LEVEL SECURITY` compatibility (`to test`)**: Whether enabling `FORCE ROW LEVEL SECURITY` is safe alongside the Supabase SQL Editor `postgres` role and `SECURITY DEFINER` triggers (`app.guard_last_active_admin`, `app.audit_profile_changes`, `app.audit_submission_changes`). Intentionally omitted until verified in the Supabase SQL Editor.
-2. **Supavisor transaction-mode pooler + `set_config(..., true)` (`to test`)**: Behavior of transaction-local `set_config('app.tenant_id', ..., true)` and `set_config('app.user_id', ..., true)` through Supabase's transaction-mode pooler (port `6543`, where prepared statements are unsupported and `pgx` simple protocol is required).
-3. **JWT signing method of the target Supabase project (`to test`)**: Asymmetric JWKS (`SUPABASE_JWKS_URL`) vs HS256 JWT verification in the Go backend, plus live `public.custom_access_token_hook` claim enrichment in Supabase Cloud.
-4. **Default `role_permissions` matrix reconciliation (`to test`)**: Reconcile the seeded default `public.role_permissions` rows in [`db/0001_module1_supabase.sql`](./0001_module1_supabase.sql) against the finalized product requirements document before wiring Go RBAC checks.
+1. **Authentication > Providers > Email:**
+   - **DISABLE** `"Allow new users to sign up"` (self-registration is permanently disabled; all non-bootstrap users are provisioned by admins via `POST /api/v1/admin/users`).
+   - Disable **Magic Link / Email OTP** and **Phone** providers.
+2. **Authentication > Hooks:**
+   - Enable **Customize Access Token (JWT) Claims Hook** -> **Postgres Function** -> schema **`public`**, function **`custom_access_token_hook`**.
+   - Confirm that missing/inactive users (`active = false`) receive `403` from the hook and active users receive `app_metadata.role`.
+3. **Authentication > Attack Protection:**
+   - Enable **CAPTCHA protection (Cloudflare Turnstile)** if available on your plan, and keep Supabase's default Auth rate limits enabled.
+   - **RESIDUAL RISK (`R1`):** Because `NEXT_PUBLIC_SUPABASE_ANON_KEY` is intentionally public in browser bundles, a caller can invoke Supabase's password grant (`POST /auth/v1/token?grant_type=password`) directly, bypassing the Go API's Turnstile check, `LOGIN_MAX_FAILURES` lockout, and `login_events` recording. This is mitigated by:
+     1. Supabase Auth rate limits and Turnstile CAPTCHA at the Supabase edge;
+     2. `public.custom_access_token_hook` rejecting missing/inactive users at token minting;
+     3. Go server-side `RequirePasswordChanged` middleware enforcing `must_change_password` and `temp_password_expires_at` (`403 password_change_required` / `403 temp_password_expired`) on every API route; and
+     4. `anon` having zero grants and `authenticated` restricted to `SELECT` on its own `public.users` row (`id = auth.uid()`).
+4. **Password Recovery Policy:**
+   - Self-service `"Forgot password"` flows are **OUT OF SCOPE**.
+   - For pending or expired onboarding invites, admins use **Resend Invite** (`POST /api/v1/admin/users/{id}/resend-invite`), which generates a fresh 16-character temporary password and resets `temp_password_expires_at`. For the initial apex admin, operators use `go run ./cmd/bootstrap-admin --reset-password`.
+
+---
+
+## 5. Automated Database Contract & RLS Tests
+
+Run the local PostgreSQL contract test suite ([`db/tests/run_tests.ps1`](./tests/run_tests.ps1)), which spins up an isolated scratch database, loads `01_stub_auth.sql`, verifies both destructive (`v_do_reset := true`) and idempotent (`v_do_reset := false`) runs of `0001_module1_supabase.sql`, and executes `02_rls_and_contracts.sql`:
+
+```powershell
+pwsh -File db/tests/run_tests.ps1
+```
+
+(Uses `PGUSER` default `postgres`, `PGHOST` default `localhost`, `PGPORT` default `5432`, and requires `psql` on `PATH` or at `C:\Program Files\PostgreSQL\18\bin\psql.exe`.)

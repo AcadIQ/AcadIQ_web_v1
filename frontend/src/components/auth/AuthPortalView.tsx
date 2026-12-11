@@ -1,18 +1,25 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   CheckCircle2,
+  Eye,
+  EyeOff,
+  Lock,
   LogOut,
   ShieldAlert,
+  ShieldCheck,
   UserCheck,
 } from "lucide-react";
+import { ChangePasswordView } from "@/components/auth/ChangePasswordView";
 import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
+import { hydrateControlStateFromApi } from "@/lib/admin/controlStore";
 import {
   fetchAuthMe,
+  loginWithApi,
   type AuthMeResponse,
 } from "@/lib/api/auth";
 import { getApiBaseUrl } from "@/lib/api/overview";
@@ -22,6 +29,48 @@ import {
   useSupabaseAuthStatus,
 } from "@/lib/supabase/client";
 
+export type LoginUiState =
+  | "idle"
+  | "submitting"
+  | "invalid_credentials"
+  | "too_many_attempts"
+  | "temp_password_expired"
+  | "account_inactive"
+  | "human_verification_failed"
+  | "network_error";
+
+interface PendingPasswordChangeState {
+  accessToken: string;
+  email: string;
+  username: string | null;
+  tempPassword: string | null;
+}
+
+const ERROR_MESSAGES: Record<
+  Exclude<LoginUiState, "idle" | "submitting" | "too_many_attempts">,
+  string
+> = {
+  invalid_credentials: "Email or password is incorrect",
+  temp_password_expired:
+    "Your temporary password has expired. Ask your administrator to resend the invite.",
+  account_inactive:
+    "Your access is disabled. Contact your administrator.",
+  human_verification_failed:
+    "Human verification failed. Please complete the verification check and try again.",
+  network_error:
+    "Unable to reach the authentication server. Check your connection and try again.",
+};
+
+function formatLockoutCountdown(seconds: number): string {
+  const clamped = Math.max(0, Math.floor(seconds));
+  if (clamped >= 60) {
+    const mins = Math.floor(clamped / 60);
+    const secs = clamped % 60;
+    return `${mins}m ${String(secs).padStart(2, "0")}s`;
+  }
+  return `${clamped}s`;
+}
+
 export function AuthPortalView() {
   const router = useRouter();
   const {
@@ -30,22 +79,69 @@ export function AuthPortalView() {
     signOut,
   } = useSupabaseAuthStatus();
 
+  const [uiState, setUiState] = useState<LoginUiState>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [countdownSeconds, setCountdownSeconds] = useState<number>(0);
+
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
-  // Active session server profile
   const [activeMe, setActiveMe] = useState<AuthMeResponse | null>(null);
+  const [pendingPasswordChange, setPendingPasswordChange] =
+    useState<PendingPasswordChangeState | null>(null);
 
-  // Sign In form state
-  const [email, setEmail] = useState("");
-  const [signInPassword, setSignInPassword] = useState("");
-  const [signInSubmitting, setSignInSubmitting] = useState(false);
+  const alertRef = useRef<HTMLDivElement | null>(null);
 
-  const trimmedEmail = email.trim();
-
+  // Surface redirect reason / notice query params without needing a Suspense boundary.
   useEffect(() => {
-    if (!activeEmail || !getApiBaseUrl()) {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const reason = params.get("reason");
+    const notice = params.get("notice");
+
+    queueMicrotask(() => {
+      if (reason === "temp_password_expired") {
+        setUiState("temp_password_expired");
+        setErrorMessage(ERROR_MESSAGES.temp_password_expired);
+      } else if (reason === "account_inactive") {
+        setUiState("account_inactive");
+        setErrorMessage(ERROR_MESSAGES.account_inactive);
+      } else if (notice === "password_updated") {
+        setStatusMessage("Password updated, please sign in");
+      }
+    });
+  }, []);
+
+  // Live 1-second countdown during too_many_attempts lockout.
+  useEffect(() => {
+    if (uiState !== "too_many_attempts" || countdownSeconds <= 0) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setCountdownSeconds((prev) => {
+        if (prev <= 1) {
+          setUiState("idle");
+          setErrorMessage(null);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [uiState, countdownSeconds]);
+
+  // Verify existing Supabase session against /api/v1/auth/me when navigating to /login.
+  useEffect(() => {
+    if (!activeEmail || !getApiBaseUrl() || pendingPasswordChange) {
       return;
     }
 
@@ -56,143 +152,201 @@ export function AuthPortalView() {
         return;
       }
       const res = await fetchAuthMe(token);
-      if (!cancelled && res.ok && res.data) {
-        setActiveMe(res.data);
+      if (cancelled) {
+        return;
       }
+
+      if (!res.ok || !res.data) {
+        if (
+          res.status === 401 ||
+          res.errorCode === "account_inactive" ||
+          res.errorCode === "temp_password_expired"
+        ) {
+          await signOut();
+          if (cancelled) {
+            return;
+          }
+          setActiveMe(null);
+          if (res.errorCode === "account_inactive") {
+            setUiState("account_inactive");
+            setErrorMessage(ERROR_MESSAGES.account_inactive);
+          } else if (res.errorCode === "temp_password_expired") {
+            setUiState("temp_password_expired");
+            setErrorMessage(ERROR_MESSAGES.temp_password_expired);
+          }
+        }
+        return;
+      }
+
+      if (res.data.must_change_password) {
+        setPendingPasswordChange({
+          accessToken: token,
+          email: res.data.email,
+          username: res.data.username ?? null,
+          tempPassword: null,
+        });
+        return;
+      }
+
+      setActiveMe(res.data);
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [activeEmail]);
+  }, [activeEmail, pendingPasswordChange, signOut]);
+
+  useEffect(() => {
+    if (errorMessage) {
+      alertRef.current?.focus();
+    }
+  }, [errorMessage]);
 
   const handleSignInSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (uiState === "too_many_attempts" && countdownSeconds > 0) {
+      return;
+    }
+
     setErrorMessage(null);
     setStatusMessage(null);
 
-    const client = getSupabaseClient();
-    if (!client) {
-      setErrorMessage(
-        "Directory sign-in is currently unavailable in this environment.",
-      );
+    const trimmedIdentifier = identifier.trim();
+    if (!trimmedIdentifier || !password) {
+      setUiState("invalid_credentials");
+      setErrorMessage("Enter your email or username and password.");
       return;
     }
 
-    if (!trimmedEmail || !signInPassword) {
-      setErrorMessage("Enter your email and password.");
-      return;
-    }
+    setUiState("submitting");
 
-    const apiBaseUrl = getApiBaseUrl();
-    setSignInSubmitting(true);
+    const res = await loginWithApi({
+      identifier: trimmedIdentifier,
+      password,
+      turnstileToken,
+    });
 
-    try {
-      const { data: authData, error: authError } =
-        await client.auth.signInWithPassword({
-          email: trimmedEmail,
-          password: signInPassword,
-        });
+    if (!res.ok || !res.data) {
+      setTurnstileResetKey((prev) => prev + 1);
 
-      if (authError) {
-        setErrorMessage(authError.message);
-        setTurnstileResetKey((prev) => prev + 1);
-        return;
-      }
-
-      const token =
-        authData.session?.access_token ?? (await getSupabaseAccessToken());
-
-      if (apiBaseUrl) {
-        if (!token) {
-          await client.auth.signOut();
-          setErrorMessage("Session token missing. Please sign in again.");
-          return;
-        }
-
-        const meResult = await fetchAuthMe(token);
-        if (!meResult.ok || !meResult.data) {
-          await client.auth.signOut();
-          setErrorMessage(
-            meResult.error ??
-              "Unable to verify your institutional role. Access denied.",
-          );
-          return;
-        }
-
-        setActiveMe(meResult.data);
-        if (meResult.data.role === "admin") {
-          setStatusMessage(
-            "Signed in successfully. Redirecting to Platform Control Center...",
-          );
-          router.push("/dashboard/admin");
-          router.refresh();
-          return;
-        }
-
-        setStatusMessage(
-          "Signed in successfully. Redirecting to Institutional Overview...",
+      const code = res.errorCode;
+      if (res.status === 429 || code === "too_many_attempts") {
+        const waitSeconds =
+          res.retryAfterSeconds && res.retryAfterSeconds > 0
+            ? res.retryAfterSeconds
+            : 60;
+        setCountdownSeconds(waitSeconds);
+        setUiState("too_many_attempts");
+        setErrorMessage(
+          `Too many failed login attempts. Try again in ${formatLockoutCountdown(waitSeconds)}.`,
         );
-        router.push("/dashboard");
-        router.refresh();
         return;
       }
 
-      setStatusMessage(
-        "Signed in successfully. Redirecting to Institutional Overview...",
-      );
-      router.push("/dashboard");
-      router.refresh();
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : "Unable to sign in right now. Please try again.",
-      );
-    } finally {
-      setSignInSubmitting(false);
+      if (code === "temp_password_expired") {
+        setUiState("temp_password_expired");
+        setErrorMessage(ERROR_MESSAGES.temp_password_expired);
+        return;
+      }
+
+      if (code === "account_inactive") {
+        setUiState("account_inactive");
+        setErrorMessage(ERROR_MESSAGES.account_inactive);
+        return;
+      }
+
+      if (code === "human_verification_failed") {
+        setUiState("human_verification_failed");
+        setErrorMessage(ERROR_MESSAGES.human_verification_failed);
+        return;
+      }
+
+      if (res.status === 401 || code === "invalid_credentials") {
+        setUiState("invalid_credentials");
+        setErrorMessage(ERROR_MESSAGES.invalid_credentials);
+        return;
+      }
+
+      setUiState("network_error");
+      setErrorMessage(res.error || ERROR_MESSAGES.network_error);
+      return;
     }
+
+    const loginData = res.data;
+    const client = getSupabaseClient();
+    if (client) {
+      await client.auth.setSession({
+        access_token: loginData.access_token,
+        refresh_token: loginData.refresh_token,
+      });
+    }
+
+    if (loginData.must_change_password) {
+      const capturedTempPassword = password;
+      setPassword("");
+      setUiState("idle");
+      setPendingPasswordChange({
+        accessToken: loginData.access_token,
+        email: loginData.user.email || trimmedIdentifier,
+        username: null,
+        tempPassword: capturedTempPassword,
+      });
+      return;
+    }
+
+    setPassword("");
+    setUiState("idle");
+    void hydrateControlStateFromApi(loginData.access_token);
+    router.push("/dashboard");
+    router.refresh();
   };
 
   const handleSignOut = async () => {
     setErrorMessage(null);
     setStatusMessage(null);
+    setUiState("idle");
     await signOut();
     setActiveMe(null);
+    setPendingPasswordChange(null);
     setStatusMessage("Signed out of institutional session.");
   };
 
-  const handleForgotPassword = async () => {
-    setErrorMessage(null);
-    setStatusMessage(null);
-
-    if (!trimmedEmail) {
-      setErrorMessage("Enter your institutional email above to reset your password.");
-      return;
-    }
-
-    const client = getSupabaseClient();
-    if (!client) {
-      setStatusMessage(
-        "Password reset requires an active directory connection. Please contact your institution administrator.",
-      );
-      return;
-    }
-
-    const { error } = await client.auth.resetPasswordForEmail(trimmedEmail);
-    if (error) {
-      setErrorMessage(error.message);
-      return;
-    }
-
-    setStatusMessage(
-      "If an account exists for that email, a password reset link has been sent.",
+  if (pendingPasswordChange) {
+    return (
+      <ChangePasswordView
+        accessToken={pendingPasswordChange.accessToken}
+        email={pendingPasswordChange.email}
+        username={pendingPasswordChange.username}
+        tempPassword={pendingPasswordChange.tempPassword}
+        onFallbackToSignIn={(message) => {
+          setPendingPasswordChange(null);
+          setActiveMe(null);
+          setPassword("");
+          setUiState("idle");
+          setErrorMessage(null);
+          setStatusMessage(message);
+          setTurnstileResetKey((prev) => prev + 1);
+        }}
+        onSignedOut={() => {
+          setPendingPasswordChange(null);
+          setActiveMe(null);
+          setPassword("");
+          setUiState("idle");
+          setErrorMessage(null);
+          setStatusMessage("Signed out of institutional session.");
+        }}
+      />
     );
-  };
+  }
+
+  const isLockedOut = uiState === "too_many_attempts" && countdownSeconds > 0;
+  const isSubmitting = uiState === "submitting";
+  const displayedError = isLockedOut
+    ? `Too many failed login attempts. Try again in ${formatLockoutCountdown(countdownSeconds)}.`
+    : errorMessage;
 
   return (
     <div className="relative min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] antialiased overflow-x-hidden">
-      {/* Subtle Ambient Canvas Glow for Glassmorphism Depth */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 overflow-hidden"
@@ -201,42 +355,91 @@ export function AuthPortalView() {
         <div className="absolute bottom-0 right-1/4 h-[320px] w-[420px] rounded-full bg-[#FFBA09]/[0.06] blur-3xl" />
       </div>
 
-      {/* Plain Brand Top Bar */}
-      <header className="sticky top-0 z-20 h-14 bg-[#011F7B]/95 backdrop-blur-md border-b border-white/15" />
+      {/* Brand Top Header */}
+      <header className="sticky top-0 z-20 bg-[#011F7B]/95 backdrop-blur-md text-white border-b border-white/15 px-4 sm:px-6 py-3.5">
+        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4">
+          <Link
+            href="/"
+            className="flex items-center gap-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+          >
+            <span
+              aria-hidden="true"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FFBA09] text-sm font-bold tracking-tight text-[#011F7B] shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.85)]"
+            >
+              II
+            </span>
+            <span className="flex flex-col">
+              <span className="text-sm font-bold tracking-tight text-white leading-tight">
+                AcadIQ
+              </span>
+              <span className="text-[11px] font-mono font-semibold uppercase tracking-[0.08em] text-[#FFBA09]">
+                Institutional Intelligence
+              </span>
+            </span>
+          </Link>
+
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 backdrop-blur-sm px-3.5 py-1 text-xs font-semibold text-white">
+            <ShieldCheck
+              className="h-3.5 w-3.5 text-[#FFBA09]"
+              aria-hidden="true"
+            />
+            Invitation-Only Institutional Access
+          </span>
+        </div>
+      </header>
 
       {/* Main Auth Surface */}
       <main className="relative z-10 flex-1 flex items-center justify-center px-4 sm:px-6 py-12">
-        <div className="w-full max-w-md">
-          <div className="rounded-2xl bg-white/75 backdrop-blur-md border border-white/80 ring-1 ring-[#E2E8F0]/75 shadow-[0_8px_28px_rgba(1,31,123,0.06)] overflow-hidden">
-            {/* Portal Header */}
+        <div className="w-full max-w-md space-y-6">
+          <div className="rounded-2xl bg-white/90 backdrop-blur-md border border-[#E2E8F0] shadow-[0_8px_28px_rgba(1,31,123,0.06)] overflow-hidden">
+            <div
+              className="h-[3px] w-full bg-gradient-to-r from-[#011F7B] via-[#154CB3] to-[#FFBA09]"
+              aria-hidden="true"
+            />
+
+            {/* Card Header */}
             <div className="px-6 sm:px-7 pt-6 pb-5 border-b border-[#E2E8F0]">
-              <h1 className="text-lg font-bold tracking-tight text-[#0F172A]">
-                AcadIQ Institutional Access
-              </h1>
-              <p className="text-xs text-[#64748B] mt-0.5">
-                Sign in with your institutional credentials
-              </p>
+              <div className="flex items-start gap-3">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#154CB3]"
+                >
+                  <Lock className="h-4 w-4" />
+                </span>
+                <div>
+                  <h1 className="text-lg font-bold tracking-tight text-[#0F172A]">
+                    Sign in to AcadIQ
+                  </h1>
+                  <p className="text-xs text-[#64748B] mt-1 leading-relaxed">
+                    Access is by invitation. Your administrator will email you a
+                    temporary password.
+                  </p>
+                </div>
+              </div>
             </div>
 
             <div className="p-6 sm:p-7 space-y-5">
-
-              {errorMessage && (
+              {displayedError && (
                 <div
+                  ref={alertRef}
+                  tabIndex={-1}
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50/90 px-3.5 py-3 text-xs font-medium text-red-700"
+                  aria-live="polite"
+                  className="flex items-start gap-2.5 rounded-xl border border-red-200 border-l-[3px] border-l-red-600 bg-red-50/95 pl-3.5 pr-3 py-3 text-xs font-medium text-red-800 focus:outline-none"
                 >
                   <ShieldAlert
                     className="mt-0.5 h-4 w-4 shrink-0"
                     aria-hidden="true"
                   />
-                  <span>{errorMessage}</span>
+                  <span>{displayedError}</span>
                 </div>
               )}
 
               {statusMessage && (
                 <div
                   role="status"
-                  className="flex items-start gap-2.5 rounded-xl border border-[#154CB3]/25 bg-[#154CB3]/5 px-3.5 py-3 text-xs font-medium text-[#011F7B]"
+                  aria-live="polite"
+                  className="flex items-start gap-2.5 rounded-xl border border-[#E2E8F0] border-l-[3px] border-l-[#154CB3] bg-[#F8FAFC] pl-3.5 pr-3 py-3 text-xs font-medium text-[#011F7B]"
                 >
                   <CheckCircle2
                     className="mt-0.5 h-4 w-4 shrink-0 text-[#154CB3]"
@@ -248,7 +451,7 @@ export function AuthPortalView() {
 
               {!authLoading && activeEmail ? (
                 <div className="space-y-4">
-                  <div className="rounded-xl border border-[#E2E8F0] bg-white/80 backdrop-blur-sm px-4 py-3.5 space-y-1.5 shadow-[0_4px_16px_rgba(1,31,123,0.04)]">
+                  <div className="rounded-xl border border-[#E2E8F0] border-l-[3px] border-l-[#154CB3] bg-[#F8FAFC] pl-4 pr-3.5 py-3.5 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]">
                         Active Institutional Session
@@ -256,18 +459,16 @@ export function AuthPortalView() {
                       {activeMe?.role && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-[#154CB3]/25 bg-[#154CB3]/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-[#011F7B]">
                           <UserCheck className="h-3 w-3" aria-hidden="true" />
-                          {activeMe.role === "admin"
-                            ? "Apex Admin"
-                            : activeMe.role}
+                          {activeMe.is_admin ? "Admin" : activeMe.role}
                         </span>
                       )}
                     </div>
                     <div className="text-sm font-semibold text-[#011F7B] break-all">
                       {activeEmail}
                     </div>
-                    {activeMe?.tenant_name && (
+                    {activeMe?.institution_name && (
                       <div className="text-xs text-[#64748B]">
-                        {activeMe.tenant_name}
+                        {activeMe.institution_name}
                       </div>
                     )}
                   </div>
@@ -277,14 +478,14 @@ export function AuthPortalView() {
                       href="/dashboard"
                       className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.22)] transition-all hover:bg-[#154CB3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
                     >
-                      Continue to Institutional Overview
+                      Continue to Dashboard
                       <ArrowRight
                         className="h-4 w-4 text-[#FFBA09]"
                         aria-hidden="true"
                       />
                     </Link>
 
-                    {activeMe?.role === "admin" && (
+                    {activeMe?.is_admin && (
                       <Link
                         href="/dashboard/admin"
                         className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#154CB3]/30 bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#154CB3] transition-all hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
@@ -292,7 +493,6 @@ export function AuthPortalView() {
                         Open Platform Control Center
                       </Link>
                     )}
-
                     <button
                       type="button"
                       onClick={handleSignOut}
@@ -314,17 +514,18 @@ export function AuthPortalView() {
                       htmlFor="signin-email"
                       className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]"
                     >
-                      Email
+                      Email or Username
                     </label>
                     <input
                       id="signin-email"
-                      type="email"
-                      autoComplete="email"
+                      type="text"
+                      autoComplete="username"
                       required
-                      disabled={signInSubmitting}
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                      disabled={isSubmitting || isLockedOut}
+                      placeholder="iqac.admin@university.edu or iqac_admin"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                     />
                   </div>
 
@@ -335,39 +536,51 @@ export function AuthPortalView() {
                     >
                       Password
                     </label>
-                    <input
-                      id="signin-password"
-                      type="password"
-                      autoComplete="current-password"
-                      required
-                      disabled={signInSubmitting}
-                      value={signInPassword}
-                      onChange={(e) => setSignInPassword(e.target.value)}
-                      className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
-                    />
-                  </div>
-
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={handleForgotPassword}
-                      className="text-xs font-semibold text-[#154CB3] transition-colors hover:text-[#011F7B] hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] rounded cursor-pointer"
-                    >
-                      Forgot Password
-                    </button>
+                    <div className="relative mt-1.5">
+                      <input
+                        id="signin-password"
+                        type={showPassword ? "text" : "password"}
+                        autoComplete="current-password"
+                        required
+                        disabled={isSubmitting || isLockedOut}
+                        placeholder="Enter your password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] pl-3.5 pr-11 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={
+                          showPassword ? "Hide password" : "Show password"
+                        }
+                        aria-pressed={showPassword}
+                        className="absolute inset-y-0 right-1.5 my-auto inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:text-[#011F7B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   <TurnstileWidget
-                    onTokenChange={() => {}}
+                    onTokenChange={setTurnstileToken}
                     resetKey={turnstileResetKey}
                   />
 
                   <button
                     type="submit"
-                    disabled={signInSubmitting}
+                    disabled={isSubmitting || isLockedOut}
                     className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#011F7B] px-4 py-3 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.22)] transition-all hover:bg-[#154CB3] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
                   >
-                    {signInSubmitting ? "Verifying Credentials..." : "Sign In"}
+                    {isSubmitting
+                      ? "Signing in..."
+                      : isLockedOut
+                        ? `Locked (${formatLockoutCountdown(countdownSeconds)})`
+                        : "Sign In"}
                     <ArrowRight
                       className="h-4 w-4 text-[#FFBA09]"
                       aria-hidden="true"

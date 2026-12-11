@@ -28,17 +28,17 @@ const (
 var (
 	// ErrPoolUnavailable indicates the database connection pool has not been initialized.
 	ErrPoolUnavailable = errors.New("database pool is unavailable")
-	// ErrInvalidContextID indicates a missing or malformed tenant/user UUID.
-	ErrInvalidContextID = errors.New("invalid tenant_id or user_id UUID")
+	// ErrInvalidContextID indicates a missing or malformed user UUID.
+	ErrInvalidContextID = errors.New("invalid user_id UUID")
 )
 
-// TxRunner executes a callback inside a tenant- and user-scoped transaction.
+// TxRunner executes a callback inside a user-scoped transaction.
 type TxRunner interface {
-	WithTenantTx(ctx context.Context, tenantID, userID string, fn func(pgx.Tx) error) error
+	WithUserTx(ctx context.Context, userID string, fn func(pgx.Tx) error) error
 }
 
 // PreAuthTxRunner executes a callback inside a bounded transaction without
-// preset tenant/user GUCs (for pre-authentication login resolution and signup).
+// preset user GUCs (for pre-authentication login lookups and gate checks).
 type PreAuthTxRunner interface {
 	WithTx(ctx context.Context, fn func(pgx.Tx) error) error
 }
@@ -60,8 +60,8 @@ func NewPoolRunner(pool *pgxpool.Pool, queryTimeout time.Duration) *PoolRunner {
 	}
 }
 
-// WithTenantTx runs fn inside an RLS-scoped transaction on the underlying pool.
-func (r *PoolRunner) WithTenantTx(ctx context.Context, tenantID, userID string, fn func(pgx.Tx) error) error {
+// WithUserTx runs fn inside an RLS-scoped transaction on the underlying pool.
+func (r *PoolRunner) WithUserTx(ctx context.Context, userID string, fn func(pgx.Tx) error) error {
 	if r == nil || r.pool == nil {
 		return ErrPoolUnavailable
 	}
@@ -70,10 +70,10 @@ func (r *PoolRunner) WithTenantTx(ctx context.Context, tenantID, userID string, 
 		ctx, cancel = context.WithTimeout(ctx, r.queryTimeout)
 		defer cancel()
 	}
-	return WithTenantTx(ctx, r.pool, tenantID, userID, fn)
+	return WithUserTx(ctx, r.pool, userID, fn)
 }
 
-// WithTx runs fn inside a bounded transaction without preset tenant/user GUCs.
+// WithTx runs fn inside a bounded transaction without preset user GUCs.
 func (r *PoolRunner) WithTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	if r == nil || r.pool == nil {
 		return ErrPoolUnavailable
@@ -122,13 +122,13 @@ func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// WithTenantTx opens a transaction, sets transaction-local app.tenant_id and
-// app.user_id GUCs in a single round-trip, executes fn, and commits.
-func WithTenantTx(ctx context.Context, pool *pgxpool.Pool, tenantID, userID string, fn func(pgx.Tx) error) error {
+// WithUserTx opens a transaction, sets transaction-local app.user_id GUC
+// in a single round-trip, executes fn, and commits.
+func WithUserTx(ctx context.Context, pool *pgxpool.Pool, userID string, fn func(pgx.Tx) error) error {
 	if pool == nil {
 		return ErrPoolUnavailable
 	}
-	if !IsValidUUID(tenantID) || !IsValidUUID(userID) {
+	if !IsValidUUID(userID) {
 		return ErrInvalidContextID
 	}
 	if fn == nil {
@@ -151,8 +151,7 @@ func WithTenantTx(ctx context.Context, pool *pgxpool.Pool, tenantID, userID stri
 
 	if _, err := tx.Exec(
 		ctx,
-		"SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)",
-		tenantID,
+		"SELECT set_config('app.user_id', $1, true)",
 		userID,
 	); err != nil {
 		return err
@@ -165,7 +164,7 @@ func WithTenantTx(ctx context.Context, pool *pgxpool.Pool, tenantID, userID stri
 	return tx.Commit(ctx)
 }
 
-// WithTx opens a bounded transaction without preset tenant/user GUCs, executes fn, and commits.
+// WithTx opens a bounded transaction without preset user GUCs, executes fn, and commits.
 func WithTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error {
 	if pool == nil {
 		return ErrPoolUnavailable

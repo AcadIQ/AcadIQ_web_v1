@@ -18,12 +18,10 @@ import (
 type mockOverviewRepo struct {
 	payload Payload
 	err     error
-	gotTID  string
 	gotUID  string
 }
 
-func (m *mockOverviewRepo) GetOverview(_ context.Context, tenantID, userID string) (Payload, error) {
-	m.gotTID = tenantID
+func (m *mockOverviewRepo) GetOverview(_ context.Context, userID string) (Payload, error) {
 	m.gotUID = userID
 	if m.err != nil {
 		return Payload{}, m.err
@@ -151,9 +149,8 @@ func TestPayloadToDTONonNullSlicesAndDerivedStatus(t *testing.T) {
 
 func TestGetOverviewHandler(t *testing.T) {
 	claims := auth.Claims{
-		UserID:   "22222222-2222-2222-2222-222222222222",
-		TenantID: "11111111-1111-1111-1111-111111111111",
-		Role:     "viewer",
+		UserID: "22222222-2222-2222-2222-222222222222",
+		Role:   "viewer",
 	}
 
 	t.Run("401 without claims", func(t *testing.T) {
@@ -193,8 +190,8 @@ func TestGetOverviewHandler(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
-		if repo.gotTID != claims.TenantID || repo.gotUID != claims.UserID {
-			t.Errorf("repo called with tenant=%q user=%q, want %q/%q", repo.gotTID, repo.gotUID, claims.TenantID, claims.UserID)
+		if repo.gotUID != claims.UserID {
+			t.Errorf("repo called with user=%q, want %q", repo.gotUID, claims.UserID)
 		}
 		if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
 			t.Errorf("Content-Type = %q", ct)
@@ -255,4 +252,24 @@ func TestGetOverviewHandler(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestMemoryRepositoryGetOverview(t *testing.T) {
+	repo := NewMemoryRepository("AcadIQ University")
+	got, err := repo.GetOverview(context.Background(), "22222222-2222-2222-2222-222222222222")
+	if err != nil {
+		t.Fatalf("GetOverview failed: %v", err)
+	}
+	if got.InstitutionName != "AcadIQ University" {
+		t.Fatalf("InstitutionName = %q, want AcadIQ University", got.InstitutionName)
+	}
+
+	defaultRepo := NewMemoryRepository("")
+	def, err := defaultRepo.GetOverview(context.Background(), "")
+	if err != nil {
+		t.Fatalf("default GetOverview failed: %v", err)
+	}
+	if def.InstitutionName != DefaultOverview().InstitutionName {
+		t.Fatalf("InstitutionName = %q, want %q", def.InstitutionName, DefaultOverview().InstitutionName)
+	}
 }
