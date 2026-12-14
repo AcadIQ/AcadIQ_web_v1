@@ -5,6 +5,8 @@ import { AccreditationQualityView } from "@/components/dashboard/accreditation/A
 import { EsgSustainabilityView } from "@/components/dashboard/esg/EsgSustainabilityView";
 import { ModuleWorkspaceView } from "@/components/dashboard/ModuleWorkspaceView";
 import { RankingIntelligenceView } from "@/components/dashboard/ranking/RankingIntelligenceView";
+import { ResearchInnovationView } from "@/components/dashboard/research/ResearchInnovationView";
+import { StudentIntelligenceView } from "@/components/dashboard/students/StudentIntelligenceView";
 import { PLATFORMS_MODULES, getModuleBySlug } from "@/data/modulesRegistry";
 
 export function generateStaticParams() {
@@ -51,6 +53,18 @@ const MODULE_VIEW_CONFIG: Record<
     subtitle:
       "Environmental, Social and Governance indicators with SDG mapping, drawn from the same verified data layer",
     renderView: () => <EsgSustainabilityView />,
+  },
+  "research-innovation": {
+    moduleEyebrow: "RESEARCH",
+    subtitle:
+      "Publications, citations, patents, funded projects, consultancy, PhD output and start-ups in one verified feed",
+    renderView: () => <ResearchInnovationView />,
+  },
+  "student-intelligence": {
+    moduleEyebrow: "STUDENTS",
+    subtitle:
+      "Full student lifecycle from admission through placement and alumni, with dropout and performance risk flags",
+    renderView: () => <StudentIntelligenceView />,
   },
 };
 
