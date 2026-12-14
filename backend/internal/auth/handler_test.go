@@ -560,6 +560,26 @@ func TestSupabaseAuthProvisionerHTTP(t *testing.T) {
 			t.Fatalf("expected ErrAuthProvisionUpstream on 500, got %v", err)
 		}
 	})
+
+	t.Run("sb_secret_ keys omit Authorization Bearer and send apikey only", func(t *testing.T) {
+		const fakeSecretKey = "sb_secret_fake_test_key_0000"
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("apikey") != fakeSecretKey {
+				t.Fatalf("expected apikey %q, got %q", fakeSecretKey, r.Header.Get("apikey"))
+			}
+			if gotAuth := r.Header.Get("Authorization"); gotAuth != "" {
+				t.Fatalf("expected empty Authorization header for sb_secret_ key, got %q", gotAuth)
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"` + testUserID + `"}`))
+		}))
+		defer srv.Close()
+
+		p := NewSupabaseAuthProvisioner(srv.URL, fakeSecretKey, "sb_publishable_fake_0000", srv.Client())
+		if err := p.UpdateUserPassword(context.Background(), testUserID, "Fake-New-Pass-9876"); err != nil {
+			t.Fatalf("UpdateUserPassword with sb_secret_ failed: %v", err)
+		}
+	})
 }
 
 func TestLoginHandler(t *testing.T) {

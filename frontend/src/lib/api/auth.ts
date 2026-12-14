@@ -10,7 +10,6 @@ export interface AuthMeResponse {
   email: string;
   role: AppRole;
   is_admin: boolean;
-  is_apex_admin?: boolean;
   active: boolean;
   must_change_password: boolean;
   temp_password_expires_at?: string | null;

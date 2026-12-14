@@ -105,7 +105,6 @@ func (s *e2eStore) BootstrapFirstAdmin(_ context.Context, userID, fullName, emai
 		return nil
 	}
 
-	pwChangedAt := now
 	s.users[userID] = &users.UserRecord{
 		ID:                 userID,
 		FullName:           strings.TrimSpace(fullName),
@@ -113,12 +112,10 @@ func (s *e2eStore) BootstrapFirstAdmin(_ context.Context, userID, fullName, emai
 		Email:              strings.ToLower(strings.TrimSpace(email)),
 		Role:               "admin",
 		IsAdmin:            true,
-		IsApexAdmin:        true,
 		Active:             true,
 		MustChangePassword: false,
 		InviteStatus:       "accepted",
 		InviteSeq:          0,
-		PasswordChangedAt:  &pwChangedAt,
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
@@ -271,7 +268,6 @@ func (s *e2eStore) CompletePasswordChange(_ context.Context, userID string) erro
 	now := s.now()
 	u.MustChangePassword = false
 	u.TempPasswordExpiresAt = nil
-	u.PasswordChangedAt = &now
 	u.InviteStatus = "accepted"
 	u.UpdatedAt = now
 	s.auditLog = append(s.auditLog, memAuditEntry{
@@ -337,7 +333,6 @@ func (s *e2eStore) CreateUser(_ context.Context, actorID string, input users.Cre
 		Email:                 input.Email,
 		Role:                  input.Role,
 		IsAdmin:               input.Role == "admin",
-		IsApexAdmin:           false,
 		Active:                true,
 		MustChangePassword:    true,
 		TempPasswordExpiresAt: &exp,
@@ -494,7 +489,6 @@ func (s *e2eStore) GetMe(_ context.Context, userID string) (admin.MeResponse, er
 		Email:                 u.Email,
 		Role:                  u.Role,
 		IsAdmin:               u.IsAdmin,
-		IsApexAdmin:           u.IsApexAdmin,
 		Active:                u.Active,
 		MustChangePassword:    u.MustChangePassword,
 		TempPasswordExpiresAt: u.TempPasswordExpiresAt,
@@ -576,10 +570,6 @@ func cloneUser(u users.UserRecord) users.UserRecord {
 	if u.TempPasswordExpiresAt != nil {
 		v := *u.TempPasswordExpiresAt
 		c.TempPasswordExpiresAt = &v
-	}
-	if u.PasswordChangedAt != nil {
-		v := *u.PasswordChangedAt
-		c.PasswordChangedAt = &v
 	}
 	if u.LastLoginAt != nil {
 		v := *u.LastLoginAt
@@ -1232,7 +1222,7 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	if err := json.Unmarshal(raw, &meResp); err != nil {
 		t.Fatalf("Step 2 unmarshal /auth/me: %v", err)
 	}
-	if meResp.InstitutionName != testInstitutionName || !meResp.IsApexAdmin || len(meResp.Permissions) == 0 {
+	if meResp.InstitutionName != testInstitutionName || !meResp.IsAdmin || len(meResp.Permissions) == 0 {
 		t.Fatalf("Step 2 unexpected /auth/me response: %+v", meResp)
 	}
 

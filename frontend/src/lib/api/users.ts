@@ -11,13 +11,11 @@ export interface AdminUserRecord {
   email: string;
   role: AppRole;
   is_admin: boolean;
-  is_apex_admin: boolean;
   active: boolean;
   must_change_password: boolean;
   temp_password_expires_at: string | null;
   invite_status: InviteStatus;
   invite_seq: number;
-  password_changed_at: string | null;
   last_login_at: string | null;
   created_at: string;
   updated_at: string;

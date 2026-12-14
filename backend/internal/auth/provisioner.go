@@ -476,7 +476,11 @@ func (p *SupabaseAuthProvisioner) setServiceHeaders(req *http.Request, hasJSONBo
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+p.serviceRoleKey)
+	// Modern Supabase `sb_secret_...` keys are opaque non-JWT keys and must be sent
+	// via `apikey` only; legacy JWT `service_role` keys also use `Authorization: Bearer`.
+	if !strings.HasPrefix(p.serviceRoleKey, "sb_") {
+		req.Header.Set("Authorization", "Bearer "+p.serviceRoleKey)
+	}
 	req.Header.Set("apikey", p.serviceRoleKey)
 }
 

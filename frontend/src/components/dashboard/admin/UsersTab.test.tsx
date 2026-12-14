@@ -24,13 +24,11 @@ function makeUser(
     email: "priya@university.edu",
     role: "admin",
     is_admin: true,
-    is_apex_admin: true,
     active: true,
     must_change_password: false,
     temp_password_expires_at: null,
     invite_status: "accepted",
     invite_seq: 1,
-    password_changed_at: "2026-12-01T10:00:00Z",
     last_login_at: "2026-12-10T09:00:00Z",
     created_at: "2026-12-01T08:00:00Z",
     updated_at: "2026-12-10T09:00:00Z",
@@ -66,7 +64,6 @@ describe("UsersTab", () => {
       email: "ravi@university.edu",
       role: "viewer",
       is_admin: false,
-      is_apex_admin: false,
       active: true,
       must_change_password: true,
       invite_status: "sent",
@@ -79,7 +76,6 @@ describe("UsersTab", () => {
       email: "meera@university.edu",
       role: "reviewer",
       is_admin: false,
-      is_apex_admin: false,
       active: false,
       must_change_password: false,
       invite_status: "accepted",
@@ -110,7 +106,12 @@ describe("UsersTab", () => {
     });
 
     expect(screen.getByText("Ravi Kumar")).toBeInTheDocument();
-    expect(screen.getByText("Apex Admin")).toBeInTheDocument();
+    expect(
+      within(screen.getByText("Dr. Priya Nair").closest("tr")!).getByText(
+        "Admin",
+        { selector: "span" },
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText("Accepted")).toBeInTheDocument();
     expect(screen.getByText("Sent")).toBeInTheDocument();
     expect(screen.getByText("Never")).toBeInTheDocument();
@@ -237,7 +238,6 @@ describe("UsersTab", () => {
       username: "alice.doe",
       role: "reviewer",
       is_admin: false,
-      is_apex_admin: false,
       must_change_password: true,
       invite_status: "sent",
     });
@@ -276,7 +276,6 @@ describe("UsersTab", () => {
       username: "kiran.rao",
       role: "viewer",
       is_admin: false,
-      is_apex_admin: false,
       must_change_password: true,
       invite_status: "failed",
     });
@@ -349,7 +348,6 @@ describe("UsersTab", () => {
       username: "admin2",
       role: "admin",
       is_admin: true,
-      is_apex_admin: false,
       active: true,
       invite_status: "accepted",
     });
@@ -360,7 +358,6 @@ describe("UsersTab", () => {
       username: "viewer2",
       role: "viewer",
       is_admin: false,
-      is_apex_admin: false,
       active: true,
       invite_status: "accepted",
     });
@@ -448,7 +445,6 @@ describe("UsersTab", () => {
       email: "admin@university.edu",
       role: "admin",
       is_admin: true,
-      is_apex_admin: false,
       active: true,
       invite_status: "accepted",
     });
@@ -458,7 +454,6 @@ describe("UsersTab", () => {
       email: "viewer@university.edu",
       role: "viewer",
       is_admin: false,
-      is_apex_admin: false,
       active: true,
       invite_status: "accepted",
     });

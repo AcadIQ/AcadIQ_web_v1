@@ -241,7 +241,6 @@ func TestGetMeHandler(t *testing.T) {
 			Email:              "alice@christuniversity.in",
 			Role:               "admin",
 			IsAdmin:            true,
-			IsApexAdmin:        true,
 			Active:             true,
 			MustChangePassword: false,
 			Permissions: []PermissionDTO{
@@ -271,7 +270,6 @@ func TestGetMeHandler(t *testing.T) {
 			"email",
 			"role",
 			"is_admin",
-			"is_apex_admin",
 			"active",
 			"must_change_password",
 			"permissions",
@@ -287,7 +285,7 @@ func TestGetMeHandler(t *testing.T) {
 			t.Fatalf("unmarshal into MeResponse failed: %v", err)
 		}
 		if got.UserID != want.UserID || got.InstitutionName != want.InstitutionName || len(got.Permissions) != 2 ||
-			got.Username == nil || *got.Username != username || !got.IsApexAdmin {
+			got.Username == nil || *got.Username != username || !got.IsAdmin {
 			t.Errorf("decoded MeResponse mismatch: got=%+v want=%+v", got, want)
 		}
 	})

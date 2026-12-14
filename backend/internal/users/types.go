@@ -54,13 +54,11 @@ type UserRecord struct {
 	Email                 string     `json:"email"`
 	Role                  string     `json:"role"`
 	IsAdmin               bool       `json:"is_admin"`
-	IsApexAdmin           bool       `json:"is_apex_admin"`
 	Active                bool       `json:"active"`
 	MustChangePassword    bool       `json:"must_change_password"`
 	TempPasswordExpiresAt *time.Time `json:"temp_password_expires_at"`
 	InviteStatus          string     `json:"invite_status"`
 	InviteSeq             int        `json:"invite_seq"`
-	PasswordChangedAt     *time.Time `json:"password_changed_at"`
 	LastLoginAt           *time.Time `json:"last_login_at"`
 	CreatedAt             time.Time  `json:"created_at"`
 	UpdatedAt             time.Time  `json:"updated_at"`

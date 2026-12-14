@@ -61,8 +61,6 @@ func (r *PGRepository) GetMe(ctx context.Context, userID string) (MeResponse, er
 				username,
 				email,
 				role::text,
-				is_admin,
-				is_apex_admin,
 				active,
 				must_change_password,
 				temp_password_expires_at
@@ -75,12 +73,11 @@ func (r *PGRepository) GetMe(ctx context.Context, userID string) (MeResponse, er
 			&out.Username,
 			&out.Email,
 			&out.Role,
-			&out.IsAdmin,
-			&out.IsApexAdmin,
 			&out.Active,
 			&out.MustChangePassword,
 			&out.TempPasswordExpiresAt,
 		)
+		out.IsAdmin = out.Role == "admin"
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrAccountInactive

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { InstitutionalOverviewView } from "@/components/dashboard/overview/InstitutionalOverviewView";
-import { getInstitutionalOverview } from "@/lib/api/overview";
+import { OVERVIEW_MOCK_DATA } from "@/data/overviewMock";
 
 export const metadata: Metadata = {
   title: "Module 01 · Institutional Overview | AcadIQ",
@@ -9,8 +9,8 @@ export const metadata: Metadata = {
     "Executive command centre — overall performance, readiness & compliance scorecards across every reporting framework.",
 };
 
-export default async function InstitutionalOverviewPage() {
-  const overview = await getInstitutionalOverview();
+export default function InstitutionalOverviewPage() {
+  const overview = OVERVIEW_MOCK_DATA;
 
   return (
     <DashboardShell

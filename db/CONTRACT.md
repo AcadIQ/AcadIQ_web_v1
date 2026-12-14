@@ -49,34 +49,28 @@ Single-university admin-provisioned user accounts 1:1 with `auth.users(id)`.
 | `username` | `text` | `NULL` | Optional handle matching `^[a-z0-9_.-]{3,32}$` |
 | `email` | `text` | `NOT NULL` | Case-insensitively unique email |
 | `role` | `public.app_role` | `NOT NULL DEFAULT 'viewer'` | Primary role |
-| `is_admin` | `boolean` | `GENERATED ALWAYS AS (role = 'admin') STORED` | Derived admin flag |
-| `is_apex_admin` | `boolean` | `NOT NULL DEFAULT false` | True for at most one active `'admin'` |
 | `active` | `boolean` | `NOT NULL DEFAULT true` | Account active flag |
 | `must_change_password` | `boolean` | `NOT NULL DEFAULT true` | Onboarding password-change gate flag |
 | `temp_password_expires_at` | `timestamptz` | `NULL` | Temporary password expiration timestamp |
 | `invite_status` | `text` | `NOT NULL DEFAULT 'pending'` | `'pending'`, `'sent'`, `'failed'`, `'accepted'` |
 | `invite_seq` | `integer` | `NOT NULL DEFAULT 0` | Monotonic invite/resend sequence counter |
-| `password_changed_at` | `timestamptz` | `NULL` | Timestamp of last user password change |
 | `last_login_at` | `timestamptz` | `NULL` | Timestamp of last successful login |
-| `created_by` | `uuid` | `NULL` | FK -> `public.users(id) ON DELETE SET NULL` |
 | `created_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Creation timestamp |
 | `updated_at` | `timestamptz` | `NOT NULL DEFAULT now()` | Maintained by `trg_users_set_updated_at` |
 
 - **Constraints:**
   - `CONSTRAINT users_pkey PRIMARY KEY (id)`
   - `CONSTRAINT users_id_auth_users_fk FOREIGN KEY (id) REFERENCES auth.users(id) ON DELETE CASCADE`
-  - `CONSTRAINT users_created_by_fk FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL`
   - `CONSTRAINT users_full_name_len_chk CHECK (length(btrim(full_name)) BETWEEN 2 AND 120)`
   - `CONSTRAINT users_username_format_chk CHECK (username IS NULL OR username ~ '^[a-z0-9_.-]{3,32}$')`
   - `CONSTRAINT users_email_nonempty_chk CHECK (length(btrim(email)) > 0)`
-  - `CONSTRAINT users_apex_admin_role_chk CHECK (NOT is_apex_admin OR role = 'admin')`
   - `CONSTRAINT users_invite_status_chk CHECK (invite_status IN ('pending', 'sent', 'failed', 'accepted'))`
 - **Indexes:**
   - `users_lower_email_uniq` — `CREATE UNIQUE INDEX IF NOT EXISTS users_lower_email_uniq ON public.users (lower(email));`
   - `users_lower_username_uniq` — `CREATE UNIQUE INDEX IF NOT EXISTS users_lower_username_uniq ON public.users (lower(username)) WHERE username IS NOT NULL;`
-  - `users_single_apex_admin_uniq` — `CREATE UNIQUE INDEX IF NOT EXISTS users_single_apex_admin_uniq ON public.users ((true)) WHERE is_apex_admin = true AND active = true;`
   - `users_role_active_idx` ON `public.users (role, active)`
-  - `users_created_at_idx` ON `public.users (created_at DESC)`
+  - `users_active_admins_idx` ON `public.users (id) WHERE role = 'admin' AND active = true`
+  - `users_created_at_id_idx` ON `public.users (created_at DESC, id DESC)`
 
 ---
 
@@ -98,8 +92,9 @@ Append-only for `ssdf_app` (`SELECT`, `INSERT` only). `user_id` is nullable for 
   - `CONSTRAINT login_events_user_id_fk FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE SET NULL`
   - `CONSTRAINT login_events_email_nonempty_chk CHECK (length(btrim(email)) > 0)`
 - **Indexes:**
-  - `login_events_email_at_idx` ON `public.login_events (lower(email), at DESC)`
-  - `login_events_ip_at_idx` ON `public.login_events (ip, at DESC)`
+  - `login_events_failures_email_at_idx` ON `public.login_events (lower(email), at DESC) WHERE result IN ('failure', 'disabled')`
+  - `login_events_failures_ip_at_idx` ON `public.login_events (ip, at DESC) WHERE ip IS NOT NULL AND result IN ('failure', 'disabled')`
+  - `login_events_user_id_idx` ON `public.login_events (user_id) WHERE user_id IS NOT NULL`
   - `login_events_at_idx` ON `public.login_events (at DESC)`
 
 ---
@@ -173,7 +168,7 @@ Append-only for `ssdf_app` (`SELECT`, `INSERT` only; no `UPDATE` or `DELETE` gra
   - `app.record_login_event`: appends a row to `public.login_events`.
   - `app.touch_last_login`: sets `last_login_at = now()` on `public.users`.
   - `app.get_gate_state`: always returns 1 row (`user_exists`, `active`, `must_change_password`, `temp_expired`).
-  - `app.bootstrap_first_admin`: creates active admin (`is_apex_admin = true`, `must_change_password = false`, `invite_status = 'accepted'`); idempotent if same `p_user` is already active admin; raises `SQLSTATE 'P0409'` if a different active admin already exists.
+  - `app.bootstrap_first_admin`: creates active admin (`role = 'admin'`, `must_change_password = false`, `invite_status = 'accepted'`); idempotent if same `p_user` is already active admin; raises `SQLSTATE 'P0409'` if a different active admin already exists.
 - **Custom Access Token Hook (`public.custom_access_token_hook(event jsonb)`):**
   - Reads `public.users`; returns `{"error": {"http_code": 403, "message": "Account is not active"}}` on missing/inactive user; writes `claims.app_metadata.role` from DB.
 
@@ -197,7 +192,7 @@ Append-only for `ssdf_app` (`SELECT`, `INSERT` only; no `UPDATE` or `DELETE` gra
 2. **`ssdf_app`:**
    - `GRANT USAGE ON SCHEMA public, app TO ssdf_app;`
    - `GRANT SELECT, INSERT ON public.users TO ssdf_app;`
-   - `GRANT UPDATE (full_name, username, role, active, must_change_password, temp_password_expires_at, invite_status, invite_seq, password_changed_at, last_login_at, updated_at) ON public.users TO ssdf_app;` (NO `DELETE`.)
+   - `GRANT UPDATE (full_name, username, role, active, must_change_password, temp_password_expires_at, invite_status, invite_seq, last_login_at, updated_at) ON public.users TO ssdf_app;` (NO `DELETE`.)
    - `GRANT SELECT, INSERT ON public.login_events, public.audit_log TO ssdf_app;`
    - `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ssdf_app;`
    - `GRANT EXECUTE` on `app.current_user_id()`, `app.current_is_admin()`, `app.resolve_login_email(text)`, `app.lookup_login_account(text)`, `app.count_recent_login_failures(text, interval)`, `app.count_recent_login_failures_ip(inet, interval)`, `app.record_login_event(uuid, text, inet, public.login_result)`, `app.touch_last_login(uuid)`, `app.get_gate_state(uuid)`, `app.bootstrap_first_admin(uuid, text, text, text)` to `ssdf_app`.

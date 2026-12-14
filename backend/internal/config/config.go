@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bufio"
 	"fmt"
 	"net"
 	"os"
@@ -50,9 +51,70 @@ type Config struct {
 	DBQueryTimeout         time.Duration
 }
 
-// Load reads configuration from process environment variables.
+// Load reads configuration from process environment variables, falling back to a local
+// `.env` file when present (process environment variables always take precedence).
 func Load() (Config, error) {
-	return LoadFrom(os.LookupEnv)
+	fileEnv := loadDotEnvFiles(".env", "backend/.env")
+	return LoadFrom(func(key string) (string, bool) {
+		if v, ok := os.LookupEnv(key); ok {
+			return v, true
+		}
+		v, ok := fileEnv[key]
+		return v, ok
+	})
+}
+
+func loadDotEnvFiles(paths ...string) map[string]string {
+	merged := make(map[string]string)
+	for _, p := range paths {
+		parsed, err := parseDotEnvFile(p)
+		if err != nil {
+			continue
+		}
+		for k, v := range parsed {
+			if _, exists := merged[k]; !exists {
+				merged[k] = v
+			}
+		}
+	}
+	return merged
+}
+
+func parseDotEnvFile(path string) (map[string]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	values := make(map[string]string)
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "export ") {
+			line = strings.TrimSpace(strings.TrimPrefix(line, "export "))
+		}
+		eqIdx := strings.IndexByte(line, '=')
+		if eqIdx <= 0 {
+			continue
+		}
+		key := strings.TrimSpace(line[:eqIdx])
+		if key == "" {
+			continue
+		}
+		val := strings.TrimSpace(line[eqIdx+1:])
+		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
+			val = val[1 : len(val)-1]
+		}
+		values[key] = val
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return values, nil
 }
 
 // LoadFrom reads and validates configuration using the supplied lookup function.
