@@ -4,8 +4,10 @@ import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { AccreditationQualityView } from "@/components/dashboard/accreditation/AccreditationQualityView";
 import { CurriculumIntelligenceView } from "@/components/dashboard/curriculum/CurriculumIntelligenceView";
 import { EsgSustainabilityView } from "@/components/dashboard/esg/EsgSustainabilityView";
+import { ExaminationQualityView } from "@/components/dashboard/examination/ExaminationQualityView";
 import { FacultyIntelligenceView } from "@/components/dashboard/faculty/FacultyIntelligenceView";
 import { ModuleWorkspaceView } from "@/components/dashboard/ModuleWorkspaceView";
+import { PlacementEmployabilityView } from "@/components/dashboard/placement/PlacementEmployabilityView";
 import { RankingIntelligenceView } from "@/components/dashboard/ranking/RankingIntelligenceView";
 import { ResearchInnovationView } from "@/components/dashboard/research/ResearchInnovationView";
 import { StudentIntelligenceView } from "@/components/dashboard/students/StudentIntelligenceView";
@@ -36,7 +38,12 @@ export async function generateMetadata({
 
 const MODULE_VIEW_CONFIG: Record<
   string,
-  { moduleEyebrow: string; subtitle: string; renderView: () => React.ReactNode }
+  {
+    moduleEyebrow: string;
+    title?: string;
+    subtitle: string;
+    renderView: () => React.ReactNode;
+  }
 > = {
   "accreditation-quality": {
     moduleEyebrow: "ACCREDITATION",
@@ -80,6 +87,19 @@ const MODULE_VIEW_CONFIG: Record<
       "Course–outcome–assessment mapping alongside industry-relevance and skill-gap analysis",
     renderView: () => <CurriculumIntelligenceView />,
   },
+  "examination-quality": {
+    moduleEyebrow: "EXAMINATION",
+    title: "Examination & Academic Quality",
+    subtitle:
+      "Result trends, CO/PO attainment, and anomaly flags for unusual score patterns",
+    renderView: () => <ExaminationQualityView />,
+  },
+  "placement-employability": {
+    moduleEyebrow: "PLACEMENT",
+    subtitle:
+      "Placement KPIs and skill-gap analysis measured against current industry requirements",
+    renderView: () => <PlacementEmployabilityView />,
+  },
 };
 
 export default async function ModulePreviewPage({
@@ -96,13 +116,14 @@ export default async function ModulePreviewPage({
 
   const config = MODULE_VIEW_CONFIG[mod.slug];
   const moduleEyebrow = config ? config.moduleEyebrow : mod.eyebrow;
+  const title = config?.title ?? mod.title;
   const subtitle = config ? config.subtitle : mod.subtitle;
 
   return (
     <DashboardShell
       activeModuleId={mod.id}
       moduleEyebrow={moduleEyebrow}
-      title={mod.title}
+      title={title}
       subtitle={subtitle}
     >
       {config ? config.renderView() : <ModuleWorkspaceView moduleEntry={mod} />}
