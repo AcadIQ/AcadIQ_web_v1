@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -249,5 +251,61 @@ func TestLoadFromInvalidDBQueryTimeout(t *testing.T) {
 				t.Fatalf("expected invalid DB_QUERY_TIMEOUT error for %q, got %v", raw, err)
 			}
 		})
+	}
+}
+
+func TestParseDotEnvFileAndProcessEnvPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	envPath := filepath.Join(dir, ".env")
+	content := strings.Join([]string{
+		"# comment line",
+		"ENV=development",
+		`SUPABASE_URL="https://fake-example.supabase.co"`,
+		"export SUPABASE_ANON_KEY='sb_publishable_fake_0000'",
+		"PORT=9090",
+	}, "\n")
+	if err := os.WriteFile(envPath, []byte(content), 0o600); err != nil {
+		t.Fatalf("write temp .env: %v", err)
+	}
+
+	parsed, err := parseDotEnvFile(envPath)
+	if err != nil {
+		t.Fatalf("parseDotEnvFile: %v", err)
+	}
+	if parsed["SUPABASE_URL"] != "https://fake-example.supabase.co" {
+		t.Errorf("SUPABASE_URL = %q", parsed["SUPABASE_URL"])
+	}
+	if parsed["SUPABASE_ANON_KEY"] != "sb_publishable_fake_0000" {
+		t.Errorf("SUPABASE_ANON_KEY = %q", parsed["SUPABASE_ANON_KEY"])
+	}
+
+	origPort, hadPort := os.LookupEnv("PORT")
+	t.Cleanup(func() {
+		if hadPort {
+			_ = os.Setenv("PORT", origPort)
+		} else {
+			_ = os.Unsetenv("PORT")
+		}
+	})
+	_ = os.Setenv("PORT", "8181")
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatalf("Chdir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Port != "8181" {
+		t.Errorf("Port = %q, want process env 8181 to override .env 9090", cfg.Port)
+	}
+	if cfg.SupabaseURL != "https://fake-example.supabase.co" {
+		t.Errorf("SupabaseURL = %q, want .env fallback value", cfg.SupabaseURL)
 	}
 }

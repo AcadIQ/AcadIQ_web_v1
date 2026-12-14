@@ -70,26 +70,14 @@ BEGIN
     -- Seed remaining users as ssdf_app (acting as admin_a)
     PERFORM set_config('app.user_id', v_admin_a::text, true);
 
-    INSERT INTO public.users (id, full_name, username, email, role, active, must_change_password, temp_password_expires_at, invite_status, invite_seq, created_by)
+    INSERT INTO public.users (id, full_name, username, email, role, active, must_change_password, temp_password_expires_at, invite_status, invite_seq)
     VALUES
-        (v_owner_a,         'Owner User',     'owner.user',     'owner@acadiq.edu',     'owner',    true,  false, NULL, 'accepted', 1, v_admin_a),
-        (v_reviewer_a,      'Reviewer User',  'reviewer.user',  'reviewer@acadiq.edu',  'reviewer', true,  false, NULL, 'accepted', 1, v_admin_a),
-        (v_viewer_a,        'Viewer User',    'viewer.user',    'viewer@acadiq.edu',    'viewer',   true,  false, NULL, 'accepted', 1, v_admin_a),
-        (v_inactive_a,      'Inactive User',  'inactive.user',  'inactive@acadiq.edu',  'viewer',   false, false, NULL, 'accepted', 1, v_admin_a),
-        (v_pending_unexp_a, 'Unexpired User', 'unexpired.user', 'unexpired@acadiq.edu', 'viewer',   true,  true,  now() + interval '1 hour', 'sent', 1, v_admin_a),
-        (v_pending_exp_a,   'Expired User',   'expired.user',   'expired@acadiq.edu',   'viewer',   true,  true,  now() - interval '1 minute', 'sent', 1, v_admin_a);
-
-    -- Verify single active apex admin partial unique index
-    v_caught := false;
-    BEGIN
-        INSERT INTO public.users (id, full_name, username, email, role, is_apex_admin, active, created_by)
-        VALUES (v_admin_a2, 'Second Apex', 'admin2', 'admin2@acadiq.edu', 'admin', true, true, v_admin_a);
-    EXCEPTION WHEN SQLSTATE '23505' THEN
-        v_caught := true;
-    END;
-    IF NOT v_caught THEN
-        RAISE EXCEPTION 'Expected 23505 from users_single_apex_admin_uniq on second active apex admin';
-    END IF;
+        (v_owner_a,         'Owner User',     'owner.user',     'owner@acadiq.edu',     'owner',    true,  false, NULL, 'accepted', 1),
+        (v_reviewer_a,      'Reviewer User',  'reviewer.user',  'reviewer@acadiq.edu',  'reviewer', true,  false, NULL, 'accepted', 1),
+        (v_viewer_a,        'Viewer User',    'viewer.user',    'viewer@acadiq.edu',    'viewer',   true,  false, NULL, 'accepted', 1),
+        (v_inactive_a,      'Inactive User',  'inactive.user',  'inactive@acadiq.edu',  'viewer',   false, false, NULL, 'accepted', 1),
+        (v_pending_unexp_a, 'Unexpired User', 'unexpired.user', 'unexpired@acadiq.edu', 'viewer',   true,  true,  now() + interval '1 hour', 'sent', 1),
+        (v_pending_exp_a,   'Expired User',   'expired.user',   'expired@acadiq.edu',   'viewer',   true,  true,  now() - interval '1 minute', 'sent', 1);
 
     PERFORM app.record_login_event(v_admin_a, 'admin@acadiq.edu', '198.51.100.10'::inet, 'success');
 
@@ -219,18 +207,6 @@ BEGIN
 
     v_caught := false;
     BEGIN
-        UPDATE public.users SET is_apex_admin = true WHERE id = v_viewer_a;
-    EXCEPTION WHEN SQLSTATE '42501' THEN v_caught := true; END;
-    IF NOT v_caught THEN RAISE EXCEPTION 'Expected 42501 updating users.is_apex_admin'; END IF;
-
-    v_caught := false;
-    BEGIN
-        UPDATE public.users SET created_by = v_viewer_a WHERE id = v_viewer_a;
-    EXCEPTION WHEN SQLSTATE '42501' THEN v_caught := true; END;
-    IF NOT v_caught THEN RAISE EXCEPTION 'Expected 42501 updating users.created_by'; END IF;
-
-    v_caught := false;
-    BEGIN
         UPDATE public.users SET created_at = now() - interval '10 days' WHERE id = v_viewer_a;
     EXCEPTION WHEN SQLSTATE '42501' THEN v_caught := true; END;
     IF NOT v_caught THEN RAISE EXCEPTION 'Expected 42501 updating users.created_at'; END IF;
@@ -277,7 +253,6 @@ BEGIN
            temp_password_expires_at = now() + interval '24 hours',
            invite_status            = 'sent',
            invite_seq               = 2,
-           password_changed_at      = now(),
            last_login_at            = now(),
            updated_at               = now()
      WHERE id = v_viewer_a;
@@ -600,8 +575,8 @@ BEGIN
     PERFORM set_config('app.user_id', v_admin_a::text, true);
 
     -- user.created
-    INSERT INTO public.users (id, full_name, email, role, created_by)
-    VALUES (v_audit_u, 'Audit Target', 'audit.u@acadiq.edu', 'viewer', v_admin_a);
+    INSERT INTO public.users (id, full_name, email, role)
+    VALUES (v_audit_u, 'Audit Target', 'audit.u@acadiq.edu', 'viewer');
 
     -- user.updated (non-role, non-active)
     UPDATE public.users SET full_name = 'Audit Target 2' WHERE id = v_audit_u;

@@ -257,7 +257,6 @@ describe("AdminControlCenterView", () => {
       email: "owner@university.edu",
       role: "owner" as const,
       is_admin: false,
-      is_apex_admin: false,
       active: true,
       must_change_password: false,
       temp_password_expires_at: null,

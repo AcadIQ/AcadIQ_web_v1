@@ -14,7 +14,7 @@ This migration establishes the single-university **3-table, 2-enum** Auth & Secu
 ### Schema Layout (3 Tables, 2 Enums)
 - **`public` (3 tables, 2 enums, 1 auth hook):**
   - **Tables (3):** `users`, `login_events`, `audit_log`.
-    - `public.users` stores admin-provisioned single-university accounts 1:1 with `auth.users(id)`, including `must_change_password`, `temp_password_expires_at`, `invite_status` (`pending` | `sent` | `failed` | `accepted`), `invite_seq`, `password_changed_at`, `last_login_at`, `is_admin` (generated), and `is_apex_admin`.
+    - `public.users` stores admin-provisioned single-university accounts 1:1 with `auth.users(id)`, including `must_change_password`, `temp_password_expires_at`, `invite_status` (`pending` | `sent` | `failed` | `accepted`), `invite_seq`, and `last_login_at`.
     - `public.login_events` records append-only authentication outcomes (`success`, `failure`, `locked`, `disabled`) for lockout and audit checks.
     - `public.audit_log` records append-only user lifecycle and security mutations with an unspoofable server timestamp.
   - **Enums (2):** `app_role` (`admin`, `owner`, `reviewer`, `viewer`, `guest`), `login_result` (`success`, `failure`, `locked`, `disabled`).
@@ -27,13 +27,12 @@ This migration establishes the single-university **3-table, 2-enum** Auth & Secu
 
 ### Key Invariants & Triggers
 - **Idempotent, upgrade-safe SQL-Editor DDL**: Zero `psql` meta-commands (`\c`, `\i`, `\dt`, etc.); safe to paste directly into the Supabase SQL Editor. Top-of-script `v_do_reset boolean := true;` cleanly drops old/legacy tables, functions, and enums before recreating the 3-table, 2-enum contract.
-- **Single Active Apex Admin**: `public.users` enforces `CHECK (NOT is_apex_admin OR role = 'admin')` and partial unique index `users_single_apex_admin_uniq` on `((true)) WHERE is_apex_admin = true AND active = true`.
 - **Last-Active-Admin Guard (`trg_users_guard_last_admin`)**: `BEFORE UPDATE OR DELETE ON public.users` runs `app.guard_last_active_admin()` under `pg_advisory_xact_lock` + `FOR UPDATE` row locking and raises `SQLSTATE 'P0409'` (mapped to HTTP `409 conflict`) if removing, demoting, or deactivating the last active `'admin'`.
 - **Immutable Audit Trail**:
   - `trg_users_audit_changes` (`AFTER INSERT OR UPDATE OR DELETE ON public.users`) automatically emits `user.created`, `user.updated`, `user.role_changed`, `user.active_changed`, and `user.deleted` into `public.audit_log`.
   - `trg_audit_log_enforce_timestamp` (`BEFORE INSERT ON public.audit_log`) unconditionally sets `NEW.at := now()`.
   - `trg_users_set_updated_at` maintains `public.users.updated_at`.
-- **Bootstrap Helper (`app.bootstrap_first_admin`)**: Provisions the initial active apex admin (`is_apex_admin = true`, `must_change_password = false`, `invite_status = 'accepted'`). Idempotent for the same `p_user` UUID; raises `SQLSTATE 'P0409'` if a different active admin already exists.
+- **Bootstrap Helper (`app.bootstrap_first_admin`)**: Provisions the initial active admin (`role = 'admin'`, `must_change_password = false`, `invite_status = 'accepted'`). Idempotent for the same `p_user` UUID; raises `SQLSTATE 'P0409'` if a different active admin already exists.
 
 ---
 
@@ -41,7 +40,7 @@ This migration establishes the single-university **3-table, 2-enum** Auth & Secu
 
 | Role | Attributes | Allowed Access | Explicitly Forbidden |
 | :--- | :--- | :--- | :--- |
-| **`ssdf_app`** | `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS` | Go backend runtime role. `SELECT, INSERT` and column-level `UPDATE` (`full_name, username, role, active, must_change_password, temp_password_expires_at, invite_status, invite_seq, password_changed_at, last_login_at, updated_at`) on `public.users`; `SELECT, INSERT` (append-only) on `public.login_events`, `public.audit_log`; `EXECUTE` on the 10 granted `app.*` functions. | **Never** owns tables/schemas/functions. Cannot bypass RLS (`NOBYPASSRLS`). **No `DELETE` on `public.users`**; cannot mutate `users.id`, `users.email`, `users.is_apex_admin`, `users.created_by`, or `users.created_at`. Cannot `UPDATE`/`DELETE` `audit_log` or `login_events`, cannot insert `users` unless `app.current_is_admin()` is true, cannot read `auth.users` or call `public.custom_access_token_hook(jsonb)`. |
+| **`ssdf_app`** | `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS` | Go backend runtime role. `SELECT, INSERT` and column-level `UPDATE` (`full_name, username, role, active, must_change_password, temp_password_expires_at, invite_status, invite_seq, last_login_at, updated_at`) on `public.users`; `SELECT, INSERT` (append-only) on `public.login_events`, `public.audit_log`; `EXECUTE` on the 10 granted `app.*` functions. | **Never** owns tables/schemas/functions. Cannot bypass RLS (`NOBYPASSRLS`). **No `DELETE` on `public.users`**; cannot mutate `users.id`, `users.email`, or `users.created_at`. Cannot `UPDATE`/`DELETE` `audit_log` or `login_events`, cannot insert `users` unless `app.current_is_admin()` is true, cannot read `auth.users` or call `public.custom_access_token_hook(jsonb)`. |
 | **`authenticated`** | Supabase built-in | `SELECT` on own row only in `public.users` (`users_authenticated_select`: `id = (select auth.uid())`). | Zero access to `login_events`, `audit_log`, schema `app`, or `public.custom_access_token_hook`. |
 | **`anon`** | Supabase built-in | **Zero** table, sequence, or function grants. | All `public.*` tables, `app.*` functions, and `custom_access_token_hook`. |
 | **`supabase_auth_admin`** | Supabase built-in | `SELECT` on `public.users` (`users_supabase_auth_admin_select`) and `EXECUTE` on `public.custom_access_token_hook(jsonb)`. | Business writes or unrelated tables. |

@@ -212,7 +212,7 @@ func (r *PGRepository) GetUserForPasswordChange(ctx context.Context, userID stri
 			ctx,
 			`SELECT email, COALESCE(username, '')
 			   FROM public.users
-			  WHERE id = app.current_user_id()`,
+			  WHERE id = (SELECT app.current_user_id())`,
 		).Scan(&email, &username)
 	})
 	if err != nil {
@@ -236,9 +236,8 @@ func (r *PGRepository) CompletePasswordChange(ctx context.Context, userID string
 			`UPDATE public.users
 			    SET must_change_password = false,
 			        temp_password_expires_at = NULL,
-			        password_changed_at = now(),
 			        invite_status = 'accepted'
-			  WHERE id = app.current_user_id()`,
+			  WHERE id = (SELECT app.current_user_id())`,
 		)
 		if err != nil {
 			return err
@@ -251,10 +250,10 @@ func (r *PGRepository) CompletePasswordChange(ctx context.Context, userID string
 			ctx,
 			`INSERT INTO public.audit_log (actor_id, action, target_type, target_id, detail)
 			 VALUES (
-			     app.current_user_id(),
+			     (SELECT app.current_user_id()),
 			     'user.password_changed',
 			     'user',
-			     app.current_user_id()::text,
+			     (SELECT app.current_user_id())::text,
 			     '{"source":"self_service_change_password"}'::jsonb
 			 )`,
 		)

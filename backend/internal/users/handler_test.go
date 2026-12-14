@@ -70,7 +70,6 @@ func (f *fakeRepo) CreateUser(_ context.Context, _ string, input CreateUserInput
 			Email:                 input.Email,
 			Role:                  input.Role,
 			IsAdmin:               input.Role == "admin",
-			IsApexAdmin:           false,
 			Active:                true,
 			MustChangePassword:    true,
 			TempPasswordExpiresAt: &input.TempPasswordExpiresAt,

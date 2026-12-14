@@ -836,13 +836,9 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                           </select>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
-                          {user.is_apex_admin ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[#FFBA09]/70 bg-[#FFBA09]/20 px-2.5 py-0.5 text-[11px] font-semibold text-[#0F172A]">
-                              <ShieldCheck className="h-3 w-3 text-[#011F7B]" aria-hidden="true" />
-                              Apex Admin
-                            </span>
-                          ) : user.is_admin ? (
+                          {user.is_admin ? (
                             <span className="inline-flex items-center gap-1 rounded-full border border-[#154CB3]/25 bg-[#154CB3]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#011F7B]">
+                              <ShieldCheck className="h-3 w-3 text-[#011F7B]" aria-hidden="true" />
                               Admin
                             </span>
                           ) : (

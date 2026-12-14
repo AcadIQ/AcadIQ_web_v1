@@ -496,4 +496,24 @@ func TestSupabaseAdminClientHTTP(t *testing.T) {
 		err = client.UpdateUserPassword(context.Background(), userID, adminPass)
 		checkRedacted("UpdateUserPassword", err)
 	})
+
+	t.Run("sb_secret_ keys omit Authorization Bearer and send apikey only", func(t *testing.T) {
+		const fakeSecretKey = "sb_secret_fake_test_key_0000"
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("apikey") != fakeSecretKey {
+				t.Fatalf("expected apikey %q, got %q", fakeSecretKey, r.Header.Get("apikey"))
+			}
+			if gotAuth := r.Header.Get("Authorization"); gotAuth != "" {
+				t.Fatalf("expected empty Authorization header for sb_secret_ key, got %q", gotAuth)
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"` + userID + `"}`))
+		}))
+		defer srv.Close()
+
+		client := NewSupabaseAdminClient(srv.URL, fakeSecretKey, srv.Client())
+		if err := client.UpdateUserPassword(context.Background(), userID, adminPass); err != nil {
+			t.Fatalf("UpdateUserPassword with sb_secret_ failed: %v", err)
+		}
+	})
 }

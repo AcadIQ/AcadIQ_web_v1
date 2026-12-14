@@ -27,7 +27,6 @@ type MeResponse struct {
 	Email                 string          `json:"email"`
 	Role                  string          `json:"role"`
 	IsAdmin               bool            `json:"is_admin"`
-	IsApexAdmin           bool            `json:"is_apex_admin"`
 	Active                bool            `json:"active"`
 	MustChangePassword    bool            `json:"must_change_password"`
 	TempPasswordExpiresAt *time.Time      `json:"temp_password_expires_at,omitempty"`

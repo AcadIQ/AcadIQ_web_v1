@@ -45,24 +45,25 @@ type rowScanner interface {
 }
 
 func scanUserRecord(s rowScanner, u *UserRecord) error {
-	return s.Scan(
+	if err := s.Scan(
 		&u.ID,
 		&u.FullName,
 		&u.Username,
 		&u.Email,
 		&u.Role,
-		&u.IsAdmin,
-		&u.IsApexAdmin,
 		&u.Active,
 		&u.MustChangePassword,
 		&u.TempPasswordExpiresAt,
 		&u.InviteStatus,
 		&u.InviteSeq,
-		&u.PasswordChangedAt,
 		&u.LastLoginAt,
 		&u.CreatedAt,
 		&u.UpdatedAt,
-	)
+	); err != nil {
+		return err
+	}
+	u.IsAdmin = u.Role == "admin"
+	return nil
 }
 
 // CheckUserAvailable verifies neither email nor optional username is already used in public.users.
@@ -74,11 +75,21 @@ func (r *PGRepository) CheckUserAvailable(ctx context.Context, actorID, email st
 	var exists bool
 	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
 		const query = `
-			SELECT EXISTS (
-				SELECT 1
-				FROM public.users
-				WHERE lower(email) = lower($1)
-				   OR ($2::text IS NOT NULL AND username IS NOT NULL AND lower(username) = lower($2::text))
+			SELECT (
+				EXISTS (
+					SELECT 1
+					FROM public.users
+					WHERE lower(email) = lower($1)
+				)
+				OR (
+					$2::text IS NOT NULL
+					AND EXISTS (
+						SELECT 1
+						FROM public.users
+						WHERE username IS NOT NULL
+						  AND lower(username) = lower($2::text)
+					)
+				)
 			)
 		`
 		return tx.QueryRow(ctx, query, email, username).Scan(&exists)
@@ -111,8 +122,7 @@ func (r *PGRepository) CreateUser(ctx context.Context, actorID string, input Cre
 				must_change_password,
 				temp_password_expires_at,
 				invite_status,
-				invite_seq,
-				created_by
+				invite_seq
 			)
 			VALUES (
 				$1::uuid,
@@ -124,8 +134,7 @@ func (r *PGRepository) CreateUser(ctx context.Context, actorID string, input Cre
 				true,
 				$6,
 				'pending',
-				1,
-				(SELECT app.current_user_id())
+				1
 			)
 			RETURNING
 				id::text,
@@ -133,14 +142,11 @@ func (r *PGRepository) CreateUser(ctx context.Context, actorID string, input Cre
 				username,
 				email,
 				role::text,
-				is_admin,
-				is_apex_admin,
 				active,
 				must_change_password,
 				temp_password_expires_at,
 				invite_status,
 				invite_seq,
-				password_changed_at,
 				last_login_at,
 				created_at,
 				updated_at
@@ -237,14 +243,11 @@ func (r *PGRepository) ListUsers(ctx context.Context, actorID string, limit int,
 					username,
 					email,
 					role::text,
-					is_admin,
-					is_apex_admin,
 					active,
 					must_change_password,
 					temp_password_expires_at,
 					invite_status,
 					invite_seq,
-					password_changed_at,
 					last_login_at,
 					created_at,
 					updated_at
@@ -262,14 +265,11 @@ func (r *PGRepository) ListUsers(ctx context.Context, actorID string, limit int,
 					username,
 					email,
 					role::text,
-					is_admin,
-					is_apex_admin,
 					active,
 					must_change_password,
 					temp_password_expires_at,
 					invite_status,
 					invite_seq,
-					password_changed_at,
 					last_login_at,
 					created_at,
 					updated_at
@@ -345,14 +345,11 @@ func (r *PGRepository) UpdateUser(ctx context.Context, actorID, userID string, p
 			username,
 			email,
 			role::text,
-			is_admin,
-			is_apex_admin,
 			active,
 			must_change_password,
 			temp_password_expires_at,
 			invite_status,
 			invite_seq,
-			password_changed_at,
 			last_login_at,
 			created_at,
 			updated_at
@@ -386,14 +383,11 @@ func (r *PGRepository) GetUser(ctx context.Context, actorID, userID string) (Use
 				username,
 				email,
 				role::text,
-				is_admin,
-				is_apex_admin,
 				active,
 				must_change_password,
 				temp_password_expires_at,
 				invite_status,
 				invite_seq,
-				password_changed_at,
 				last_login_at,
 				created_at,
 				updated_at
@@ -457,14 +451,11 @@ func (r *PGRepository) PrepareResendInvite(ctx context.Context, actorID, userID 
 				username,
 				email,
 				role::text,
-				is_admin,
-				is_apex_admin,
 				active,
 				must_change_password,
 				temp_password_expires_at,
 				invite_status,
 				invite_seq,
-				password_changed_at,
 				last_login_at,
 				created_at,
 				updated_at
