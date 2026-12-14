@@ -2,7 +2,9 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import { AccreditationQualityView } from "@/components/dashboard/accreditation/AccreditationQualityView";
+import { CurriculumIntelligenceView } from "@/components/dashboard/curriculum/CurriculumIntelligenceView";
 import { EsgSustainabilityView } from "@/components/dashboard/esg/EsgSustainabilityView";
+import { FacultyIntelligenceView } from "@/components/dashboard/faculty/FacultyIntelligenceView";
 import { ModuleWorkspaceView } from "@/components/dashboard/ModuleWorkspaceView";
 import { RankingIntelligenceView } from "@/components/dashboard/ranking/RankingIntelligenceView";
 import { ResearchInnovationView } from "@/components/dashboard/research/ResearchInnovationView";
@@ -65,6 +67,18 @@ const MODULE_VIEW_CONFIG: Record<
     subtitle:
       "Full student lifecycle from admission through placement and alumni, with dropout and performance risk flags",
     renderView: () => <StudentIntelligenceView />,
+  },
+  "faculty-intelligence": {
+    moduleEyebrow: "FACULTY",
+    subtitle:
+      "Faculty strength, qualifications, workload, research productivity and professional development in one view",
+    renderView: () => <FacultyIntelligenceView />,
+  },
+  "curriculum-intelligence": {
+    moduleEyebrow: "CURRICULUM",
+    subtitle:
+      "Course–outcome–assessment mapping alongside industry-relevance and skill-gap analysis",
+    renderView: () => <CurriculumIntelligenceView />,
   },
 };
 
