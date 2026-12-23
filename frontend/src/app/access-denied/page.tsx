@@ -9,8 +9,10 @@ export default function AccessDeniedPage() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    setReason(params.get("reason"));
+    queueMicrotask(() => {
+      const params = new URLSearchParams(window.location.search);
+      setReason(params.get("reason"));
+    });
   }, []);
 
   const explanation =

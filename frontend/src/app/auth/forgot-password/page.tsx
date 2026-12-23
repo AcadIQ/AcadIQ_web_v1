@@ -33,8 +33,8 @@ export default function ForgotPasswordPage() {
       setStatus(
         "If an active account matches that email, a password reset link has been sent."
       );
-      if (res.data?.dev_token_preview) {
-        setDevResetToken(res.data.dev_token_preview);
+      if (res.data?.devToken) {
+        setDevResetToken(res.data.devToken);
       }
     } finally {
       setSubmitting(false);
@@ -73,8 +73,8 @@ export default function ForgotPasswordPage() {
               </p>
             </div>
 
-            {error && <AlertMessage variant="error" message={error} />}
-            {status && <AlertMessage variant="success" message={status} />}
+            {error && <AlertMessage tone="error" message={error} />}
+            {status && <AlertMessage tone="success" message={status} />}
 
             {mockEnabled ? (
               <form onSubmit={handleSubmit} className="space-y-4">

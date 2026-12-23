@@ -49,7 +49,7 @@ import { getSupabaseAccessToken } from "@/lib/supabase/client";
 
 async function getActiveAccessToken(): Promise<string | null> {
   if (isUsingMockBackend()) {
-    return getMockSession()?.accessToken ?? null;
+    return getMockSession()?.token ?? null;
   }
   return getSupabaseAccessToken();
 }
@@ -228,7 +228,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
         return;
       }
 
-      const result = await listUsersModule1(token, DEFAULT_PAGE_LIMIT);
+      const result = await listUsersModule1(DEFAULT_PAGE_LIMIT);
       if (cancelled) {
         return;
       }
@@ -268,7 +268,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       return;
     }
 
-    const result = await listUsersModule1(token, DEFAULT_PAGE_LIMIT);
+    const result = await listUsersModule1(DEFAULT_PAGE_LIMIT);
     if (!result.ok || !result.data) {
       setLoadError(
         formatUsersApiError(result, "Unable to load tenant user directory."),
@@ -296,7 +296,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       return;
     }
 
-    const result = await listUsersModule1(token, DEFAULT_PAGE_LIMIT, nextCursor);
+    const result = await listUsersModule1(DEFAULT_PAGE_LIMIT, nextCursor);
     if (!result.ok || !result.data) {
       setActionError(
         formatUsersApiError(result, "Failed to load additional users."),
@@ -432,7 +432,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     }
 
     const effectiveRole: AppRole = makeAdmin ? "admin" : role;
-    const result = await createUserModule1(token, {
+    const result = await createUserModule1({
       full_name: fullName.trim(),
       email: email.trim(),
       ...(username.trim() ? { username: username.trim() } : {}),
@@ -486,7 +486,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
         return;
       }
 
-      const result = await resendInviteModule1(token, targetUser.id);
+      const result = await resendInviteModule1(targetUser.id);
       if (!result.ok || !result.data) {
         setActionError(
           formatUsersApiError(result, "Unable to resend user invitation."),
@@ -544,9 +544,8 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
         return;
       }
 
-      const result = await updateUserModule1(token, targetUser.id, {
+      const result = await updateUserModule1(targetUser.id, {
         role: nextRole,
-        is_admin: nextRole === "admin",
       });
       if (!result.ok || !result.data) {
         setActionError(
@@ -585,15 +584,14 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       setActionError("Missing session token. Please sign in again.");
       return;
     }
-    const res = await bulkUpdateUsersModule1(token, selectedIds, patch);
+    const res = await bulkUpdateUsersModule1(selectedIds, patch);
     if (!res.ok || !res.data) {
       setActionError(res.error ?? "Bulk user update failed.");
       return;
     }
-    const updatedMap = new Map(res.data.updated.map((u) => [u.id, u]));
-    setUsers((prev) => prev.map((u) => updatedMap.get(u.id) ?? u));
     setSelectedIds([]);
-    setStatusMessage(`Updated ${res.data.updated.length} user(s).`);
+    setStatusMessage(`Updated ${res.data.updatedCount} user(s).`);
+    await handleRefresh();
   };
 
   const filteredUsers = useMemo(() => {
@@ -632,7 +630,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       return;
     }
 
-    const result = await updateUserModule1(token, targetUser.id, {
+    const result = await updateUserModule1(targetUser.id, {
       active: nextActive,
     });
 

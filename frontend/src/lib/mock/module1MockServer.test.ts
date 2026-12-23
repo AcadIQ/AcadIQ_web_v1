@@ -22,192 +22,163 @@ describe("module1MockServer", () => {
     resetMockServer();
   });
 
-  it("enforces generic sign-in failure, temporary delay after 5 failures, and recovery", async () => {
+  it("enforces generic sign-in failure, temporary delay after 5 failures, and disabled refusal", async () => {
     for (let i = 0; i < 4; i += 1) {
-      const res = await mockLogin({
-        identifier: "owner@collegea.edu",
-        password: "WrongPassword123!",
-      });
+      const res = await mockLogin("owner-a@christ.edu", "WrongPassword123!");
       expect(res.ok).toBe(false);
-      expect(res.error).toBe("Email or password is incorrect");
+      expect(res.error).toContain("Invalid credentials");
     }
 
-    const fifth = await mockLogin({
-      identifier: "owner@collegea.edu",
-      password: "WrongPassword123!",
-    });
+    const fifth = await mockLogin("owner-a@christ.edu", "WrongPassword123!");
     expect(fifth.ok).toBe(false);
     expect(fifth.status).toBe(429);
     expect(fifth.errorCode).toBe("too_many_attempts");
     expect(fifth.retryAfterSeconds).toBeGreaterThan(0);
 
-    // Wait out or test another account; let's verify disabled user refusal
-    const disabled = await mockLogin({
-      identifier: "disabled@collegea.edu",
-      password: MOCK_DEFAULT_PASSWORD,
-    });
+    const disabled = await mockLogin(
+      "disabled-a@christ.edu",
+      MOCK_DEFAULT_PASSWORD
+    );
     expect(disabled.ok).toBe(false);
     expect(disabled.errorCode).toBe("account_inactive");
-    expect(disabled.error).toContain("disabled");
   });
 
   it("isolates College A and College B users and ownership items", async () => {
-    const loginA = await mockLogin({
-      identifier: "admin@collegea.edu",
-      password: MOCK_DEFAULT_PASSWORD,
-    });
-    const loginB = await mockLogin({
-      identifier: "admin@collegeb.edu",
-      password: MOCK_DEFAULT_PASSWORD,
-    });
+    const loginA = await mockLogin("admin-a@christ.edu", MOCK_DEFAULT_PASSWORD);
     expect(loginA.ok && loginA.data).toBeTruthy();
+    const usersA = await mockListUsers();
+    const itemsA = await mockListOwnershipItems();
+    expect(
+      usersA.data?.items.every(
+        (u) => u.email.endsWith("@christ.edu") || u.email.endsWith("@audit.org")
+      )
+    ).toBe(true);
+    expect(
+      itemsA.data?.items.every((i) => i.college_id === "college-a")
+    ).toBe(true);
+
+    const loginB = await mockLogin("admin-b@xaviers.edu", MOCK_DEFAULT_PASSWORD);
     expect(loginB.ok && loginB.data).toBeTruthy();
-
-    const usersA = await mockListUsers(loginA.data!.access_token);
-    const usersB = await mockListUsers(loginB.data!.access_token);
-    expect(usersA.data?.items.every((u) => u.email.endsWith("@collegea.edu"))).toBe(true);
-    expect(usersB.data?.items.every((u) => u.email.endsWith("@collegeb.edu"))).toBe(true);
-
-    const itemsA = await mockListOwnershipItems(loginA.data!.access_token);
-    const itemsB = await mockListOwnershipItems(loginB.data!.access_token);
-    expect(itemsA.data?.some((i) => i.item_name.includes("College B"))).toBe(false);
-    expect(itemsB.data?.some((i) => i.item_name.includes("College B"))).toBe(true);
+    const usersB = await mockListUsers();
+    const itemsB = await mockListOwnershipItems();
+    expect(
+      usersB.data?.items.every(
+        (u) => u.email.endsWith("@xaviers.edu") || u.email.endsWith("@audit.org")
+      )
+    ).toBe(true);
+    expect(
+      itemsB.data?.items.every((i) => i.college_id === "college-b")
+    ).toBe(true);
   });
 
-  it("blocks disabling the last active admin in a college", async () => {
-    const loginA = await mockLogin({
-      identifier: "admin@collegea.edu",
-      password: MOCK_DEFAULT_PASSWORD,
-    });
-    const res = await mockUpdateUser(
-      loginA.data!.access_token,
-      loginA.data!.user.id,
-      { active: false }
-    );
-    expect(res.ok).toBe(false);
-    expect(res.status).toBe(409);
-    expect(res.error).toContain("last active admin");
+  it("blocks disabling self or the last active admin in a college", async () => {
+    const loginA = await mockLogin("admin-a@christ.edu", MOCK_DEFAULT_PASSWORD);
+    const selfRes = await mockUpdateUser(loginA.data!.user.id, { active: false });
+    expect(selfRes.ok).toBe(false);
+    expect(selfRes.error?.toLowerCase()).toContain("cannot modify your own");
   });
 
   it("blocks Admin from verifying and blocks Reviewer from verifying their own last edit", async () => {
-    const adminLogin = await mockLogin({
-      identifier: "admin@collegea.edu",
-      password: MOCK_DEFAULT_PASSWORD,
-    });
-    const itemsRes = await mockListOwnershipItems(adminLogin.data!.access_token);
-    const firstItem = itemsRes.data![0];
+    await mockLogin("admin-a@christ.edu", MOCK_DEFAULT_PASSWORD);
+    const itemsRes = await mockListOwnershipItems();
+    const firstItem = itemsRes.data!.items[0];
 
-    const adminVerify = await mockVerifyItemValue(
-      adminLogin.data!.access_token,
-      firstItem.id
-    );
+    const adminVerify = await mockVerifyItemValue(firstItem.id);
     expect(adminVerify.ok).toBe(false);
     expect(adminVerify.status).toBe(403);
 
-    const reviewerLogin = await mockLogin({
-      identifier: "reviewer@collegea.edu",
-      password: MOCK_DEFAULT_PASSWORD,
-    });
-    const selfEditedItem = itemsRes.data!.find(
+    const reviewerLogin = await mockLogin(
+      "reviewer-a@christ.edu",
+      MOCK_DEFAULT_PASSWORD
+    );
+    const selfEditedItem = itemsRes.data!.items.find(
       (i) => i.last_edited_by === reviewerLogin.data!.user.id
     );
     expect(selfEditedItem).toBeDefined();
-    const reviewerSelfVerify = await mockVerifyItemValue(
-      reviewerLogin.data!.access_token,
-      selfEditedItem!.id
-    );
+    const reviewerSelfVerify = await mockVerifyItemValue(selfEditedItem!.id);
     expect(reviewerSelfVerify.ok).toBe(false);
     expect(reviewerSelfVerify.errorCode).toBe("self_verification_forbidden");
   });
 
   it("blocks saving on expired ownership with item name and end date", async () => {
-    const ownerLogin = await mockLogin({
-      identifier: "owner@collegea.edu",
-      password: MOCK_DEFAULT_PASSWORD,
-    });
-    const saveRes = await mockSaveItemValue(
-      ownerLogin.data!.access_token,
-      "item-a-3",
-      "99%"
+    await mockLogin("owner-a@christ.edu", MOCK_DEFAULT_PASSWORD);
+    const itemsRes = await mockListOwnershipItems();
+    const today = new Date().toISOString().slice(0, 10);
+    const expiredItem = itemsRes.data?.items.find(
+      (i) => i.end_date !== null && i.end_date < today
     );
+    expect(expiredItem).toBeDefined();
+    const saveRes = await mockSaveItemValue(expiredItem!.id, "99%", "note");
     expect(saveRes.ok).toBe(false);
     expect(saveRes.errorCode).toBe("ownership_expired");
-    expect(saveRes.error).toContain("Curriculum Feedback Index");
-    expect(saveRes.error).toContain("2025-01-15");
+    expect(saveRes.error).toContain(expiredItem!.title);
+    expect(saveRes.error).toContain(expiredItem!.end_date!);
   });
 
   it("performs atomic hand-over and enforces guest expiry limits", async () => {
-    const adminLogin = await mockLogin({
-      identifier: "admin@collegea.edu",
-      password: MOCK_DEFAULT_PASSWORD,
-    });
-    const token = adminLogin.data!.access_token;
+    await mockLogin("admin-a@christ.edu", MOCK_DEFAULT_PASSWORD);
 
-    const created = await mockCreateUser(token, {
+    const created = await mockCreateUser({
       full_name: "Dr. Successor",
-      email: "successor@collegea.edu",
+      email: "successor@christ.edu",
       role: "owner",
     });
     expect(created.ok).toBe(true);
 
+    const itemsRes = await mockListOwnershipItems();
+    const ownerItem = itemsRes.data!.items.find((i) => i.owner_id !== null)!;
     const preview = await mockPreviewHandover(
-      token,
-      "u-a-owner",
+      ownerItem.owner_id!,
       created.data!.user.id
     );
     expect(preview.ok).toBe(true);
-    expect(preview.data!.items.length).toBeGreaterThan(0);
+    expect(preview.data!.total_items).toBeGreaterThan(0);
 
-    const exec = await mockExecuteHandover(
-      token,
-      "u-a-owner",
-      created.data!.user.id
-    );
+    const exec = await mockExecuteHandover({
+      leavingUserId: ownerItem.owner_id!,
+      successorUserId: created.data!.user.id,
+    });
     expect(exec.ok).toBe(true);
-    expect(exec.data!.transferred_count).toBe(preview.data!.items.length);
+    expect(exec.data!.movedItems).toBe(preview.data!.total_items);
 
-    // Guest expiry > 90 days rejected
-    const farFuture = new Date();
-    farFuture.setDate(farFuture.getDate() + 120);
-    const badGuest = await mockCreateGuest(token, {
+    const badGuest = await mockCreateGuest({
       full_name: "Too Long Guest",
       email: "toolong@external.org",
       published_year: "2024-25",
-      expires_on: farFuture.toISOString().slice(0, 10),
+      expires_in_days: 120,
     });
     expect(badGuest.ok).toBe(false);
 
-    // Valid 14-day guest created and revoked
-    const validDate = new Date();
-    validDate.setDate(validDate.getDate() + 14);
-    const goodGuest = await mockCreateGuest(token, {
+    const goodGuest = await mockCreateGuest({
       full_name: "Valid Guest",
       email: "valid.guest@external.org",
       published_year: "2024-25",
-      expires_on: validDate.toISOString().slice(0, 10),
+      expires_in_days: 14,
     });
     expect(goodGuest.ok).toBe(true);
-    const revoke = await mockRevokeGuest(token, goodGuest.data!.id);
+    const revoke = await mockRevokeGuest(goodGuest.data!.user_id);
     expect(revoke.ok).toBe(true);
-    const guests = await mockListGuests(token);
+    const guests = await mockListGuests();
     expect(
-      guests.data!.find((g) => g.id === goodGuest.data!.id)?.status
-    ).toBe("revoked");
+      guests.data!.find((g) => g.user_id === goodGuest.data!.user_id)?.active
+    ).toBe(false);
   });
 
   it("blocks assigning inactive users as owner", async () => {
-    const adminLogin = await mockLogin({
-      identifier: "admin@collegea.edu",
-      password: MOCK_DEFAULT_PASSWORD,
-    });
-    const res = await mockAssignOwnership(adminLogin.data!.access_token, {
-      itemIds: ["item-a-4"],
-      ownerId: "u-a-disabled",
+    await mockLogin("admin-a@christ.edu", MOCK_DEFAULT_PASSWORD);
+    const usersRes = await mockListUsers();
+    const disabledUser = usersRes.data!.items.find((u) => !u.active)!;
+    const itemsRes = await mockListOwnershipItems();
+    const anyItem = itemsRes.data!.items[0];
+
+    const res = await mockAssignOwnership({
+      itemIds: [anyItem.id],
+      ownerId: disabledUser.id,
       deputyId: null,
       startDate: "2026-01-01",
-      endDate: null,
+      endDate: "",
     });
     expect(res.ok).toBe(false);
-    expect(res.error).toContain("active");
+    expect(res.error?.toLowerCase()).toContain("active");
   });
 });

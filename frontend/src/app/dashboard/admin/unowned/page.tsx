@@ -8,7 +8,6 @@ import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
 import {
   assignOwnershipModule1,
   listOwnershipItemsModule1,
-  listUsersModule1,
   type OwnershipItemRecord,
 } from "@/lib/api/module1";
 import type { AdminUserRecord } from "@/lib/api/users";
@@ -23,48 +22,57 @@ export default function UnownedItemsPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
-    if (session.status !== "authenticated" || !session.accessToken) return;
+    if (session.status !== "authenticated") return;
     setLoading(true);
     setError(null);
-    const [itemsRes, usersRes] = await Promise.all([
-      listOwnershipItemsModule1(session.accessToken, true),
-      listUsersModule1(session.accessToken, 100),
-    ]);
+    const res = await listOwnershipItemsModule1();
     setLoading(false);
-    if (!itemsRes.ok || !itemsRes.data) {
-      setError(itemsRes.error ?? "Unable to load unowned items.");
+    if (!res.ok || !res.data) {
+      setError(res.error ?? "Unable to load unowned items.");
       return;
     }
-    setItems(itemsRes.data);
-    if (usersRes.ok && usersRes.data) {
-      setUsers(usersRes.data.items.filter((u) => u.active));
-    }
-  }, [session.status, session.accessToken]);
+    setItems(res.data.items.filter((i) => !i.owner_id));
+    setUsers(res.data.users.filter((u) => u.active));
+  }, [session.status]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    if (session.status !== "authenticated") return;
+    let cancelled = false;
+    void listOwnershipItemsModule1().then((res) => {
+      if (cancelled) return;
+      setLoading(false);
+      if (!res.ok || !res.data) {
+        setError(res.error ?? "Unable to load unowned items.");
+        return;
+      }
+      setItems(res.data.items.filter((i) => !i.owner_id));
+      setUsers(res.data.users.filter((u) => u.active));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session.status]);
 
   const handleQuickAssign = async (
     item: OwnershipItemRecord,
     ownerId: string
   ) => {
-    if (!session.accessToken || !ownerId) return;
+    if (!ownerId) return;
     setError(null);
     setNotice(null);
     const today = new Date().toISOString().slice(0, 10);
-    const res = await assignOwnershipModule1(session.accessToken, {
+    const res = await assignOwnershipModule1({
       itemIds: [item.id],
       ownerId,
       deputyId: null,
       startDate: today,
-      endDate: null,
+      endDate: "",
     });
     if (!res.ok) {
       setError(res.error ?? "Unable to assign owner.");
       return;
     }
-    setNotice(`Assigned owner for "${item.item_name}".`);
+    setNotice(`Assigned owner for "${item.title}".`);
     await loadData();
   };
 
@@ -74,8 +82,10 @@ export default function UnownedItemsPage() {
       header: "Unowned Item",
       render: (row) => (
         <div>
-          <div className="font-medium text-[#0F172A]">{row.item_name}</div>
-          <div className="text-xs text-[#64748B]">{row.category}</div>
+          <div className="font-medium text-[#0F172A]">{row.title}</div>
+          <div className="text-xs text-[#64748B]">
+            {row.code} · {row.framework}
+          </div>
         </div>
       ),
     },
@@ -83,7 +93,7 @@ export default function UnownedItemsPage() {
       key: "value",
       header: "Current Value",
       render: (row) => (
-        <span className="font-mono text-xs">{row.current_value}</span>
+        <span className="font-mono text-xs">{row.value_text}</span>
       ),
     },
     {
@@ -92,7 +102,7 @@ export default function UnownedItemsPage() {
       align: "right",
       render: (row) => (
         <select
-          aria-label={`Assign owner for ${row.item_name}`}
+          aria-label={`Assign owner for ${row.title}`}
           defaultValue=""
           onChange={(e) => void handleQuickAssign(row, e.target.value)}
           className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
@@ -121,16 +131,16 @@ export default function UnownedItemsPage() {
       <Module1AdminNav active="unowned" />
 
       <div className="space-y-4">
-        {error && <AlertMessage variant="error" message={error} />}
-        {notice && <AlertMessage variant="success" message={notice} />}
+        {error && <AlertMessage tone="error" message={error} />}
+        {notice && <AlertMessage tone="success" message={notice} />}
 
         <DataTable
+          caption="Unowned items"
           columns={columns}
           rows={items}
           rowKey={(row) => row.id}
           loading={loading}
-          emptyTitle="All items have an active owner"
-          emptyDescription="There are no unowned items in this college."
+          emptyMessage="There are no unowned items in this college."
         />
       </div>
     </DashboardShell>

@@ -352,7 +352,7 @@ describe("LoginPage (/login)", () => {
     expect(mockHydrateControlStateFromApi).toHaveBeenCalledWith(
       "fake-access-token",
     );
-    expect(mockPush).toHaveBeenCalledWith("/dashboard");
+    expect(mockPush).toHaveBeenCalledWith("/home");
   });
 
   it("renders ChangePasswordView when login returns must_change_password: true", async () => {

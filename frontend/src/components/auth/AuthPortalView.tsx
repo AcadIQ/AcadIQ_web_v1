@@ -151,10 +151,10 @@ export function AuthPortalView() {
 
     if (isUsingMockBackend()) {
       const mockSession = getMockSession();
-      if (!mockSession?.accessToken) return;
+      if (!mockSession?.token) return;
       let cancelled = false;
       void (async () => {
-        const res = await getMeModule1(mockSession.accessToken);
+        const res = await getMeModule1(mockSession.token);
         if (cancelled) return;
         if (!res.ok || !res.data) {
           await signOutModule1();
@@ -163,7 +163,7 @@ export function AuthPortalView() {
         }
         if (res.data.must_change_password) {
           setPendingPasswordChange({
-            accessToken: mockSession.accessToken,
+            accessToken: mockSession.token,
             email: res.data.email,
             username: res.data.username ?? null,
             tempPassword: null,

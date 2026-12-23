@@ -33,26 +33,28 @@ export function useSessionDraft<T extends Record<string, unknown>>(
   const [restoredFromDraft, setRestoredFromDraft] = useState(false);
 
   useEffect(() => {
-    if (!userId || typeof window === "undefined") {
-      setRestoredFromDraft(false);
-      return;
-    }
-    try {
-      const raw = window.sessionStorage.getItem(buildStorageKey(userId, scopeKey));
-      if (!raw) {
+    queueMicrotask(() => {
+      if (!userId || typeof window === "undefined") {
         setRestoredFromDraft(false);
         return;
       }
-      const parsed = JSON.parse(raw) as { userId?: string; data?: Partial<T> };
-      if (parsed.userId !== userId || !parsed.data) {
+      try {
+        const raw = window.sessionStorage.getItem(buildStorageKey(userId, scopeKey));
+        if (!raw) {
+          setRestoredFromDraft(false);
+          return;
+        }
+        const parsed = JSON.parse(raw) as { userId?: string; data?: Partial<T> };
+        if (parsed.userId !== userId || !parsed.data) {
+          setRestoredFromDraft(false);
+          return;
+        }
+        setDraft((prev) => ({ ...prev, ...sanitizeDraft(parsed.data as T) }));
+        setRestoredFromDraft(true);
+      } catch {
         setRestoredFromDraft(false);
-        return;
       }
-      setDraft((prev) => ({ ...prev, ...sanitizeDraft(parsed.data as T) }));
-      setRestoredFromDraft(true);
-    } catch {
-      setRestoredFromDraft(false);
-    }
+    });
   }, [userId, scopeKey]);
 
   const updateDraft = useCallback(

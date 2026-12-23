@@ -187,7 +187,7 @@ describe("ChangePasswordView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Update password" }));
 
     await waitFor(() => {
-      expect(mockPush).toHaveBeenCalledWith("/dashboard");
+      expect(mockPush).toHaveBeenCalledWith("/home");
     });
 
     expect(mockSignOutSupabaseSession).toHaveBeenCalledTimes(1);

@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   clearAllDraftsForUser,
@@ -10,7 +10,7 @@ describe("useSessionDraft", () => {
     window.sessionStorage.clear();
   });
 
-  it("saves non-secret drafts per userId and restores only for the same userId", () => {
+  it("saves non-secret drafts per userId and restores only for the same userId", async () => {
     const { result, rerender } = renderHook(
       ({ userId }: { userId: string | null }) =>
         useSessionDraft(userId, "test_scope", {
@@ -35,7 +35,9 @@ describe("useSessionDraft", () => {
         password: "",
       })
     );
-    expect(restored.current.restoredFromDraft).toBe(true);
+    await waitFor(() => {
+      expect(restored.current.restoredFromDraft).toBe(true);
+    });
     expect(restored.current.draft.itemValue).toBe("92%");
     expect(restored.current.draft.password).toBe("");
 

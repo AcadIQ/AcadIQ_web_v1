@@ -30,24 +30,20 @@ export default function HandoverPage() {
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (session.status !== "authenticated" || !session.accessToken) return;
-    void listUsersModule1(session.accessToken, 100).then((res) => {
+    if (session.status !== "authenticated") return;
+    void listUsersModule1(100).then((res) => {
       if (res.ok && res.data) {
         setUsers(res.data.items.filter((u) => u.active));
       }
     });
-  }, [session.status, session.accessToken]);
+  }, [session.status]);
 
   const handlePreview = async () => {
-    if (!session.accessToken || !fromUserId || !toUserId) return;
+    if (!fromUserId || !toUserId) return;
     setError(null);
     setNotice(null);
     setLoadingPreview(true);
-    const res = await previewHandoverModule1(
-      session.accessToken,
-      fromUserId,
-      toUserId
-    );
+    const res = await previewHandoverModule1(fromUserId, toUserId);
     setLoadingPreview(false);
     if (!res.ok || !res.data) {
       setError(res.error ?? "Unable to preview hand-over.");
@@ -57,14 +53,13 @@ export default function HandoverPage() {
   };
 
   const handleExecute = async () => {
-    if (!session.accessToken || !fromUserId || !toUserId) return;
+    if (!fromUserId || !toUserId) return;
     setSubmitting(true);
     setError(null);
-    const res = await executeHandoverModule1(
-      session.accessToken,
-      fromUserId,
-      toUserId
-    );
+    const res = await executeHandoverModule1({
+      leavingUserId: fromUserId,
+      successorUserId: toUserId,
+    });
     setSubmitting(false);
     setConfirmOpen(false);
     if (!res.ok || !res.data) {
@@ -72,7 +67,7 @@ export default function HandoverPage() {
       return;
     }
     setNotice(
-      `Hand-over complete: transferred ${res.data.transferred_count} item(s) atomically.`
+      `Hand-over complete: transferred ${res.data.movedItems} item(s) atomically.`
     );
     setPreview(null);
   };
@@ -83,8 +78,10 @@ export default function HandoverPage() {
       header: "Item",
       render: (row) => (
         <div>
-          <div className="font-medium text-[#0F172A]">{row.item_name}</div>
-          <div className="text-xs text-[#64748B]">{row.category}</div>
+          <div className="font-medium text-[#0F172A]">{row.title}</div>
+          <div className="text-xs text-[#64748B]">
+            {row.code} · {row.framework}
+          </div>
         </div>
       ),
     },
@@ -95,9 +92,9 @@ export default function HandoverPage() {
         row.owner_id === fromUserId ? "Primary Owner" : "Deputy",
     },
     {
-      key: "status",
-      header: "Status",
-      render: (row) => row.status,
+      key: "tasks",
+      header: "Open Tasks",
+      render: (row) => String(row.open_tasks),
     },
   ];
 
@@ -112,8 +109,8 @@ export default function HandoverPage() {
       <Module1AdminNav active="handover" />
 
       <div className="space-y-5">
-        {error && <AlertMessage variant="error" message={error} />}
-        {notice && <AlertMessage variant="success" message={notice} />}
+        {error && <AlertMessage tone="error" message={error} />}
+        {notice && <AlertMessage tone="success" message={notice} />}
 
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -186,15 +183,15 @@ export default function HandoverPage() {
         {preview && (
           <div className="space-y-3">
             <div className="text-xs font-semibold text-[#0F172A]">
-              Preview: {preview.items.length} item(s) · {preview.open_tasks} open
-              task(s)
+              Preview: {preview.total_items} item(s) · {preview.total_open_tasks}{" "}
+              open task(s)
             </div>
             <DataTable
+              caption="Hand-over preview items"
               columns={previewColumns}
               rows={preview.items}
               rowKey={(row) => row.id}
-              emptyTitle="No items to transfer"
-              emptyDescription="The selected user has no assigned primary or deputy items."
+              emptyMessage="The selected user has no assigned primary or deputy items."
             />
           </div>
         )}
@@ -204,11 +201,11 @@ export default function HandoverPage() {
           title="Execute atomic hand-over?"
           description={
             preview
-              ? `Transfer all ${preview.items.length} item(s) and ${preview.open_tasks} open task(s) from ${preview.from_user.full_name} to ${preview.to_user.full_name}? All items transfer together or none do.`
+              ? `Transfer all ${preview.total_items} item(s) and ${preview.total_open_tasks} open task(s) from ${preview.leaving_user_name} to ${preview.successor_user_name}? All items transfer together or none do.`
               : ""
           }
           confirmLabel="Execute Hand-Over"
-          loading={submitting}
+          busy={submitting}
           onCancel={() => setConfirmOpen(false)}
           onConfirm={() => void handleExecute()}
         />

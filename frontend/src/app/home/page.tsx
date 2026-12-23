@@ -32,51 +32,62 @@ export default function HomePage() {
     useSessionDraft<DraftValuesMap>(session.me?.user_id, "role_workspace_values", {});
 
   const loadItems = useCallback(async () => {
-    if (session.status !== "authenticated" || !session.accessToken) return;
+    if (session.status !== "authenticated") return;
     setLoading(true);
     setError(null);
-    const res = await listRoleWorkspaceItemsModule1(session.accessToken);
+    const res = await listRoleWorkspaceItemsModule1();
     setLoading(false);
     if (!res.ok || !res.data) {
       setError(res.error ?? "Unable to load workspace items.");
       return;
     }
     setItems(res.data);
-  }, [session.status, session.accessToken]);
+  }, [session.status]);
 
   useEffect(() => {
-    void loadItems();
-  }, [loadItems]);
+    if (session.status !== "authenticated") return;
+    let cancelled = false;
+    void listRoleWorkspaceItemsModule1().then((res) => {
+      if (cancelled) return;
+      setLoading(false);
+      if (!res.ok || !res.data) {
+        setError(res.error ?? "Unable to load workspace items.");
+        return;
+      }
+      setItems(res.data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session.status]);
 
   const handleSaveValue = async (item: OwnershipItemRecord) => {
-    if (!session.accessToken) return;
-    const nextValue = draft[item.id] ?? item.current_value;
+    const nextValue = draft[item.id] ?? item.value_text;
     setError(null);
     setNotice(null);
     setBusyItemId(item.id);
-    const res = await saveItemValueModule1(session.accessToken, item.id, nextValue);
+    const res = await saveItemValueModule1(item.id, nextValue, item.evidence_note);
     setBusyItemId(null);
     if (!res.ok) {
       setError(res.error ?? "Unable to save value.");
       return;
     }
-    setNotice(`Saved "${item.item_name}".`);
+    setNotice(`Saved "${item.title}".`);
     clearDraft();
     await loadItems();
   };
 
   const handleVerifyValue = async (item: OwnershipItemRecord) => {
-    if (!session.accessToken) return;
     setError(null);
     setNotice(null);
     setBusyItemId(item.id);
-    const res = await verifyItemValueModule1(session.accessToken, item.id);
+    const res = await verifyItemValueModule1(item.id);
     setBusyItemId(null);
     if (!res.ok) {
       setError(res.error ?? "Unable to verify value.");
       return;
     }
-    setNotice(`Verified "${item.item_name}".`);
+    setNotice(`Verified "${item.title}".`);
     await loadItems();
   };
 
@@ -92,9 +103,9 @@ export default function HomePage() {
       header: "Item",
       render: (row) => (
         <div>
-          <div className="font-medium text-[#0F172A]">{row.item_name}</div>
+          <div className="font-medium text-[#0F172A]">{row.title}</div>
           <div className="text-xs text-[#64748B]">
-            {row.category} · End date: {row.end_date ?? "Ongoing"}
+            {row.code} · {row.framework} · End date: {row.end_date ?? "Ongoing"}
           </div>
         </div>
       ),
@@ -106,8 +117,8 @@ export default function HomePage() {
         isOwner ? (
           <input
             type="text"
-            aria-label={`Value for ${row.item_name}`}
-            value={draft[row.id] ?? row.current_value}
+            aria-label={`Value for ${row.title}`}
+            value={draft[row.id] ?? row.value_text}
             onChange={(e) =>
               setDraft((prev) => ({ ...prev, [row.id]: e.target.value }))
             }
@@ -115,7 +126,7 @@ export default function HomePage() {
           />
         ) : (
           <span className="font-mono text-sm text-[#0F172A]">
-            {row.current_value}
+            {row.value_text}
           </span>
         ),
     },
@@ -124,8 +135,8 @@ export default function HomePage() {
       header: "Status",
       render: (row) => (
         <StatusBadge
-          status={row.status === "verified" ? "on_track" : "watch"}
-          label={row.status}
+          status={row.verified ? "on_track" : "watch"}
+          label={row.verified ? "verified" : "pending"}
         />
       ),
     },
@@ -160,9 +171,7 @@ export default function HomePage() {
             </button>
           );
         }
-        return (
-          <span className="text-xs text-[#64748B]">Read-only</span>
-        );
+        return <span className="text-xs text-[#64748B]">Read-only</span>;
       },
     },
   ];
@@ -177,14 +186,14 @@ export default function HomePage() {
       <div className="space-y-5">
         {restoredFromDraft && (
           <AlertMessage
-            variant="info"
+            tone="info"
             title="Unsaved draft restored"
             message="Your unsaved changes from before your session expired have been restored."
           />
         )}
 
-        {error && <AlertMessage variant="error" message={error} />}
-        {notice && <AlertMessage variant="success" message={notice} />}
+        {error && <AlertMessage tone="error" message={error} />}
+        {notice && <AlertMessage tone="success" message={notice} />}
 
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -229,12 +238,12 @@ export default function HomePage() {
         </div>
 
         <DataTable
+          caption="Workspace items"
           columns={columns}
           rows={items}
           rowKey={(row) => row.id}
           loading={loading}
-          emptyTitle="No items in your workspace"
-          emptyDescription="No items are currently available for your role and college."
+          emptyMessage="No items are currently available for your role and college."
         />
       </div>
     </DashboardShell>

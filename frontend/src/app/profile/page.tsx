@@ -10,6 +10,7 @@ import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import {
   getMyProfileModule1,
+  listRoleWorkspaceItemsModule1,
   signOutModule1,
   type OwnershipItemRecord,
 } from "@/lib/api/module1";
@@ -25,23 +26,30 @@ export default function ProfilePage() {
   const [collegeName, setCollegeName] = useState<string | null>(null);
 
   useEffect(() => {
-    if (session.status !== "authenticated" || !session.accessToken) return;
+    if (session.status !== "authenticated") return;
     let cancelled = false;
-    setLoading(true);
-    void getMyProfileModule1(session.accessToken).then((res) => {
+    void Promise.all([
+      getMyProfileModule1(),
+      listRoleWorkspaceItemsModule1(),
+    ]).then(([profileRes, itemsRes]) => {
       if (cancelled) return;
       setLoading(false);
-      if (!res.ok || !res.data) {
-        setError(res.error ?? "Unable to load profile.");
+      if (!profileRes.ok || !profileRes.data) {
+        setError(profileRes.error ?? "Unable to load profile.");
         return;
       }
-      setOwnedItems(res.data.owned_items);
-      setCollegeName(res.data.user.institution_name ?? null);
+      setCollegeName(profileRes.data.collegeName);
+      if (itemsRes.ok && itemsRes.data) {
+        const uid = profileRes.data.user.id;
+        setOwnedItems(
+          itemsRes.data.filter((i) => i.owner_id === uid || i.deputy_id === uid)
+        );
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [session.status, session.accessToken]);
+  }, [session.status]);
 
   const handleSignOut = async () => {
     clearAllDraftsForUser(session.me?.user_id);
@@ -55,8 +63,10 @@ export default function ProfilePage() {
       header: "Item",
       render: (row) => (
         <div>
-          <div className="font-medium text-[#0F172A]">{row.item_name}</div>
-          <div className="text-xs text-[#64748B]">{row.category}</div>
+          <div className="font-medium text-[#0F172A]">{row.title}</div>
+          <div className="text-xs text-[#64748B]">
+            {row.code} · {row.framework}
+          </div>
         </div>
       ),
     },
@@ -70,15 +80,15 @@ export default function ProfilePage() {
       key: "dates",
       header: "Period",
       render: (row) =>
-        `${row.start_date} – ${row.end_date ?? "Ongoing"}`,
+        `${row.start_date ?? "—"} – ${row.end_date ?? "Ongoing"}`,
     },
     {
       key: "status",
       header: "Status",
       render: (row) => (
         <StatusBadge
-          status={row.status === "verified" ? "on_track" : "watch"}
-          label={row.status}
+          status={row.verified ? "on_track" : "watch"}
+          label={row.verified ? "verified" : "pending"}
         />
       ),
     },
@@ -92,7 +102,7 @@ export default function ProfilePage() {
       subtitle="Your institutional identity, assigned role, and current data ownership."
     >
       <div className="space-y-6">
-        {error && <AlertMessage variant="error" message={error} />}
+        {error && <AlertMessage tone="error" message={error} />}
 
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -146,12 +156,12 @@ export default function ProfilePage() {
             My Assigned Ownership Items
           </h2>
           <DataTable
+            caption="My assigned ownership items"
             columns={columns}
             rows={ownedItems}
             rowKey={(row) => row.id}
             loading={loading}
-            emptyTitle="No ownership items assigned"
-            emptyDescription="Items assigned to you as Primary Owner or Deputy will appear here."
+            emptyMessage="Items assigned to you as Primary Owner or Deputy will appear here."
           />
         </div>
       </div>

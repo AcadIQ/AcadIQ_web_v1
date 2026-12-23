@@ -7,7 +7,7 @@ export default defineConfig({
   retries: 0,
   reporter: "list",
   use: {
-    baseURL: "http://127.0.0.1:3000",
+    baseURL: "http://localhost:3005",
     trace: "on-first-retry",
   },
   projects: [
@@ -17,9 +17,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "npm run dev -- --port 3000",
-    url: "http://127.0.0.1:3000/login",
-    reuseExistingServer: true,
+    command: "npm run dev -- --port 3005",
+    url: "http://localhost:3005/login",
+    reuseExistingServer: false,
     timeout: 120_000,
   },
 });

@@ -1,4 +1,5 @@
 import {
+  changePasswordWithApi,
   fetchAuthMe,
   loginWithApi,
   type AuthMeResponse,
@@ -63,7 +64,12 @@ export type {
 };
 
 export function isUsingMockBackend(): boolean {
-  return IS_MOCK_ENABLED && !getApiBaseUrl();
+  return (
+    IS_MOCK_ENABLED &&
+    !getApiBaseUrl() &&
+    (process.env.NODE_ENV === "development" ||
+      process.env.NEXT_PUBLIC_ENABLE_MOCK === "true")
+  );
 }
 
 function unconfiguredResponse<T>(): MockApiResponse<T> {
@@ -114,8 +120,20 @@ export async function resetPasswordWithToken(token: string, newPassword: string)
   return mockResetPassword(token, newPassword);
 }
 
-export async function changePasswordModule1(newPassword: string) {
-  if (getApiBaseUrl()) return unconfiguredResponse<void>();
+export async function changePasswordModule1(
+  accessToken: string,
+  newPassword: string,
+) {
+  if (getApiBaseUrl()) {
+    const res = await changePasswordWithApi(accessToken, newPassword);
+    return {
+      ok: res.ok,
+      status: res.status ?? (res.ok ? 204 : 400),
+      error: res.error,
+      errorCode: res.errorCode,
+      reasons: res.reasons,
+    };
+  }
   if (!IS_MOCK_ENABLED) return unconfiguredResponse<void>();
   return mockChangePassword(newPassword);
 }
@@ -129,9 +147,11 @@ export async function signOutModule1(): Promise<MockApiResponse<void>> {
   return mockLogout();
 }
 
-export async function getMeModule1(): Promise<MockApiResponse<AuthMeResponse>> {
+export async function getMeModule1(
+  accessToken?: string,
+): Promise<MockApiResponse<AuthMeResponse>> {
   if (getApiBaseUrl()) {
-    const token = await getSupabaseAccessToken();
+    const token = accessToken ?? (await getSupabaseAccessToken());
     if (!token) {
       return { ok: false, status: 401, errorCode: "unauthorized", error: "Sign in required." };
     }
@@ -161,10 +181,15 @@ export async function getMyProfileModule1() {
   return mockGetProfile();
 }
 
-export async function listUsersModule1(): Promise<MockApiResponse<ListAdminUsersResponse>> {
+export async function listUsersModule1(
+  limit?: number,
+  cursor?: string,
+): Promise<MockApiResponse<ListAdminUsersResponse>> {
   if (getApiBaseUrl()) {
     const token = (await getSupabaseAccessToken()) ?? "";
-    const res = await listAdminUsers(token);
+    const res = cursor
+      ? await listAdminUsers(token, limit, cursor)
+      : await listAdminUsers(token, limit);
     return {
       ok: res.ok,
       status: res.status ?? (res.ok ? 200 : 400),

@@ -11,7 +11,6 @@ import {
   assignOwnershipModule1,
   endOwnershipModule1,
   listOwnershipItemsModule1,
-  listUsersModule1,
   type OwnershipItemRecord,
 } from "@/lib/api/module1";
 import type { AdminUserRecord } from "@/lib/api/users";
@@ -28,47 +27,60 @@ export default function OwnershipMatrixPage() {
   const [selectedItemIds, setSelectedItemIds] = useState<string[]>([]);
   const [bulkOwnerId, setBulkOwnerId] = useState<string>("");
   const [bulkDeputyId, setBulkDeputyId] = useState<string>("");
-  const [bulkStartDate, setBulkStartDate] = useState<string>(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [bulkStartDate, setBulkStartDate] = useState<string>("");
   const [bulkEndDate, setBulkEndDate] = useState<string>("");
 
   const [endTarget, setEndTarget] = useState<OwnershipItemRecord | null>(null);
 
   const loadData = useCallback(async () => {
-    if (session.status !== "authenticated" || !session.accessToken) return;
+    if (session.status !== "authenticated") return;
     setLoading(true);
     setError(null);
-    const [itemsRes, usersRes] = await Promise.all([
-      listOwnershipItemsModule1(session.accessToken),
-      listUsersModule1(session.accessToken, 100),
-    ]);
+    const res = await listOwnershipItemsModule1();
     setLoading(false);
-    if (!itemsRes.ok || !itemsRes.data) {
-      setError(itemsRes.error ?? "Unable to load ownership matrix.");
+    if (!res.ok || !res.data) {
+      setError(res.error ?? "Unable to load ownership matrix.");
       return;
     }
-    setItems(itemsRes.data);
-    if (usersRes.ok && usersRes.data) {
-      setUsers(usersRes.data.items.filter((u) => u.active));
-    }
-  }, [session.status, session.accessToken]);
+    setItems(res.data.items);
+    setUsers(res.data.users.filter((u) => u.active));
+  }, [session.status]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    queueMicrotask(() => {
+      setBulkStartDate((prev) => prev || new Date().toISOString().slice(0, 10));
+    });
+  }, []);
+
+  useEffect(() => {
+    if (session.status !== "authenticated") return;
+    let cancelled = false;
+    void listOwnershipItemsModule1().then((res) => {
+      if (cancelled) return;
+      setLoading(false);
+      if (!res.ok || !res.data) {
+        setError(res.error ?? "Unable to load ownership matrix.");
+        return;
+      }
+      setItems(res.data.items);
+      setUsers(res.data.users.filter((u) => u.active));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session.status]);
 
   const handleAssign = async (
     itemIds: string[],
     ownerId: string | null,
     deputyId: string | null,
     startDate: string,
-    endDate: string | null
+    endDate: string
   ) => {
-    if (!session.accessToken || itemIds.length === 0) return;
+    if (itemIds.length === 0) return;
     setError(null);
     setNotice(null);
-    const res = await assignOwnershipModule1(session.accessToken, {
+    const res = await assignOwnershipModule1({
       itemIds,
       ownerId,
       deputyId,
@@ -85,17 +97,16 @@ export default function OwnershipMatrixPage() {
   };
 
   const handleConfirmEndOwnership = async () => {
-    if (!session.accessToken || !endTarget) return;
+    if (!endTarget) return;
     setError(null);
     setNotice(null);
-    const today = new Date().toISOString().slice(0, 10);
-    const res = await endOwnershipModule1(session.accessToken, endTarget.id, today);
+    const res = await endOwnershipModule1(endTarget.id);
     setEndTarget(null);
     if (!res.ok) {
       setError(res.error ?? "Unable to end ownership.");
       return;
     }
-    setNotice(`Ended ownership for "${endTarget.item_name}".`);
+    setNotice(`Ended ownership for "${endTarget.title}".`);
     await loadData();
   };
 
@@ -106,7 +117,7 @@ export default function OwnershipMatrixPage() {
       render: (row) => (
         <input
           type="checkbox"
-          aria-label={`Select ${row.item_name}`}
+          aria-label={`Select ${row.title}`}
           checked={selectedItemIds.includes(row.id)}
           onChange={(e) => {
             setSelectedItemIds((prev) =>
@@ -123,8 +134,10 @@ export default function OwnershipMatrixPage() {
       header: "Item",
       render: (row) => (
         <div>
-          <div className="font-medium text-[#0F172A]">{row.item_name}</div>
-          <div className="text-xs text-[#64748B]">{row.category}</div>
+          <div className="font-medium text-[#0F172A]">{row.title}</div>
+          <div className="text-xs text-[#64748B]">
+            {row.code} · {row.framework}
+          </div>
         </div>
       ),
     },
@@ -133,15 +146,15 @@ export default function OwnershipMatrixPage() {
       header: "Primary Owner",
       render: (row) => (
         <select
-          aria-label={`Primary owner for ${row.item_name}`}
+          aria-label={`Primary owner for ${row.title}`}
           value={row.owner_id ?? ""}
           onChange={(e) =>
             void handleAssign(
               [row.id],
               e.target.value || null,
               row.deputy_id,
-              row.start_date,
-              row.end_date
+              row.start_date ?? bulkStartDate,
+              row.end_date ?? ""
             )
           }
           className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-xs text-[#0F172A]"
@@ -160,15 +173,15 @@ export default function OwnershipMatrixPage() {
       header: "Deputy",
       render: (row) => (
         <select
-          aria-label={`Deputy for ${row.item_name}`}
+          aria-label={`Deputy for ${row.title}`}
           value={row.deputy_id ?? ""}
           onChange={(e) =>
             void handleAssign(
               [row.id],
               row.owner_id,
               e.target.value || null,
-              row.start_date,
-              row.end_date
+              row.start_date ?? bulkStartDate,
+              row.end_date ?? ""
             )
           }
           className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-xs text-[#0F172A]"
@@ -187,7 +200,7 @@ export default function OwnershipMatrixPage() {
       header: "Start / End",
       render: (row) => (
         <span className="text-xs text-[#64748B]">
-          {row.start_date} – {row.end_date ?? "Ongoing"}
+          {row.start_date ?? "—"} – {row.end_date ?? "Ongoing"}
         </span>
       ),
     },
@@ -231,8 +244,8 @@ export default function OwnershipMatrixPage() {
       <Module1AdminNav active="ownership" />
 
       <div className="space-y-4">
-        {error && <AlertMessage variant="error" message={error} />}
-        {notice && <AlertMessage variant="success" message={notice} />}
+        {error && <AlertMessage tone="error" message={error} />}
+        {notice && <AlertMessage tone="success" message={notice} />}
 
         {selectedItemIds.length > 0 && (
           <div className="rounded-2xl border border-[#154CB3]/25 bg-white p-4 flex flex-wrap items-end gap-3">
@@ -297,7 +310,7 @@ export default function OwnershipMatrixPage() {
                   bulkOwnerId || null,
                   bulkDeputyId || null,
                   bulkStartDate,
-                  bulkEndDate || null
+                  bulkEndDate
                 )
               }
               className="rounded-xl bg-[#011F7B] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#154CB3]"
@@ -308,12 +321,12 @@ export default function OwnershipMatrixPage() {
         )}
 
         <DataTable
+          caption="Ownership matrix"
           columns={columns}
           rows={items}
           rowKey={(row) => row.id}
           loading={loading}
-          emptyTitle="No ownership items found"
-          emptyDescription="Items in this college's ownership matrix will appear here."
+          emptyMessage="Items in this college's ownership matrix will appear here."
         />
 
         <ConfirmDialog
@@ -321,11 +334,11 @@ export default function OwnershipMatrixPage() {
           title="End item ownership?"
           description={
             endTarget
-              ? `End ownership for "${endTarget.item_name}" effective today? The item will move to the Unowned Items queue.`
+              ? `End ownership for "${endTarget.title}" effective today? The item will move to the Unowned Items queue.`
               : ""
           }
           confirmLabel="End ownership"
-          destructive
+          tone="danger"
           onCancel={() => setEndTarget(null)}
           onConfirm={() => void handleConfirmEndOwnership()}
         />

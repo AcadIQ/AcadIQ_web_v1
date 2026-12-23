@@ -41,9 +41,9 @@ export default function MagicLinkPage() {
       setStatus(
         "If that email is registered and active, a one-time sign-in link has been sent."
       );
-      if (res.data?.dev_token_preview) {
-        setDevPreviewToken(res.data.dev_token_preview);
-        setTokenInput(res.data.dev_token_preview);
+      if (res.data?.devToken) {
+        setDevPreviewToken(res.data.devToken);
+        setTokenInput(res.data.devToken);
       }
     } finally {
       setSubmitting(false);
@@ -104,8 +104,8 @@ export default function MagicLinkPage() {
               </p>
             </div>
 
-            {error && <AlertMessage variant="error" message={error} />}
-            {status && <AlertMessage variant="success" message={status} />}
+            {error && <AlertMessage tone="error" message={error} />}
+            {status && <AlertMessage tone="success" message={status} />}
 
             {mockEnabled ? (
               <>

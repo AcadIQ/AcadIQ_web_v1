@@ -860,8 +860,8 @@ export async function mockLogin(
       id: `si-${Date.now()}`,
       at: loginTime,
       ip: "127.0.0.1",
-      method: "password",
-      result: "success",
+      method: "password" as const,
+      result: "success" as const,
     },
     ...user.recent_sign_ins,
   ].slice(0, 10);
@@ -1273,7 +1273,7 @@ export async function mockCreateUser(
   }
   const now = new Date().toISOString();
   const expiresAt = addDaysIso(1); // 24h temp password per CONTRACT.md
-  const role: AppRole = input.is_admin ? "admin" : input.role;
+  const role = (input.is_admin ? "admin" : input.role) as MockUserInternal["role"];
   const created: MockUserInternal = {
     id: `u-${Date.now()}`,
     college_id: admin.data.college_id,
@@ -1393,7 +1393,7 @@ export async function mockBulkUpdateUsers(
   }
 
   for (const id of userIds) {
-    const res = await mockUpdateUser(id, patch);
+    const res = await mockUpdateUser(id, patch as UpdateAdminUserInput);
     if (!res.ok) {
       return {
         ok: false,
@@ -1547,6 +1547,24 @@ export async function mockAssignOwnership(input: {
         (u) => u.id === input.deputyId && u.college_id === admin.data!.college_id,
       )
     : null;
+
+  if (owner && !owner.active) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "inactive_user",
+      error: "Cannot assign an inactive user as primary owner. Only active users can own items.",
+    };
+  }
+
+  if (deputy && !deputy.active) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "inactive_user",
+      error: "Cannot assign an inactive user as deputy. Only active users can own items.",
+    };
+  }
 
   for (const itemId of input.itemIds) {
     const item = db.items.find(

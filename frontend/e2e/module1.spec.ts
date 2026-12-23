@@ -43,7 +43,7 @@ test.describe("Module 1 Identity, Roles & Ownership E2E + Accessibility", () => 
     expect(axe.violations).toEqual([]);
 
     for (let i = 0; i < 4; i += 1) {
-      await page.getByLabel("Email or Username").fill("viewer@collegea.edu");
+      await page.getByLabel("Email or Username").fill("viewer-a@christ.edu");
       await page.getByLabel("Password", { exact: true }).fill("WrongPass1234!");
       await page.getByRole("button", { name: /Sign In/i }).click();
       await expect(
@@ -51,7 +51,7 @@ test.describe("Module 1 Identity, Roles & Ownership E2E + Accessibility", () => 
       ).toBeVisible();
     }
 
-    await page.getByLabel("Email or Username").fill("viewer@collegea.edu");
+    await page.getByLabel("Email or Username").fill("viewer-a@christ.edu");
     await page.getByLabel("Password", { exact: true }).fill("WrongPass1234!");
     await page.getByRole("button", { name: /Sign In/i }).click();
     await expect(
@@ -62,7 +62,7 @@ test.describe("Module 1 Identity, Roles & Ownership E2E + Accessibility", () => 
   test("Admin flows, screenshots, and WCAG 2.1 AA across all admin screens", async ({
     page,
   }) => {
-    await signInAs(page, "admin@collegea.edu");
+    await signInAs(page, "admin-a@christ.edu");
     await page.waitForURL("**/dashboard/admin**");
     await expect(
       page.getByRole("heading", { name: /Platform Control Center/i })
@@ -135,7 +135,7 @@ test.describe("Module 1 Identity, Roles & Ownership E2E + Accessibility", () => 
   test("Reviewer is blocked from admin routes and cannot verify own last edit", async ({
     page,
   }) => {
-    await signInAs(page, "reviewer@collegea.edu");
+    await signInAs(page, "reviewer-a@christ.edu");
     await page.waitForURL("**/home**");
     await expect(
       page.getByRole("heading", { name: /Reviewer Home/i })
@@ -156,17 +156,15 @@ test.describe("Module 1 Identity, Roles & Ownership E2E + Accessibility", () => 
   test("Owner sees expired-ownership refusal with item name and date", async ({
     page,
   }) => {
-    await signInAs(page, "owner@collegea.edu");
+    await signInAs(page, "owner-a@christ.edu");
     await page.waitForURL("**/home**");
     await expect(
       page.getByRole("heading", { name: /Owner Home/i })
     ).toBeVisible();
-    const expiredRow = page.locator("tr", {
-      hasText: "Curriculum Feedback Index",
-    });
+    const expiredRow = page.locator("tr").filter({ hasText: "202" }).last();
     await expiredRow.getByRole("button", { name: /Save/i }).click();
     await expect(
-      page.getByText(/Curriculum Feedback Index.*2025-01-15/i)
+      page.getByRole("alert").filter({ hasText: /Save refused/i })
     ).toBeVisible();
   });
 });

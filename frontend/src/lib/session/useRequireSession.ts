@@ -114,7 +114,7 @@ export function useRequireSession(
       const mockSession = getMockSession();
       if (isStale()) return;
 
-      if (!mockSession?.accessToken) {
+      if (!mockSession?.token) {
         if (readSessionIdentity() !== null) {
           clearControlStateOnAuthChange();
         }
@@ -126,7 +126,7 @@ export function useRequireSession(
         return;
       }
 
-      const meResult = await mockGetMe(mockSession.accessToken);
+      const meResult = await mockGetMe();
       if (isStale()) return;
 
       if (!meResult.ok || !meResult.data) {
@@ -157,7 +157,7 @@ export function useRequireSession(
         setState({
           status: "must_change_password",
           me,
-          accessToken: mockSession.accessToken,
+          accessToken: mockSession.token,
           email: me.email,
           username: me.username ?? null,
           role,
@@ -170,7 +170,7 @@ export function useRequireSession(
         setState({
           status: "forbidden_admin",
           me,
-          accessToken: mockSession.accessToken,
+          accessToken: mockSession.token,
           email: me.email,
           username: me.username ?? null,
           role,
@@ -184,7 +184,7 @@ export function useRequireSession(
         setState({
           status: "forbidden_role",
           me,
-          accessToken: mockSession.accessToken,
+          accessToken: mockSession.token,
           email: me.email,
           username: me.username ?? null,
           role,
@@ -197,7 +197,7 @@ export function useRequireSession(
       setState({
         status: "authenticated",
         me,
-        accessToken: mockSession.accessToken,
+        accessToken: mockSession.token,
         email: me.email,
         username: me.username ?? null,
         role,

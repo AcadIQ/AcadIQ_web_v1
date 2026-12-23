@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
@@ -17,7 +17,7 @@ import {
 import type { AdminUserRecord } from "@/lib/api/users";
 import { useRequireSession } from "@/lib/session/useRequireSession";
 
-export default function AdminUserDetailPage() {
+function AdminUserDetailContent() {
   const params = useParams<{ id: string }>();
   const userId = params?.id ?? "";
   const session = useRequireSession({ requireAdmin: true });
@@ -29,12 +29,11 @@ export default function AdminUserDetailPage() {
   const [signIns, setSignIns] = useState<SignInEventRecord[]>([]);
 
   useEffect(() => {
-    if (session.status !== "authenticated" || !session.accessToken || !userId) {
+    if (session.status !== "authenticated" || !userId) {
       return;
     }
     let cancelled = false;
-    setLoading(true);
-    void getUserDetailModule1(session.accessToken, userId).then((res) => {
+    void getUserDetailModule1(userId).then((res) => {
       if (cancelled) return;
       setLoading(false);
       if (!res.ok || !res.data) {
@@ -42,13 +41,13 @@ export default function AdminUserDetailPage() {
         return;
       }
       setUser(res.data.user);
-      setOwnedItems(res.data.owned_items);
-      setSignIns(res.data.recent_sign_ins);
+      setOwnedItems(res.data.ownedItems);
+      setSignIns(res.data.recentSignIns);
     });
     return () => {
       cancelled = true;
     };
-  }, [session.status, session.accessToken, userId]);
+  }, [session.status, userId]);
 
   const itemColumns: DataTableColumn<OwnershipItemRecord>[] = [
     {
@@ -56,8 +55,10 @@ export default function AdminUserDetailPage() {
       header: "Item",
       render: (row) => (
         <div>
-          <div className="font-medium text-[#0F172A]">{row.item_name}</div>
-          <div className="text-xs text-[#64748B]">{row.category}</div>
+          <div className="font-medium text-[#0F172A]">{row.title}</div>
+          <div className="text-xs text-[#64748B]">
+            {row.code} · {row.framework}
+          </div>
         </div>
       ),
     },
@@ -70,15 +71,15 @@ export default function AdminUserDetailPage() {
     {
       key: "dates",
       header: "Period",
-      render: (row) => `${row.start_date} – ${row.end_date ?? "Ongoing"}`,
+      render: (row) => `${row.start_date ?? "—"} – ${row.end_date ?? "Ongoing"}`,
     },
     {
       key: "status",
       header: "Status",
       render: (row) => (
         <StatusBadge
-          status={row.status === "verified" ? "on_track" : "watch"}
-          label={row.status}
+          status={row.verified ? "on_track" : "watch"}
+          label={row.verified ? "verified" : "pending"}
         />
       ),
     },
@@ -86,9 +87,9 @@ export default function AdminUserDetailPage() {
 
   const signInColumns: DataTableColumn<SignInEventRecord>[] = [
     {
-      key: "occurred_at",
+      key: "at",
       header: "Timestamp",
-      render: (row) => new Date(row.occurred_at).toLocaleString(),
+      render: (row) => new Date(row.at).toLocaleString(),
     },
     {
       key: "method",
@@ -96,12 +97,12 @@ export default function AdminUserDetailPage() {
       render: (row) => row.method,
     },
     {
-      key: "outcome",
+      key: "result",
       header: "Outcome",
       render: (row) => (
         <StatusBadge
-          status={row.outcome === "success" ? "on_track" : "at_risk"}
-          label={row.outcome}
+          status={row.result === "success" ? "on_track" : "at_risk"}
+          label={row.result}
         />
       ),
     },
@@ -128,7 +129,7 @@ export default function AdminUserDetailPage() {
           </Link>
         </div>
 
-        {error && <AlertMessage variant="error" message={error} />}
+        {error && <AlertMessage tone="error" message={error} />}
 
         {user && (
           <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 flex flex-wrap items-center justify-between gap-4">
@@ -157,27 +158,41 @@ export default function AdminUserDetailPage() {
         <div className="space-y-3">
           <h2 className="text-sm font-bold text-[#0F172A]">Owned Items</h2>
           <DataTable
+            caption="Owned items"
             columns={itemColumns}
             rows={ownedItems}
             rowKey={(row) => row.id}
             loading={loading}
-            emptyTitle="No owned items"
-            emptyDescription="This user is not currently assigned as primary owner or deputy on any item."
+            emptyMessage="This user is not currently assigned as primary owner or deputy on any item."
           />
         </div>
 
         <div className="space-y-3">
           <h2 className="text-sm font-bold text-[#0F172A]">Recent Sign-Ins</h2>
           <DataTable
+            caption="Recent sign-ins"
             columns={signInColumns}
             rows={signIns}
             rowKey={(row) => row.id}
             loading={loading}
-            emptyTitle="No recent sign-in events"
-            emptyDescription="Sign-in attempts for this user will appear here."
+            emptyMessage="Sign-in attempts for this user will appear here."
           />
         </div>
       </div>
     </DashboardShell>
+  );
+}
+
+export default function AdminUserDetailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] text-sm text-[#64748B]">
+          Loading user details...
+        </div>
+      }
+    >
+      <AdminUserDetailContent />
+    </Suspense>
   );
 }

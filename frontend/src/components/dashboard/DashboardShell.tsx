@@ -31,12 +31,12 @@ export interface DashboardShellProps {
 }
 
 const DEV_SWITCH_ACCOUNTS: { label: string; email: string }[] = [
-  { label: "Admin (College A)", email: "admin@collegea.edu" },
-  { label: "Owner (College A)", email: "owner@collegea.edu" },
-  { label: "Reviewer (College A)", email: "reviewer@collegea.edu" },
-  { label: "Viewer (College A)", email: "viewer@collegea.edu" },
-  { label: "Guest (College A)", email: "guest@collegea.edu" },
-  { label: "Admin (College B)", email: "admin@collegeb.edu" },
+  { label: "Admin (College A)", email: "admin-a@christ.edu" },
+  { label: "Owner (College A)", email: "owner-a@christ.edu" },
+  { label: "Reviewer (College A)", email: "reviewer-a@christ.edu" },
+  { label: "Viewer (College A)", email: "viewer-a@christ.edu" },
+  { label: "Guest (College A)", email: "guest-a@audit.org" },
+  { label: "Admin (College B)", email: "admin-b@xaviers.edu" },
 ];
 
 export function DashboardShell({

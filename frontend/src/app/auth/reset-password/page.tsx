@@ -19,9 +19,11 @@ export default function ResetPasswordPage() {
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const t = params.get("token");
-    if (t) setToken(t);
+    queueMicrotask(() => {
+      const params = new URLSearchParams(window.location.search);
+      const t = params.get("token");
+      if (t) setToken(t);
+    });
   }, []);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -84,7 +86,7 @@ export default function ResetPasswordPage() {
               </p>
             </div>
 
-            {error && <AlertMessage variant="error" message={error} />}
+            {error && <AlertMessage tone="error" message={error} />}
 
             {mockEnabled ? (
               <form onSubmit={handleSubmit} className="space-y-4">

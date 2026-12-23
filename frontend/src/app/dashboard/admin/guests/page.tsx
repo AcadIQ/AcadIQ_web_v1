@@ -19,18 +19,6 @@ import {
 } from "@/lib/api/module1";
 import { useRequireSession } from "@/lib/session/useRequireSession";
 
-function defaultExpiryDate(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + MODULE1_DEFAULTS.guestAccess.defaultDays);
-  return d.toISOString().slice(0, 10);
-}
-
-function maxExpiryDate(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + MODULE1_DEFAULTS.guestAccess.maxDays);
-  return d.toISOString().slice(0, 10);
-}
-
 export default function GuestAccessPage() {
   const session = useRequireSession({ requireAdmin: true });
   const [guests, setGuests] = useState<GuestGrantRecord[]>([]);
@@ -42,18 +30,20 @@ export default function GuestAccessPage() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [publishedYear, setPublishedYear] = useState("");
-  const [expiresOn, setExpiresOn] = useState(defaultExpiryDate);
+  const [expiresInDays, setExpiresInDays] = useState<number>(
+    MODULE1_DEFAULTS.guestDefaultDays
+  );
   const [submitting, setSubmitting] = useState(false);
 
   const [revokeTarget, setRevokeTarget] = useState<GuestGrantRecord | null>(null);
 
   const loadData = useCallback(async () => {
-    if (session.status !== "authenticated" || !session.accessToken) return;
+    if (session.status !== "authenticated") return;
     setLoading(true);
     setError(null);
     const [guestsRes, yearsRes] = await Promise.all([
-      listGuestsModule1(session.accessToken),
-      listPublishedYearsModule1(session.accessToken),
+      listGuestsModule1(),
+      listPublishedYearsModule1(),
     ]);
     setLoading(false);
     if (!guestsRes.ok || !guestsRes.data) {
@@ -67,33 +57,54 @@ export default function GuestAccessPage() {
         setPublishedYear(yearsRes.data[0]);
       }
     }
-  }, [session.status, session.accessToken, publishedYear]);
+  }, [session.status, publishedYear]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    if (session.status !== "authenticated") return;
+    let cancelled = false;
+    void (async () => {
+      const [guestsRes, yearsRes] = await Promise.all([
+        listGuestsModule1(),
+        listPublishedYearsModule1(),
+      ]);
+      if (cancelled) return;
+      setLoading(false);
+      if (!guestsRes.ok || !guestsRes.data) {
+        setError(guestsRes.error ?? "Unable to load guest grants.");
+        return;
+      }
+      setGuests(guestsRes.data);
+      if (yearsRes.ok && yearsRes.data) {
+        setYears(yearsRes.data);
+        setPublishedYear((prev) => prev || yearsRes.data![0] || "");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session.status]);
 
   const handleCreateGuest = async (e: FormEvent) => {
     e.preventDefault();
-    if (!session.accessToken) return;
     setError(null);
     setNotice(null);
 
-    const today = new Date().toISOString().slice(0, 10);
-    const maxDate = maxExpiryDate();
-    if (expiresOn < today || expiresOn > maxDate) {
+    if (
+      expiresInDays < 1 ||
+      expiresInDays > MODULE1_DEFAULTS.guestMaxDays
+    ) {
       setError(
-        `Guest access expiry must be between today and ${MODULE1_DEFAULTS.guestAccess.maxDays} days from today (${maxDate}).`
+        `Guest access duration must be between 1 and ${MODULE1_DEFAULTS.guestMaxDays} days.`
       );
       return;
     }
 
     setSubmitting(true);
-    const res = await createGuestModule1(session.accessToken, {
+    const res = await createGuestModule1({
       full_name: fullName.trim(),
       email: email.trim(),
       published_year: publishedYear,
-      expires_on: expiresOn,
+      expires_in_days: expiresInDays,
     });
     setSubmitting(false);
     if (!res.ok || !res.data) {
@@ -102,18 +113,18 @@ export default function GuestAccessPage() {
     }
     setFullName("");
     setEmail("");
-    setExpiresOn(defaultExpiryDate());
+    setExpiresInDays(MODULE1_DEFAULTS.guestDefaultDays);
     setNotice(
-      `Created guest access for ${res.data.email} (${res.data.published_year}, expires ${res.data.expires_on}).`
+      `Created guest access for ${res.data.email} (${res.data.published_year}).`
     );
     await loadData();
   };
 
   const handleConfirmRevoke = async () => {
-    if (!session.accessToken || !revokeTarget) return;
+    if (!revokeTarget) return;
     const target = revokeTarget;
     setRevokeTarget(null);
-    const res = await revokeGuestModule1(session.accessToken, target.id);
+    const res = await revokeGuestModule1(target.user_id);
     if (!res.ok) {
       setError(res.error ?? "Unable to revoke guest access.");
       return;
@@ -140,16 +151,16 @@ export default function GuestAccessPage() {
     },
     {
       key: "expires",
-      header: "Expires On",
-      render: (row) => row.expires_on,
+      header: "Expires At",
+      render: (row) => new Date(row.expires_at).toLocaleDateString(),
     },
     {
       key: "status",
       header: "Status",
       render: (row) => (
         <StatusBadge
-          status={row.status === "active" ? "on_track" : "at_risk"}
-          label={row.status}
+          status={row.active && !row.expired ? "on_track" : "at_risk"}
+          label={row.expired ? "Expired" : row.active ? "Active" : "Ended"}
         />
       ),
     },
@@ -158,7 +169,7 @@ export default function GuestAccessPage() {
       header: "Actions",
       align: "right",
       render: (row) =>
-        row.status === "active" ? (
+        row.active && !row.expired ? (
           <button
             type="button"
             onClick={() => setRevokeTarget(row)}
@@ -177,14 +188,14 @@ export default function GuestAccessPage() {
       activeModuleId={0}
       moduleEyebrow="ADMINISTRATION · GUEST ACCESS"
       title="Guest Access Grants"
-      subtitle={`Grant read-only access to one published year (${MODULE1_DEFAULTS.guestAccess.defaultDays} days default, ${MODULE1_DEFAULTS.guestAccess.maxDays} days maximum).`}
+      subtitle={`Grant read-only access to one published year (${MODULE1_DEFAULTS.guestDefaultDays} days default, ${MODULE1_DEFAULTS.guestMaxDays} days maximum).`}
       requireAdmin
     >
       <Module1AdminNav active="guests" />
 
       <div className="space-y-6">
-        {error && <AlertMessage variant="error" message={error} />}
-        {notice && <AlertMessage variant="success" message={notice} />}
+        {error && <AlertMessage tone="error" message={error} />}
+        {notice && <AlertMessage tone="success" message={notice} />}
 
         <form
           onSubmit={handleCreateGuest}
@@ -236,18 +247,18 @@ export default function GuestAccessPage() {
 
             <FormField
               id="guest-expiry"
-              label="Expires On"
-              hint={`Default ${MODULE1_DEFAULTS.guestAccess.defaultDays}d · Max ${MODULE1_DEFAULTS.guestAccess.maxDays}d`}
+              label="Duration (Days)"
+              hint={`Default ${MODULE1_DEFAULTS.guestDefaultDays}d · Max ${MODULE1_DEFAULTS.guestMaxDays}d`}
               required
             >
               <input
                 id="guest-expiry"
-                type="date"
+                type="number"
                 required
-                min={new Date().toISOString().slice(0, 10)}
-                max={maxExpiryDate()}
-                value={expiresOn}
-                onChange={(e) => setExpiresOn(e.target.value)}
+                min={1}
+                max={MODULE1_DEFAULTS.guestMaxDays}
+                value={expiresInDays}
+                onChange={(e) => setExpiresInDays(Number(e.target.value))}
                 className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2 text-sm"
               />
             </FormField>
@@ -264,12 +275,12 @@ export default function GuestAccessPage() {
         </form>
 
         <DataTable
+          caption="Guest access grants"
           columns={columns}
           rows={guests}
           rowKey={(row) => row.id}
           loading={loading}
-          emptyTitle="No guest grants"
-          emptyDescription="Guest access grants for published years will appear here."
+          emptyMessage="Guest access grants for published years will appear here."
         />
 
         <ConfirmDialog
@@ -281,7 +292,7 @@ export default function GuestAccessPage() {
               : ""
           }
           confirmLabel="End access early"
-          destructive
+          tone="danger"
           onCancel={() => setRevokeTarget(null)}
           onConfirm={() => void handleConfirmRevoke()}
         />
