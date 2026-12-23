@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   Check,
@@ -21,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { PLATFORMS_MODULES } from "@/data/modulesRegistry";
 import {
   useAcadIQControlState,
@@ -28,17 +30,29 @@ import {
   type ManagedUserRole,
   type ManagedUserStatus,
 } from "@/lib/admin/controlStore";
+import {
+  bulkUpdateUsersModule1,
+  createUserModule1,
+  isUsingMockBackend,
+  listUsersModule1,
+  resendInviteModule1,
+  updateUserModule1,
+} from "@/lib/api/module1";
 import { getApiBaseUrl } from "@/lib/api/overview";
 import {
-  createAdminUser,
-  listAdminUsers,
-  resendAdminUserInvite,
-  updateAdminUser,
   type AdminUserRecord,
   type AppRole,
   type InviteStatus,
 } from "@/lib/api/users";
+import { getMockSession } from "@/lib/mock/module1MockServer";
 import { getSupabaseAccessToken } from "@/lib/supabase/client";
+
+async function getActiveAccessToken(): Promise<string | null> {
+  if (isUsingMockBackend()) {
+    return getMockSession()?.accessToken ?? null;
+  }
+  return getSupabaseAccessToken();
+}
 
 export interface UsersTabProps {
   currentUserId?: string;
@@ -143,10 +157,11 @@ function mergeUniqueUsers(
  */
 export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps) {
   const apiBaseUrl = getApiBaseUrl();
+  const hasDirectoryBackend = Boolean(apiBaseUrl) || isUsingMockBackend();
 
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
-  const [isLoading, setIsLoading] = useState<boolean>(() => Boolean(apiBaseUrl));
+  const [isLoading, setIsLoading] = useState<boolean>(() => hasDirectoryBackend);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -155,6 +170,15 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     useState<DeliveryWarningState | null>(null);
 
   const [busyUserIds, setBusyUserIds] = useState<Record<string, boolean>>({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkRole, setBulkRole] = useState<AppRole>("viewer");
+  const [pendingRoleChange, setPendingRoleChange] = useState<{
+    user: AdminUserRecord;
+    nextRole: AppRole;
+  } | null>(null);
 
   // Invite dialog state
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -186,13 +210,13 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
   }, []);
 
   useEffect(() => {
-    if (!apiBaseUrl) {
+    if (!hasDirectoryBackend) {
       return;
     }
 
     let cancelled = false;
     void (async () => {
-      const token = await getSupabaseAccessToken();
+      const token = await getActiveAccessToken();
       if (cancelled) {
         return;
       }
@@ -204,7 +228,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
         return;
       }
 
-      const result = await listAdminUsers(token, DEFAULT_PAGE_LIMIT);
+      const result = await listUsersModule1(token, DEFAULT_PAGE_LIMIT);
       if (cancelled) {
         return;
       }
@@ -226,16 +250,16 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     return () => {
       cancelled = true;
     };
-  }, [apiBaseUrl]);
+  }, [hasDirectoryBackend]);
 
   const handleRefresh = useCallback(async () => {
-    if (!apiBaseUrl) {
+    if (!hasDirectoryBackend) {
       return;
     }
     setIsLoading(true);
     setLoadError(null);
 
-    const token = await getSupabaseAccessToken();
+    const token = await getActiveAccessToken();
     if (!token) {
       setLoadError(
         "Sign in with an active Apex Admin session to manage tenant users.",
@@ -244,7 +268,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       return;
     }
 
-    const result = await listAdminUsers(token, DEFAULT_PAGE_LIMIT);
+    const result = await listUsersModule1(token, DEFAULT_PAGE_LIMIT);
     if (!result.ok || !result.data) {
       setLoadError(
         formatUsersApiError(result, "Unable to load tenant user directory."),
@@ -256,7 +280,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     setUsers(result.data.items);
     setNextCursor(result.data.next_cursor);
     setIsLoading(false);
-  }, [apiBaseUrl]);
+  }, [hasDirectoryBackend]);
 
   const handleLoadMore = useCallback(async () => {
     if (!nextCursor || isLoadingMore) {
@@ -265,14 +289,14 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     setIsLoadingMore(true);
     setActionError(null);
 
-    const token = await getSupabaseAccessToken();
+    const token = await getActiveAccessToken();
     if (!token) {
       setActionError("Missing session token. Please sign in again.");
       setIsLoadingMore(false);
       return;
     }
 
-    const result = await listAdminUsers(token, DEFAULT_PAGE_LIMIT, nextCursor);
+    const result = await listUsersModule1(token, DEFAULT_PAGE_LIMIT, nextCursor);
     if (!result.ok || !result.data) {
       setActionError(
         formatUsersApiError(result, "Failed to load additional users."),
@@ -398,7 +422,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     setInviteErrors({});
     setActionError(null);
 
-    const token = await getSupabaseAccessToken();
+    const token = await getActiveAccessToken();
     if (!token) {
       setInviteErrors({
         form: "Missing session token. Please sign in again.",
@@ -408,7 +432,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     }
 
     const effectiveRole: AppRole = makeAdmin ? "admin" : role;
-    const result = await createAdminUser(token, {
+    const result = await createUserModule1(token, {
       full_name: fullName.trim(),
       email: email.trim(),
       ...(username.trim() ? { username: username.trim() } : {}),
@@ -455,14 +479,14 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       setActionError(null);
       setUserBusy(targetUser.id, true);
 
-      const token = await getSupabaseAccessToken();
+      const token = await getActiveAccessToken();
       if (!token) {
         setActionError("Missing session token. Please sign in again.");
         setUserBusy(targetUser.id, false);
         return;
       }
 
-      const result = await resendAdminUserInvite(token, targetUser.id);
+      const result = await resendInviteModule1(token, targetUser.id);
       if (!result.ok || !result.data) {
         setActionError(
           formatUsersApiError(result, "Unable to resend user invitation."),
@@ -504,7 +528,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     [setUserBusy],
   );
 
-  const handleRoleChange = useCallback(
+  const executeRoleChange = useCallback(
     async (targetUser: AdminUserRecord, nextRole: AppRole) => {
       if (nextRole === targetUser.role) {
         return;
@@ -513,15 +537,16 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       setStatusMessage(null);
       setUserBusy(targetUser.id, true);
 
-      const token = await getSupabaseAccessToken();
+      const token = await getActiveAccessToken();
       if (!token) {
         setActionError("Missing session token. Please sign in again.");
         setUserBusy(targetUser.id, false);
         return;
       }
 
-      const result = await updateAdminUser(token, targetUser.id, {
+      const result = await updateUserModule1(token, targetUser.id, {
         role: nextRole,
+        is_admin: nextRole === "admin",
       });
       if (!result.ok || !result.data) {
         setActionError(
@@ -543,6 +568,49 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     [setUserBusy],
   );
 
+  const handleRoleChange = useCallback(
+    (targetUser: AdminUserRecord, nextRole: AppRole) => {
+      if (nextRole === targetUser.role) return;
+      setPendingRoleChange({ user: targetUser, nextRole });
+    },
+    [],
+  );
+
+  const handleBulkAction = async (patch: { active?: boolean; role?: AppRole }) => {
+    if (selectedIds.length === 0) return;
+    setActionError(null);
+    setStatusMessage(null);
+    const token = await getActiveAccessToken();
+    if (!token) {
+      setActionError("Missing session token. Please sign in again.");
+      return;
+    }
+    const res = await bulkUpdateUsersModule1(token, selectedIds, patch);
+    if (!res.ok || !res.data) {
+      setActionError(res.error ?? "Bulk user update failed.");
+      return;
+    }
+    const updatedMap = new Map(res.data.updated.map((u) => [u.id, u]));
+    setUsers((prev) => prev.map((u) => updatedMap.get(u.id) ?? u));
+    setSelectedIds([]);
+    setStatusMessage(`Updated ${res.data.updated.length} user(s).`);
+  };
+
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return users.filter((u) => {
+      if (roleFilter !== "all" && u.role !== roleFilter) return false;
+      if (statusFilter === "active" && !u.active) return false;
+      if (statusFilter === "inactive" && u.active) return false;
+      if (!q) return true;
+      return (
+        u.full_name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        (u.username ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [users, searchQuery, roleFilter, statusFilter]);
+
   const handleConfirmToggleActive = async () => {
     if (!confirmTarget) {
       return;
@@ -555,7 +623,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     setStatusMessage(null);
     setUserBusy(targetUser.id, true);
 
-    const token = await getSupabaseAccessToken();
+    const token = await getActiveAccessToken();
     if (!token) {
       setActionError("Missing session token. Please sign in again.");
       setIsConfirmingToggle(false);
@@ -564,7 +632,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       return;
     }
 
-    const result = await updateAdminUser(token, targetUser.id, {
+    const result = await updateUserModule1(token, targetUser.id, {
       active: nextActive,
     });
 
@@ -593,12 +661,66 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     setConfirmTarget(null);
   };
 
-  if (!apiBaseUrl) {
+  if (!hasDirectoryBackend) {
     return <LocalAccessDirectory />;
   }
 
   return (
     <div className="space-y-4">
+      <nav
+        aria-label="Identity and ownership administration"
+        className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white p-2"
+      >
+        <Link
+          href="/dashboard/admin"
+          className="rounded-lg bg-[#011F7B] px-3 py-1.5 text-xs font-semibold text-white"
+        >
+          Users &amp; Invites
+        </Link>
+        <Link
+          href="/dashboard/admin/ownership"
+          className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+        >
+          Ownership Matrix
+        </Link>
+        <Link
+          href="/dashboard/admin/handover"
+          className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+        >
+          Hand-Over
+        </Link>
+        <Link
+          href="/dashboard/admin/unowned"
+          className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+        >
+          Unowned Items
+        </Link>
+        <Link
+          href="/dashboard/admin/guests"
+          className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+        >
+          Guest Access
+        </Link>
+      </nav>
+
+      <ConfirmDialog
+        open={Boolean(pendingRoleChange)}
+        title="Confirm role change"
+        description={
+          pendingRoleChange
+            ? `Change ${pendingRoleChange.user.full_name}'s role from ${pendingRoleChange.user.role} to ${pendingRoleChange.nextRole}?`
+            : ""
+        }
+        confirmLabel="Confirm role change"
+        onCancel={() => setPendingRoleChange(null)}
+        onConfirm={() => {
+          if (pendingRoleChange) {
+            const { user, nextRole } = pendingRoleChange;
+            setPendingRoleChange(null);
+            void executeRoleChange(user, nextRole);
+          }
+        }}
+      />
       {statusMessage && (
         <div
           role="status"
@@ -746,10 +868,109 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto">
+          <div className="px-5 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC]/60 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Search users"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search name, email, username..."
+                  className="rounded-lg border border-[#E2E8F0] bg-white pl-8 pr-3 py-1.5 text-xs text-[#0F172A] focus:border-[#154CB3] focus:outline-none"
+                />
+              </div>
+              <select
+                aria-label="Filter by role"
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
+                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
+              >
+                <option value="all">All roles</option>
+                {ROLE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Filter by status"
+                value={statusFilter}
+                onChange={(e) =>
+                  setStatusFilter(e.target.value as "all" | "active" | "inactive")
+                }
+                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
+              >
+                <option value="all">All statuses</option>
+                <option value="active">Active only</option>
+                <option value="inactive">Disabled only</option>
+              </select>
+            </div>
+
+            {selectedIds.length > 0 && isUsingMockBackend() && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-[#011F7B]">
+                  {selectedIds.length} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleBulkAction({ active: true })}
+                  className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+                >
+                  Enable selected
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleBulkAction({ active: false })}
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                >
+                  Disable selected
+                </button>
+                <select
+                  aria-label="Bulk role"
+                  value={bulkRole}
+                  onChange={(e) => setBulkRole(e.target.value as AppRole)}
+                  className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-xs text-[#0F172A]"
+                >
+                  {ROLE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void handleBulkAction({ role: bulkRole })}
+                  className="rounded-lg bg-[#011F7B] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#154CB3]"
+                >
+                  Apply role
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-[#E2E8F0] text-left text-xs">
                 <thead className="bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-[0.05em] text-[#64748B]">
                   <tr>
+                    <th scope="col" className="px-3 py-3 w-8">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible users"
+                        checked={
+                          filteredUsers.length > 0 &&
+                          filteredUsers.every((u) => selectedIds.includes(u.id))
+                        }
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedIds(filteredUsers.map((u) => u.id));
+                          } else {
+                            setSelectedIds([]);
+                          }
+                        }}
+                      />
+                    </th>
                     <th scope="col" className="px-4 py-3">
                       Name
                     </th>
@@ -783,7 +1004,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0] bg-[#FFFFFF]">
-                  {users.map((user) => {
+                  {filteredUsers.map((user) => {
                     const isSelf = Boolean(currentUserId && user.id === currentUserId);
                     const isRowBusy = Boolean(busyUserIds[user.id]);
                     const inviteBadge = INVITE_STATUS_STYLE[user.invite_status];
@@ -794,9 +1015,28 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
 
                     return (
                       <tr key={user.id} className="hover:bg-[#F8FAFC]/70">
+                        <td className="px-3 py-3">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${user.full_name}`}
+                            checked={selectedIds.includes(user.id)}
+                            onChange={(e) => {
+                              setSelectedIds((prev) =>
+                                e.target.checked
+                                  ? [...prev, user.id]
+                                  : prev.filter((id) => id !== user.id)
+                              );
+                            }}
+                          />
+                        </td>
                         <td className="px-4 py-3 font-semibold text-[#0F172A] whitespace-nowrap">
                           <div className="flex items-center gap-2">
-                            <span>{user.full_name}</span>
+                            <Link
+                              href={`/dashboard/admin/users/${user.id}`}
+                              className="text-[#011F7B] hover:underline"
+                            >
+                              {user.full_name}
+                            </Link>
                             {isSelf && (
                               <span className="inline-flex items-center rounded-full border border-[#154CB3]/25 bg-[#154CB3]/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[#011F7B]">
                                 You
