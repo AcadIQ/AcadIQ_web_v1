@@ -44,8 +44,10 @@ import type {
   InstitutionalOverviewPayload,
   KeyObservationItem,
   KpiMetric,
+  ReadinessStatus,
 } from "@/types/institutional";
 
+export const DEFAULT_INSTITUTION_NAME = "AcadIQ University";
 export const CONTROL_STORAGE_KEY = "acadiq_control_state_v1";
 const CONTROL_EVENT_NAME = "acadiq-control-state-changed";
 const CONTROL_STATE_ENDPOINT_PATH = "/api/v1/admin/control-state";
@@ -188,6 +190,8 @@ export interface ControlStoreSnapshot {
   hasPersistedOverrides: boolean;
   syncStatus: ControlSyncStatus;
   syncError: string | null;
+  isHydrating: boolean;
+  lastSyncedAt: string | null;
 }
 
 const DEFAULT_CONNECTORS: DataConnectorControl[] = [
@@ -421,7 +425,10 @@ export function createDefaultControlState(): AcadIQControlState {
   return {
     version: 1,
     autoDeriveKpis: true,
-    overview: cloneOverview(OVERVIEW_MOCK_DATA),
+    overview: {
+      ...cloneOverview(OVERVIEW_MOCK_DATA),
+      institutionName: DEFAULT_INSTITUTION_NAME,
+    },
     modules: PLATFORMS_MODULES.map((mod) => ({
       id: mod.id,
       code: mod.code,
@@ -562,6 +569,34 @@ export function recomputeDerivedKpis(
   });
 }
 
+function clampScorePct(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(100, Math.round(value * 10) / 10));
+}
+
+function isValidReadinessStatus(value: unknown): value is ReadinessStatus {
+  return value === "on_track" || value === "watch" || value === "at_risk";
+}
+
+function normalizeServerFrameworkReadiness(
+  items: FrameworkReadinessItem[],
+): FrameworkReadinessItem[] {
+  return items.map((item) => {
+    const scorePct = clampScorePct(item.scorePct);
+    return {
+      ...item,
+      scorePct,
+      openGapsCount: Math.max(0, Math.round(item.openGapsCount)),
+      sharedElementsCount: Math.max(0, Math.round(item.sharedElementsCount)),
+      status: isValidReadinessStatus(item.status)
+        ? item.status
+        : deriveReadinessStatus(scorePct),
+    };
+  });
+}
+
 /**
  * Updates framework readiness items while keeping derived status consistent.
  */
@@ -569,7 +604,7 @@ export function updateFrameworkStatuses(
   items: FrameworkReadinessItem[],
 ): FrameworkReadinessItem[] {
   return items.map((item) => {
-    const scorePct = Math.max(0, Math.min(100, Math.round(item.scorePct)));
+    const scorePct = clampScorePct(item.scorePct);
     return {
       ...item,
       scorePct,
@@ -956,22 +991,29 @@ function normalizeParsedControlState(
   const esg = normalizeEsgSlice(parsed.esg, fallbackEsg);
 
   if (hasAllBaseArrays) {
+    const normalizedInstitutionName =
+      (ov.institutionName as string).trim() || DEFAULT_INSTITUTION_NAME;
+    const overviewPayload: InstitutionalOverviewPayload = {
+      institutionName: normalizedInstitutionName,
+      briefLabel: ov.briefLabel as string,
+      dataLayerStatus: ov.dataLayerStatus as string,
+      reportingCycle: ov.reportingCycle as string,
+      lastUpdated: ov.lastUpdated as string,
+      kpis: ov.kpis as KpiMetric[],
+      frameworkReadiness: normalizeServerFrameworkReadiness(
+        ov.frameworkReadiness as FrameworkReadinessItem[],
+      ),
+      keyObservations: ov.keyObservations as KeyObservationItem[],
+      dataConfidenceMix: ov.dataConfidenceMix as DataConfidenceSegment[],
+    };
+    if (typeof ov.isEmptyWorkspace === "boolean") {
+      overviewPayload.isEmptyWorkspace = ov.isEmptyWorkspace;
+    }
+
     return {
       version: 1,
       autoDeriveKpis: parsed.autoDeriveKpis as boolean,
-      overview: {
-        institutionName: ov.institutionName as string,
-        briefLabel: ov.briefLabel as string,
-        dataLayerStatus: ov.dataLayerStatus as string,
-        reportingCycle: ov.reportingCycle as string,
-        lastUpdated: ov.lastUpdated as string,
-        kpis: ov.kpis as KpiMetric[],
-        frameworkReadiness: updateFrameworkStatuses(
-          ov.frameworkReadiness as FrameworkReadinessItem[],
-        ),
-        keyObservations: ov.keyObservations as KeyObservationItem[],
-        dataConfidenceMix: ov.dataConfidenceMix as DataConfidenceSegment[],
-      },
+      overview: overviewPayload,
       modules: parsed.modules as ModuleControlRecord[],
       validationGates: parsed.validationGates as ValidationGateControl[],
       connectors: parsed.connectors as DataConnectorControl[],
@@ -987,6 +1029,10 @@ function normalizeParsedControlState(
   }
 
   const safeDefaults = defaults!;
+  const fallbackInstitutionName =
+    typeof ov.institutionName === "string" && ov.institutionName.trim()
+      ? ov.institutionName
+      : safeDefaults.overview.institutionName;
   return {
     version: 1,
     autoDeriveKpis:
@@ -996,9 +1042,10 @@ function normalizeParsedControlState(
     overview: {
       ...safeDefaults.overview,
       ...ov,
+      institutionName: fallbackInstitutionName,
       kpis: Array.isArray(ov.kpis) ? ov.kpis : safeDefaults.overview.kpis,
       frameworkReadiness: Array.isArray(ov.frameworkReadiness)
-        ? updateFrameworkStatuses(ov.frameworkReadiness)
+        ? normalizeServerFrameworkReadiness(ov.frameworkReadiness)
         : safeDefaults.overview.frameworkReadiness,
       keyObservations: Array.isArray(ov.keyObservations)
         ? ov.keyObservations
@@ -1083,6 +1130,7 @@ export function writeStoredControlState(
 export function clearStoredControlState(emitEvent = true): void {
   hydratedForToken = null;
   inFlightHydrationToken = null;
+  inFlightHydrationPromise = null;
 
   if (typeof window === "undefined") {
     return;
@@ -1239,6 +1287,8 @@ const SERVER_SNAPSHOT: ControlStoreSnapshot = {
   hasPersistedOverrides: false,
   syncStatus: "local-only",
   syncError: null,
+  isHydrating: false,
+  lastSyncedAt: null,
 };
 
 let storeSnapshot: ControlStoreSnapshot = SERVER_SNAPSHOT;
@@ -1250,6 +1300,7 @@ const shellMetaListeners = new Set<() => void>();
 let windowListenersAttached = false;
 let hydratedForToken: string | null = null;
 let inFlightHydrationToken: string | null = null;
+let inFlightHydrationPromise: Promise<void> | null = null;
 let apiPutTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingRemoteState: AcadIQControlState | null = null;
 let revisionCounter = 0;
@@ -1302,6 +1353,8 @@ function syncSnapshotFromStorage(raw: string | null): void {
       hasPersistedOverrides: true,
       syncStatus: storeSnapshot.syncStatus === "synced" ? "synced" : "local-only",
       syncError: null,
+      isHydrating: storeSnapshot.isHydrating,
+      lastSyncedAt: storeSnapshot.lastSyncedAt,
     });
   } else {
     updateSnapshot({
@@ -1309,6 +1362,8 @@ function syncSnapshotFromStorage(raw: string | null): void {
       hasPersistedOverrides: false,
       syncStatus: "local-only",
       syncError: null,
+      isHydrating: false,
+      lastSyncedAt: null,
     });
   }
 }
@@ -1326,12 +1381,16 @@ function getClientSnapshot(): ControlStoreSnapshot {
             hasPersistedOverrides: true,
             syncStatus: "local-only",
             syncError: null,
+            isHydrating: false,
+            lastSyncedAt: null,
           }
         : {
             state: createDefaultControlState(),
             hasPersistedOverrides: false,
             syncStatus: "local-only",
             syncError: null,
+            isHydrating: false,
+            lastSyncedAt: null,
           };
     }
   }
@@ -1387,46 +1446,70 @@ export async function hydrateControlStateFromApi(
     return;
   }
 
-  if (inFlightHydrationToken === token) {
-    return;
+  if (inFlightHydrationToken === token && inFlightHydrationPromise) {
+    return inFlightHydrationPromise;
   }
 
   inFlightHydrationToken = token;
   const startRevision = revisionCounter;
+  updateSnapshot({
+    ...storeSnapshot,
+    isHydrating: true,
+    syncError: null,
+  });
 
-  try {
-    const result = await fetchControlStateFromApi(token);
-    if (revisionCounter !== startRevision) {
-      // User already made newer local edits or auth state changed while GET was in flight.
-      return;
-    }
+  const runHydration = (async () => {
+    try {
+      const result = await fetchControlStateFromApi(token);
+      if (revisionCounter !== startRevision) {
+        // User already made newer local edits or auth state changed while GET was in flight.
+        if (storeSnapshot.isHydrating) {
+          updateSnapshot({
+            ...storeSnapshot,
+            isHydrating: false,
+          });
+        }
+        return;
+      }
 
-    if (result.ok && result.state) {
-      hydratedForToken = token;
-      const serialized = writeStoredControlState(result.state, false);
-      lastKnownStorageRaw = serialized;
-      updateSnapshot({
-        state: result.state,
-        hasPersistedOverrides: true,
-        syncStatus: "synced",
-        syncError: null,
-      });
-      return;
-    }
+      if (result.ok && result.state) {
+        hydratedForToken = token;
+        const serialized = writeStoredControlState(result.state, false);
+        lastKnownStorageRaw = serialized;
+        updateSnapshot({
+          state: result.state,
+          hasPersistedOverrides: true,
+          syncStatus: "synced",
+          syncError: null,
+          isHydrating: false,
+          lastSyncedAt: new Date().toISOString(),
+        });
+        return;
+      }
 
-    if (result.status === 401 || result.status === 403) {
-      hydratedForToken = null;
+      if (result.status === 401 || result.status === 403) {
+        hydratedForToken = null;
+      }
       updateSnapshot({
         ...storeSnapshot,
         syncStatus: "error",
-        syncError: result.error ?? "Authentication required to sync with API.",
+        syncError:
+          result.error ??
+          (result.status === 401 || result.status === 403
+            ? "Authentication required to sync with API."
+            : "Failed to load control state from API."),
+        isHydrating: false,
       });
+    } finally {
+      if (inFlightHydrationToken === token) {
+        inFlightHydrationToken = null;
+        inFlightHydrationPromise = null;
+      }
     }
-  } finally {
-    if (inFlightHydrationToken === token) {
-      inFlightHydrationToken = null;
-    }
-  }
+  })();
+
+  inFlightHydrationPromise = runHydration;
+  return runHydration;
 }
 
 function ensureApiHydrationStarted(): void {
@@ -1495,6 +1578,8 @@ async function flushRemoteSave(targetRevision: number): Promise<void> {
       hasPersistedOverrides: true,
       syncStatus: "synced",
       syncError: null,
+      isHydrating: storeSnapshot.isHydrating,
+      lastSyncedAt: new Date().toISOString(),
     });
     return;
   }
@@ -1570,12 +1655,18 @@ function commitStoreState(
 ): void {
   const prev = storeSnapshot.state;
   const nextBase = updater(prev);
-  const normalizedFrameworks = updateFrameworkStatuses(
-    nextBase.overview.frameworkReadiness,
-  );
-  const normalizedMix = normalizeConfidenceMix(
-    nextBase.overview.dataConfidenceMix,
-  );
+  const frameworksChanged =
+    nextBase.overview.frameworkReadiness !== prev.overview.frameworkReadiness;
+  const confidenceMixChanged =
+    nextBase.overview.dataConfidenceMix !== prev.overview.dataConfidenceMix;
+  const autoDeriveToggledOn = nextBase.autoDeriveKpis && !prev.autoDeriveKpis;
+
+  const normalizedFrameworks = frameworksChanged
+    ? updateFrameworkStatuses(nextBase.overview.frameworkReadiness)
+    : nextBase.overview.frameworkReadiness;
+  const normalizedMix = confidenceMixChanged
+    ? normalizeConfidenceMix(nextBase.overview.dataConfidenceMix)
+    : nextBase.overview.dataConfidenceMix;
 
   let nextOverview: InstitutionalOverviewPayload = {
     ...nextBase.overview,
@@ -1584,7 +1675,14 @@ function commitStoreState(
     lastUpdated: new Date().toISOString(),
   };
 
-  if (nextBase.autoDeriveKpis) {
+  // Preserve server-computed empirical KPIs when unrelated control fields change,
+  // or when toggling auto-derive back on against a live backend API.
+  if (
+    nextBase.autoDeriveKpis &&
+    (frameworksChanged ||
+      confidenceMixChanged ||
+      (autoDeriveToggledOn && !getApiBaseUrl()))
+  ) {
     nextOverview = {
       ...nextOverview,
       kpis: recomputeDerivedKpis(nextOverview),
@@ -1644,6 +1742,8 @@ function commitStoreState(
     hasPersistedOverrides: true,
     syncStatus: getApiBaseUrl() ? storeSnapshot.syncStatus : "local-only",
     syncError: null,
+    isHydrating: storeSnapshot.isHydrating,
+    lastSyncedAt: storeSnapshot.lastSyncedAt,
   });
 
   scheduleRemoteSave(nextState, options?.immediateSync ?? false);
@@ -1666,6 +1766,8 @@ function resetStoreState(): void {
     hasPersistedOverrides: false,
     syncStatus: "local-only",
     syncError: null,
+    isHydrating: false,
+    lastSyncedAt: null,
   });
 }
 
@@ -1778,6 +1880,8 @@ export function useAcadIQControlState() {
     hasPersistedOverrides: snapshot.hasPersistedOverrides,
     syncStatus: snapshot.syncStatus,
     syncError: snapshot.syncError,
+    isHydrating: snapshot.isHydrating,
+    lastSyncedAt: snapshot.lastSyncedAt,
     commitState,
     resetState,
     runValidationSweep,
@@ -1785,6 +1889,29 @@ export function useAcadIQControlState() {
     refreshFromApi,
   };
 }
+
+/**
+ * Returns the current non-state synchronization status and hydration metadata.
+ */
+export function getControlSyncState(): {
+  syncStatus: ControlSyncStatus;
+  syncError: string | null;
+  isHydrating: boolean;
+  lastSyncedAt: string | null;
+  hasPersistedOverrides: boolean;
+} {
+  return {
+    syncStatus: storeSnapshot.syncStatus,
+    syncError: storeSnapshot.syncError,
+    isHydrating: storeSnapshot.isHydrating,
+    lastSyncedAt: storeSnapshot.lastSyncedAt,
+    hasPersistedOverrides: storeSnapshot.hasPersistedOverrides,
+  };
+}
+
+export const hydrateControlStateFromBackend = hydrateControlStateFromApi;
+export const clearControlStateCache = clearControlStateOnAuthChange;
+export const useControlState = useAcadIQControlState;
 
 /**
  * Narrow subscription returning the live synced overview payload when persisted

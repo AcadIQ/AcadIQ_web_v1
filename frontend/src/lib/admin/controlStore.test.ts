@@ -1,12 +1,26 @@
+import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, beforeEach, vi } from "vitest";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import {
   CONTROL_STORAGE_KEY,
+  DEFAULT_INSTITUTION_NAME,
+  clearControlStateCache,
   clearControlStateOnAuthChange,
   clearStoredControlState,
   createDefaultControlState,
   fetchControlStateFromApi,
+  getControlSyncState,
   hydrateControlStateFromApi,
+  hydrateControlStateFromBackend,
   normalizeConfidenceMix,
   normalizeEsgPillars,
   normalizeNaacCriteria,
@@ -19,9 +33,32 @@ import {
   resetControlCache,
   saveControlStateToApi,
   useAcadIQControlState,
+  useControlState,
   writeStoredControlState,
 } from "@/lib/admin/controlStore";
+import * as useRequireSessionMod from "@/lib/session/useRequireSession";
 import * as supabaseClient from "@/lib/supabase/client";
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/dashboard",
+  useRouter: () => ({
+    push: vi.fn(),
+    replace: vi.fn(),
+    refresh: vi.fn(),
+  }),
+}));
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...props
+  }: {
+    href: string;
+    children: ReactNode;
+    [key: string]: unknown;
+  }) => createElement("a", { href, ...props }, children),
+}));
 
 describe("controlStore", () => {
   const originalBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -32,6 +69,7 @@ describe("controlStore", () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
     if (originalBaseUrl === undefined) {
       delete process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -456,5 +494,367 @@ describe("controlStore", () => {
     });
 
     unmount();
+  });
+
+  it("uses AcadIQ University as default institutionName fallback with zero hardcoded university names", () => {
+    const defaults = createDefaultControlState();
+    expect(defaults.overview.institutionName).toBe(DEFAULT_INSTITUTION_NAME);
+    expect(defaults.overview.institutionName).toBe("AcadIQ University");
+    expect(defaults.overview.institutionName).not.toMatch(/christ/i);
+
+    const blankNameSnapshot = {
+      ...defaults,
+      overview: {
+        ...defaults.overview,
+        institutionName: "   ",
+      },
+    };
+    window.localStorage.setItem(
+      CONTROL_STORAGE_KEY,
+      JSON.stringify(blankNameSnapshot),
+    );
+    expect(readStoredControlState()?.overview.institutionName).toBe(
+      "AcadIQ University",
+    );
+  });
+
+  it("tracks isHydrating, lastSyncedAt, and error state during hydrateControlStateFromBackend", async () => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
+    vi.spyOn(supabaseClient, "getSupabaseAccessToken").mockResolvedValue(
+      "jwt-sync-test",
+    );
+
+    const remoteState = createDefaultControlState();
+    remoteState.overview.institutionName = "Synced Polytechnic";
+
+    let resolveFetch!: (value: Response) => void;
+    const pendingResponse = new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockReturnValueOnce(pendingResponse)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: "Database temporarily offline" }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+    const { result, unmount } = renderHook(() => useControlState());
+
+    let hydrationPromise!: Promise<void>;
+    act(() => {
+      hydrationPromise = hydrateControlStateFromBackend("jwt-sync-test");
+    });
+
+    await waitFor(() => {
+      expect(result.current.isHydrating).toBe(true);
+    });
+    expect(getControlSyncState().isHydrating).toBe(true);
+
+    resolveFetch(
+      new Response(JSON.stringify(remoteState), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    await act(async () => {
+      await hydrationPromise;
+    });
+
+    expect(result.current.isHydrating).toBe(false);
+    expect(result.current.syncStatus).toBe("synced");
+    expect(result.current.syncError).toBeNull();
+    expect(result.current.lastSyncedAt).not.toBeNull();
+    expect(result.current.state.overview.institutionName).toBe(
+      "Synced Polytechnic",
+    );
+
+    await act(async () => {
+      await hydrateControlStateFromBackend("jwt-sync-test");
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(result.current.isHydrating).toBe(false);
+    expect(result.current.syncStatus).toBe("error");
+    expect(result.current.syncError).toBe("Database temporarily offline");
+
+    act(() => {
+      clearControlStateCache();
+    });
+    expect(result.current.syncStatus).toBe("local-only");
+    expect(result.current.lastSyncedAt).toBeNull();
+    expect(result.current.hasPersistedOverrides).toBe(false);
+    expect(window.localStorage.getItem(CONTROL_STORAGE_KEY)).toBeNull();
+
+    unmount();
+  });
+
+  it("preserves server-computed empirical KPIs, decimal framework scores, and empty mix when autoDeriveKpis is true", async () => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
+    vi.spyOn(supabaseClient, "getSupabaseAccessToken").mockResolvedValue(
+      "jwt-empirical",
+    );
+
+    const serverState = createDefaultControlState();
+    serverState.autoDeriveKpis = true;
+    serverState.overview = {
+      ...serverState.overview,
+      institutionName: "Empirical University",
+      isEmptyWorkspace: true,
+      kpis: [
+        {
+          id: "overall-readiness",
+          label: "Overall Readiness",
+          value: 74.5,
+          unit: "%",
+          accent: "primary",
+        },
+        {
+          id: "verified-records",
+          label: "Verified Records",
+          value: 12,
+          accent: "blue",
+        },
+        {
+          id: "pending-review",
+          label: "Pending Review",
+          value: 3,
+          accent: "gold",
+        },
+        {
+          id: "open-observations",
+          label: "Open Observations",
+          value: 2,
+          accent: "gold",
+        },
+      ],
+      frameworkReadiness: serverState.overview.frameworkReadiness.map(
+        (fw, idx) => ({
+          ...fw,
+          scorePct: idx === 0 ? 82.4 : 79.6,
+          status: idx === 0 ? "on_track" : "watch",
+          targetElements: 50,
+          verifiedCount: idx === 0 ? 41 : 40,
+          pendingCount: 2,
+        }),
+      ),
+      dataConfidenceMix: [
+        {
+          id: "verified",
+          label: "Verified Data",
+          percentage: 0,
+          color: "#10B981",
+          elementCount: 0,
+        },
+        {
+          id: "needs_review",
+          label: "Needs Review",
+          percentage: 0,
+          color: "#F59E0B",
+          elementCount: 0,
+        },
+        {
+          id: "unverified",
+          label: "Unverified / Draft",
+          percentage: 0,
+          color: "#64748B",
+          elementCount: 0,
+        },
+      ],
+    };
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify(serverState), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const { result, unmount } = renderHook(() => useAcadIQControlState());
+    await act(async () => {
+      await hydrateControlStateFromApi("jwt-empirical");
+    });
+
+    expect(
+      result.current.state.overview.kpis.find(
+        (k) => k.id === "overall-readiness",
+      )?.value,
+    ).toBe(74.5);
+    expect(result.current.state.overview.frameworkReadiness[0].scorePct).toBe(
+      82.4,
+    );
+    expect(result.current.state.overview.frameworkReadiness[1].scorePct).toBe(
+      79.6,
+    );
+    expect(result.current.state.overview.frameworkReadiness[1].status).toBe(
+      "watch",
+    );
+    expect(
+      result.current.state.overview.dataConfidenceMix[0].percentage,
+    ).toBe(0);
+
+    // Unrelated cycle edit must NOT overwrite server-computed empirical KPIs or confidence mix
+    act(() => {
+      result.current.commitState((prev) => ({
+        ...prev,
+        overview: {
+          ...prev.overview,
+          reportingCycle: "AY 2026-27",
+        },
+      }));
+    });
+
+    expect(result.current.state.overview.reportingCycle).toBe("AY 2026-27");
+    expect(
+      result.current.state.overview.kpis.find(
+        (k) => k.id === "overall-readiness",
+      )?.value,
+    ).toBe(74.5);
+    expect(
+      result.current.state.overview.dataConfidenceMix[0].percentage,
+    ).toBe(0);
+    expect(result.current.state.overview.frameworkReadiness[0].scorePct).toBe(
+      82.4,
+    );
+
+    unmount();
+  });
+});
+
+describe("DashboardShell", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    resetControlCache();
+    delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    vi.spyOn(supabaseClient, "useSupabaseAuthStatus").mockReturnValue({
+      configured: true,
+      loading: false,
+      user: null,
+      email: null,
+      signOut: vi.fn().mockResolvedValue(undefined),
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("renders AcadIQ University generic fallback when me and props omit institutionName", () => {
+    vi.spyOn(useRequireSessionMod, "useRequireSession").mockReturnValue({
+      status: "authenticated",
+      me: null,
+      accessToken: "jwt-1",
+      email: "user@acadiq.edu",
+      username: "user",
+      error: null,
+      refresh: vi.fn().mockResolvedValue(undefined),
+    });
+
+    render(
+      createElement(
+        DashboardShell,
+        {
+          activeModuleId: 1,
+          moduleEyebrow: "OVERVIEW",
+          title: "Institutional Overview",
+          subtitle: "Executive command centre",
+        },
+        createElement("div", null, "Shell Child Content"),
+      ),
+    );
+
+    expect(screen.getAllByText("AcadIQ University").length).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(document.body.textContent).not.toMatch(/christ/i);
+    expect(screen.getByText("Shell Child Content")).toBeInTheDocument();
+    const header = screen.getByRole("banner");
+    expect(
+      within(header).getByRole("link", { name: /Control Center/i }),
+    ).toHaveAttribute("href", "/dashboard/admin");
+  });
+
+  it("prefers live me.institution_name over props fallback, displays role badge, and hides Control Center for non-admins", () => {
+    vi.spyOn(useRequireSessionMod, "useRequireSession").mockReturnValue({
+      status: "authenticated",
+      me: {
+        user_id: "u-rev-1",
+        institution_name: "Global Research Institute",
+        full_name: "Dr. Reviewer",
+        email: "reviewer@gri.edu",
+        role: "reviewer",
+        is_admin: false,
+        active: true,
+        must_change_password: false,
+        permissions: [{ action: "read", resource: "record" }],
+      },
+      accessToken: "jwt-rev",
+      email: "reviewer@gri.edu",
+      username: "reviewer",
+      error: null,
+      refresh: vi.fn().mockResolvedValue(undefined),
+    });
+
+    render(
+      createElement(
+        DashboardShell,
+        {
+          activeModuleId: 1,
+          moduleEyebrow: "OVERVIEW",
+          title: "Institutional Overview",
+          subtitle: "Executive command centre",
+          institutionName: "Fallback College",
+        },
+        createElement("div", null, "Reviewer Content"),
+      ),
+    );
+
+    expect(
+      screen.getAllByText("Global Research Institute").length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("Fallback College")).not.toBeInTheDocument();
+    expect(screen.getByTestId("dashboard-role-badge")).toHaveTextContent(
+      "reviewer",
+    );
+    const header = screen.getByRole("banner");
+    expect(
+      within(header).queryByRole("link", { name: /Control Center/i }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("Reviewer Content")).toBeInTheDocument();
+  });
+
+  it("renders session verification state while useRequireSession is loading", () => {
+    vi.spyOn(useRequireSessionMod, "useRequireSession").mockReturnValue({
+      status: "loading",
+      me: null,
+      accessToken: null,
+      email: null,
+      username: null,
+      error: null,
+      refresh: vi.fn().mockResolvedValue(undefined),
+    });
+
+    render(
+      createElement(
+        DashboardShell,
+        {
+          activeModuleId: 0,
+          moduleEyebrow: "ADMINISTRATION",
+          title: "Platform Control Center",
+          subtitle: "Admin console",
+        },
+        createElement("div", null, "Admin Secret Content"),
+      ),
+    );
+
+    expect(
+      screen.getByText("Verifying institutional session..."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Admin Secret Content")).not.toBeInTheDocument();
   });
 });

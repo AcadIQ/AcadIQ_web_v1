@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { OVERVIEW_MOCK_DATA } from "@/data/overviewMock";
 import {
+  OverviewApiError,
   buildAuthHeaders,
   deriveReadinessStatus,
-  fetchOverviewFromApi,
+  fetchInstitutionalOverview,
   getInstitutionalOverview,
   mapGoOverviewDtoToDomain,
+  mapGoOverviewDtoToViewModel,
 } from "@/lib/api/overview";
 import type { GoOverviewResponseDTO } from "@/types/institutional";
 
@@ -26,23 +27,24 @@ describe("deriveReadinessStatus", () => {
   });
 });
 
-describe("mapGoOverviewDtoToDomain", () => {
-  it("maps snake_case Go DTO fields to camelCase domain payload and derives readiness status", () => {
+describe("mapGoOverviewDtoToViewModel", () => {
+  it("maps snake_case Go DTO fields and provenance fields to camelCase view model", () => {
     const dto: GoOverviewResponseDTO = {
       institution_name: "Test University",
       brief_label: "Executive Brief",
-      data_layer_status: "Live Data Layer",
-      reporting_cycle: "AY 2025-26 · Q4",
+      data_layer_status: "SSDF LIVE",
+      reporting_cycle: "AY 2025-26",
       last_updated: "2026-05-01T10:00:00Z",
+      is_empty_workspace: false,
       kpis: [
         {
-          id: "readiness",
+          id: "overall-readiness",
           label: "Overall Readiness",
           value: 84,
-          unit: "/ 100",
+          unit: "%",
           subtext: "Up 2 pts",
-          trend: "▲ 2 pts",
-          delta: "▲ 2 pts",
+          trend: "2 pts",
+          delta: "2 pts",
           delta_tone: "positive",
           accent: "primary",
         },
@@ -58,6 +60,9 @@ describe("mapGoOverviewDtoToDomain", () => {
           open_gaps_count: 2,
           owning_unit: "IQAC",
           last_synced_at: "2026-05-01T09:30:00Z",
+          target_elements: 10,
+          verified_count: 8,
+          pending_count: 2,
         },
         {
           id: "esg",
@@ -78,56 +83,41 @@ describe("mapGoOverviewDtoToDomain", () => {
           description: "Two departments pending sign-off.",
           framework_tags: ["NAAC", "NIRF"],
           owning_unit: "Academic Affairs",
+          status: "open",
+          created_at: "2026-05-01T08:00:00Z",
         },
       ],
       data_confidence_mix: [
         {
           id: "verified",
-          label: "Verified",
+          label: "Verified Data",
           percentage: 75,
-          color: "#011F7B",
-          element_count: 150,
+          color: "#10B981",
+          element_count: 15,
+        },
+        {
+          id: "submitted",
+          label: "Submitted Pending Review",
+          percentage: 15,
+          color: "#154CB3",
+          element_count: 3,
         },
         {
           id: "needs_review",
-          label: "Needs review",
-          percentage: 15,
-          color: "#FFBA09",
-          element_count: 30,
-        },
-        {
-          id: "unverified",
-          label: "Unverified",
+          label: "Needs Review",
           percentage: 10,
-          color: "#64748B",
-          element_count: 20,
+          color: "#F59E0B",
+          element_count: 2,
         },
       ],
     };
 
-    const domain = mapGoOverviewDtoToDomain(dto);
+    const viewModel = mapGoOverviewDtoToViewModel(dto);
+    expect(mapGoOverviewDtoToDomain(dto)).toEqual(viewModel);
 
-    expect(domain.institutionName).toBe("Test University");
-    expect(domain.briefLabel).toBe("Executive Brief");
-    expect(domain.dataLayerStatus).toBe("Live Data Layer");
-    expect(domain.reportingCycle).toBe("AY 2025-26 · Q4");
-    expect(domain.lastUpdated).toBe("2026-05-01T10:00:00Z");
-
-    expect(domain.kpis).toEqual([
-      {
-        id: "readiness",
-        label: "Overall Readiness",
-        value: 84,
-        unit: "/ 100",
-        subtext: "Up 2 pts",
-        trend: "▲ 2 pts",
-        delta: "▲ 2 pts",
-        deltaTone: "positive",
-        accent: "primary",
-      },
-    ]);
-
-    expect(domain.frameworkReadiness).toEqual([
+    expect(viewModel.institutionName).toBe("Test University");
+    expect(viewModel.isEmptyWorkspace).toBe(false);
+    expect(viewModel.frameworkReadiness).toEqual([
       {
         id: "naac",
         name: "NAAC Accreditation",
@@ -138,6 +128,9 @@ describe("mapGoOverviewDtoToDomain", () => {
         openGapsCount: 2,
         owningUnit: "IQAC",
         lastSyncedAt: "2026-05-01T09:30:00Z",
+        targetElements: 10,
+        verifiedCount: 8,
+        pendingCount: 2,
       },
       {
         id: "esg",
@@ -151,45 +144,20 @@ describe("mapGoOverviewDtoToDomain", () => {
         lastSyncedAt: "2026-05-01T09:00:00Z",
       },
     ]);
-
-    expect(domain.keyObservations).toEqual([
-      {
-        id: "obs-1",
-        severity: "warning",
-        title: "Pending verification",
-        description: "Two departments pending sign-off.",
-        frameworkTags: ["NAAC", "NIRF"],
-        owningUnit: "Academic Affairs",
-      },
-    ]);
-
-    expect(domain.dataConfidenceMix).toEqual([
-      {
-        id: "verified",
-        label: "Verified",
-        percentage: 75,
-        color: "#011F7B",
-        elementCount: 150,
-      },
-      {
-        id: "needs_review",
-        label: "Needs review",
-        percentage: 15,
-        color: "#FFBA09",
-        elementCount: 30,
-      },
-      {
-        id: "unverified",
-        label: "Unverified",
-        percentage: 10,
-        color: "#64748B",
-        elementCount: 20,
-      },
-    ]);
+    expect(viewModel.keyObservations[0]).toEqual({
+      id: "obs-1",
+      severity: "warning",
+      title: "Pending verification",
+      description: "Two departments pending sign-off.",
+      frameworkTags: ["NAAC", "NIRF"],
+      owningUnit: "Academic Affairs",
+      status: "open",
+      createdAt: "2026-05-01T08:00:00Z",
+    });
   });
 });
 
-describe("getInstitutionalOverview", () => {
+describe("fetchInstitutionalOverview", () => {
   const originalBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
 
   afterEach(() => {
@@ -201,24 +169,34 @@ describe("getInstitutionalOverview", () => {
     }
   });
 
-  it("falls back to OVERVIEW_MOCK_DATA when NEXT_PUBLIC_API_BASE_URL is not configured", async () => {
+  it("throws OverviewApiError (api_unconfigured) when NEXT_PUBLIC_API_BASE_URL is unset", async () => {
     delete process.env.NEXT_PUBLIC_API_BASE_URL;
-    const result = await getInstitutionalOverview();
-    expect(result).toEqual(OVERVIEW_MOCK_DATA);
 
-    const detailed = await fetchOverviewFromApi();
-    expect(detailed.apiStatus).toBe("mock_offline");
-    expect(detailed.data).toEqual(OVERVIEW_MOCK_DATA);
+    await expect(fetchInstitutionalOverview("jwt-token")).rejects.toMatchObject({
+      name: "OverviewApiError",
+      status: 0,
+      code: "api_unconfigured",
+    });
+  });
+
+  it("throws OverviewApiError (401 unauthorized) without falling back to mock data when unauthenticated", async () => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
+
+    await expect(fetchInstitutionalOverview(null)).rejects.toMatchObject({
+      name: "OverviewApiError",
+      status: 401,
+      code: "unauthorized",
+    });
   });
 
   it("uses cache: 'no-store' and Bearer authorization header when fetching live overview", async () => {
     process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080/";
 
     const mockDto: GoOverviewResponseDTO = {
-      institution_name: "Live Tenant University",
-      brief_label: "Tenant Brief",
-      data_layer_status: "Live Data Layer",
-      reporting_cycle: "AY 2026-27 · Q1",
+      institution_name: "AcadIQ University",
+      brief_label: "Executive Brief",
+      data_layer_status: "SSDF LIVE",
+      reporting_cycle: "AY 2025-26",
       last_updated: "2026-06-01T12:00:00Z",
       kpis: [],
       framework_readiness: [],
@@ -233,7 +211,7 @@ describe("getInstitutionalOverview", () => {
       }),
     );
 
-    const result = await fetchOverviewFromApi("jwt-token-abc");
+    const payload = await getInstitutionalOverview("jwt-token-abc");
     expect(fetchSpy).toHaveBeenCalledWith(
       "http://localhost:8080/api/v1/institutional/overview",
       expect.objectContaining({
@@ -241,29 +219,56 @@ describe("getInstitutionalOverview", () => {
         headers: buildAuthHeaders("jwt-token-abc"),
       }),
     );
-    expect(result.apiStatus).toBe("live");
-    expect(result.data.institutionName).toBe("Live Tenant University");
+    expect(payload.institutionName).toBe("AcadIQ University");
   });
 
-  it("surfaces unauthorized (401) and forbidden (403) status while returning safe fallback", async () => {
+  it("throws typed OverviewApiError on 401, 403, 500, invalid schema, and network errors", async () => {
     process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
 
     vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: "missing jwt" }), { status: 401 }),
+        new Response(
+          JSON.stringify({ error: "unauthorized", message: "missing jwt" }),
+          { status: 401 },
+        ),
       )
       .mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }),
-      );
+        new Response(
+          JSON.stringify({ error: "forbidden", message: "role denied" }),
+          { status: 403 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ bad: "shape" }), { status: 200 }),
+      )
+      .mockRejectedValueOnce(new Error("ECONNREFUSED"));
 
-    const unauth = await fetchOverviewFromApi("bad-token");
-    expect(unauth.apiStatus).toBe("unauthorized");
-    expect(unauth.statusCode).toBe(401);
-    expect(unauth.data).toEqual(OVERVIEW_MOCK_DATA);
+    await expect(
+      fetchInstitutionalOverview("bad-token"),
+    ).rejects.toMatchObject({
+      status: 401,
+      code: "unauthorized",
+      message: "missing jwt",
+    });
 
-    const forbidden = await fetchOverviewFromApi("guest-token");
-    expect(forbidden.apiStatus).toBe("forbidden");
-    expect(forbidden.statusCode).toBe(403);
-    expect(forbidden.data).toEqual(OVERVIEW_MOCK_DATA);
+    await expect(
+      fetchInstitutionalOverview("guest-token"),
+    ).rejects.toMatchObject({
+      status: 403,
+      code: "forbidden",
+      message: "role denied",
+    });
+
+    await expect(fetchInstitutionalOverview("ok-token")).rejects.toBeInstanceOf(
+      OverviewApiError,
+    );
+
+    await expect(
+      fetchInstitutionalOverview("ok-token"),
+    ).rejects.toMatchObject({
+      status: 0,
+      code: "network_error",
+      message: "ECONNREFUSED",
+    });
   });
 });

@@ -37,14 +37,14 @@ const TREND_CONFIG: Record<
 };
 
 const ICON_CONTAINER_CLASSES: Record<"primary" | "blue" | "gold", string> = {
-  primary: "bg-[#011F7B]/10 text-[#011F7B] border-white/80",
-  blue: "bg-[#154CB3]/10 text-[#154CB3] border-white/80",
-  gold: "bg-[#FFBA09]/25 text-[#011F7B] border-[#FFBA09]/55",
+  primary: "bg-[#011F7B]/8 text-[#011F7B] border-[#011F7B]/15",
+  blue: "bg-[#154CB3]/10 text-[#154CB3] border-[#154CB3]/20",
+  gold: "bg-[#FFBA09]/20 text-[#011F7B] border-[#FFBA09]/45",
 };
 
 /**
  * Institutional KPI metric card displaying tabular-numeral figures,
- * optional unit, tactile clay icon badge, directional trend indicator,
+ * optional unit, tinted icon badge, directional trend indicator,
  * and supporting context.
  */
 export function KpiCard({
@@ -65,12 +65,12 @@ export function KpiCard({
     <Card accentColor={accent} className={className}>
       <div className="p-5 sm:p-6 flex flex-col gap-3 h-full">
         <div className="flex items-start justify-between gap-3">
-          <p className="text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]">
+          <p className="text-xs font-semibold tracking-[0.02em] text-[#64748B]">
             {label}
           </p>
           {icon && (
             <span
-              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)] ${ICON_CONTAINER_CLASSES[accent]}`}
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${ICON_CONTAINER_CLASSES[accent]}`}
               aria-hidden="true"
             >
               {icon}
@@ -94,12 +94,12 @@ export function KpiCard({
         </div>
 
         {(trend || subtext) && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-[#E2E8F0]/75 pt-3 mt-auto">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-t border-[#E2E8F0] pt-3 mt-auto">
             {trend && trendConfig && TrendIcon && (
               <span
                 className={
                   isGoldAttention
-                    ? "inline-flex items-center gap-1 rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/20 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[#0F172A] shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)]"
+                    ? "inline-flex items-center gap-1 rounded-full border border-[#FFBA09]/55 bg-[#FFBA09]/20 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-[#0F172A]"
                     : `inline-flex items-center gap-1 text-xs font-semibold tabular-nums ${trendConfig.colorClass}`
                 }
               >
@@ -111,7 +111,7 @@ export function KpiCard({
               </span>
             )}
             {subtext && (
-              <span className="text-xs text-[#64748B]">{subtext}</span>
+              <span className="text-xs text-[#64748B] tabular-nums">{subtext}</span>
             )}
           </div>
         )}

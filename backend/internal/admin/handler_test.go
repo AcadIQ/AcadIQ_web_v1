@@ -10,10 +10,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/auth"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
 )
 
 type mockAdminRepo struct {
@@ -24,6 +27,18 @@ type mockAdminRepo struct {
 	upserted  AcadIQControlState
 	upsertErr error
 	gotState  AcadIQControlState
+
+	createObsInput CreateObservationInput
+	createObsResp  ObservationRecord
+	createObsErr   error
+
+	updateObsID    string
+	updateObsPatch UpdateObservationPatch
+	updateObsResp  ObservationRecord
+	updateObsErr   error
+
+	deleteObsID  string
+	deleteObsErr error
 }
 
 func (m *mockAdminRepo) GetMe(_ context.Context, _ string) (MeResponse, error) {
@@ -49,6 +64,54 @@ func (m *mockAdminRepo) UpsertControlState(_ context.Context, _ string, state Ac
 		return state, nil
 	}
 	return m.upserted, nil
+}
+
+func (m *mockAdminRepo) CreateObservation(_ context.Context, _ string, input CreateObservationInput) (ObservationRecord, error) {
+	m.createObsInput = input
+	if m.createObsErr != nil {
+		return ObservationRecord{}, m.createObsErr
+	}
+	if m.createObsResp.ID != "" {
+		return m.createObsResp, nil
+	}
+	now := time.Now().UTC()
+	return ObservationRecord{
+		ID:            "11111111-1111-1111-1111-111111111111",
+		Severity:      input.Severity,
+		Title:         input.Title,
+		Description:   input.Description,
+		FrameworkTags: input.FrameworkTags,
+		OwningUnit:    input.OwningUnit,
+		Status:        input.Status,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}, nil
+}
+
+func (m *mockAdminRepo) UpdateObservation(_ context.Context, _ string, id string, patch UpdateObservationPatch) (ObservationRecord, error) {
+	m.updateObsID = id
+	m.updateObsPatch = patch
+	if m.updateObsErr != nil {
+		return ObservationRecord{}, m.updateObsErr
+	}
+	if m.updateObsResp.ID != "" {
+		return m.updateObsResp, nil
+	}
+	now := time.Now().UTC()
+	return ObservationRecord{
+		ID:            id,
+		Severity:      "warning",
+		Title:         "Updated observation",
+		FrameworkTags: []string{},
+		Status:        "resolved",
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}, nil
+}
+
+func (m *mockAdminRepo) DeleteObservation(_ context.Context, _ string, id string) error {
+	m.deleteObsID = id
+	return m.deleteObsErr
 }
 
 func TestDefaultControlStateValidateAndJSONContract(t *testing.T) {
@@ -420,33 +483,173 @@ func TestControlStateHandlers(t *testing.T) {
 	})
 }
 
-func TestPGRepositoryInMemoryControlState(t *testing.T) {
+func TestPGRepositoryNilRunnerReturnsUnavailable(t *testing.T) {
 	repo := NewPGRepository(nil, "Test University")
 	ctx := context.Background()
 	userID := "22222222-2222-2222-2222-222222222222"
+	obsID := "33333333-3333-3333-3333-333333333333"
 
-	got, err := repo.GetControlState(ctx, userID)
-	if err != nil {
-		t.Fatalf("GetControlState failed: %v", err)
+	if _, err := repo.GetControlState(ctx, userID); !errors.Is(err, db.ErrPoolUnavailable) {
+		t.Fatalf("GetControlState err = %v, want ErrPoolUnavailable", err)
 	}
-	if got.Overview.InstitutionName != "Test University" {
-		t.Fatalf("InstitutionName = %q, want Test University", got.Overview.InstitutionName)
+	if _, err := repo.UpsertControlState(ctx, userID, DefaultControlState()); !errors.Is(err, db.ErrPoolUnavailable) {
+		t.Fatalf("UpsertControlState err = %v, want ErrPoolUnavailable", err)
+	}
+	if _, err := repo.CreateObservation(ctx, userID, CreateObservationInput{
+		Severity: "warning", Title: "Missing proofs", Status: "open",
+	}); !errors.Is(err, db.ErrPoolUnavailable) {
+		t.Fatalf("CreateObservation err = %v, want ErrPoolUnavailable", err)
+	}
+	if _, err := repo.UpdateObservation(ctx, userID, obsID, UpdateObservationPatch{}); !errors.Is(err, db.ErrPoolUnavailable) {
+		t.Fatalf("UpdateObservation err = %v, want ErrPoolUnavailable", err)
+	}
+	if err := repo.DeleteObservation(ctx, userID, obsID); !errors.Is(err, db.ErrPoolUnavailable) {
+		t.Fatalf("DeleteObservation err = %v, want ErrPoolUnavailable", err)
+	}
+}
+
+func TestObservationHandlers(t *testing.T) {
+	claims := auth.Claims{
+		UserID: "22222222-2222-2222-2222-222222222222",
+		Role:   "admin",
+	}
+	obsID := "44444444-4444-4444-4444-444444444444"
+
+	withObservationIDParam := func(req *http.Request, id string) *http.Request {
+		rctx := chi.NewRouteContext()
+		rctx.URLParams.Add("id", id)
+		return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
 	}
 
-	got.AutoDeriveKpis = false
-	persisted, err := repo.UpsertControlState(ctx, userID, got)
-	if err != nil {
-		t.Fatalf("UpsertControlState failed: %v", err)
-	}
-	if persisted.AutoDeriveKpis {
-		t.Fatalf("expected persisted AutoDeriveKpis=false")
-	}
+	t.Run("POST /api/v1/admin/observations 201 created", func(t *testing.T) {
+		repo := &mockAdminRepo{}
+		h := NewHandler(repo)
+		body := `{"severity":"critical","title":"Criterion 3 evidence overdue","description":"Grant proofs pending","framework_tags":["NAAC","AQAR"],"owning_unit":"Research Cell"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/observations", strings.NewReader(body))
+		req = req.WithContext(auth.WithClaims(req.Context(), claims))
+		rec := httptest.NewRecorder()
 
-	reloaded, err := repo.GetControlState(ctx, userID)
-	if err != nil {
-		t.Fatalf("GetControlState after upsert failed: %v", err)
-	}
-	if reloaded.AutoDeriveKpis {
-		t.Fatalf("expected reloaded AutoDeriveKpis=false")
-	}
+		h.CreateObservation(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d, want 201; body=%s", rec.Code, rec.Body.String())
+		}
+		if repo.createObsInput.Status != "open" || repo.createObsInput.Severity != "critical" {
+			t.Fatalf("unexpected input: %+v", repo.createObsInput)
+		}
+		var got ObservationRecord
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("unmarshal response failed: %v", err)
+		}
+		if got.Title != "Criterion 3 evidence overdue" || len(got.FrameworkTags) != 2 {
+			t.Fatalf("unexpected response record: %+v", got)
+		}
+	})
+
+	t.Run("POST /api/v1/admin/observations error paths", func(t *testing.T) {
+		hNoClaims := NewHandler(&mockAdminRepo{})
+		rec401 := httptest.NewRecorder()
+		hNoClaims.CreateObservation(rec401, httptest.NewRequest(http.MethodPost, "/api/v1/admin/observations", strings.NewReader(`{}`)))
+		if rec401.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", rec401.Code)
+		}
+
+		hNil := NewHandler(nil)
+		req503 := httptest.NewRequest(http.MethodPost, "/api/v1/admin/observations", strings.NewReader(`{}`))
+		req503 = req503.WithContext(auth.WithClaims(req503.Context(), claims))
+		rec503 := httptest.NewRecorder()
+		hNil.CreateObservation(rec503, req503)
+		if rec503.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503", rec503.Code)
+		}
+
+		h := NewHandler(&mockAdminRepo{})
+		oversized := bytes.Repeat([]byte("a"), int(MaxObservationBodyBytes)+10)
+		req413 := httptest.NewRequest(http.MethodPost, "/api/v1/admin/observations", bytes.NewReader(oversized))
+		req413 = req413.WithContext(auth.WithClaims(req413.Context(), claims))
+		rec413 := httptest.NewRecorder()
+		h.CreateObservation(rec413, req413)
+		if rec413.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status = %d, want 413", rec413.Code)
+		}
+
+		req400 := httptest.NewRequest(http.MethodPost, "/api/v1/admin/observations", strings.NewReader(`{"severity":"positive","title":"Bad"}`))
+		req400 = req400.WithContext(auth.WithClaims(req400.Context(), claims))
+		rec400 := httptest.NewRecorder()
+		h.CreateObservation(rec400, req400)
+		if rec400.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400; body=%s", rec400.Code, rec400.Body.String())
+		}
+	})
+
+	t.Run("PATCH /api/v1/admin/observations/{id}", func(t *testing.T) {
+		repo := &mockAdminRepo{}
+		h := NewHandler(repo)
+
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/observations/"+obsID, strings.NewReader(`{"status":"resolved","severity":"info"}`))
+		req = withObservationIDParam(req, obsID)
+		req = req.WithContext(auth.WithClaims(req.Context(), claims))
+		rec := httptest.NewRecorder()
+		h.UpdateObservation(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+		}
+		if repo.updateObsID != obsID || repo.updateObsPatch.Status == nil || *repo.updateObsPatch.Status != "resolved" {
+			t.Fatalf("unexpected update call: id=%q patch=%+v", repo.updateObsID, repo.updateObsPatch)
+		}
+
+		reqBadID := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/observations/not-a-uuid", strings.NewReader(`{"status":"resolved"}`))
+		reqBadID = withObservationIDParam(reqBadID, "not-a-uuid")
+		reqBadID = reqBadID.WithContext(auth.WithClaims(reqBadID.Context(), claims))
+		recBadID := httptest.NewRecorder()
+		h.UpdateObservation(recBadID, reqBadID)
+		if recBadID.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", recBadID.Code)
+		}
+
+		h404 := NewHandler(&mockAdminRepo{updateObsErr: ErrObservationNotFound})
+		req404 := httptest.NewRequest(http.MethodPatch, "/api/v1/admin/observations/"+obsID, strings.NewReader(`{"status":"resolved"}`))
+		req404 = withObservationIDParam(req404, obsID)
+		req404 = req404.WithContext(auth.WithClaims(req404.Context(), claims))
+		rec404 := httptest.NewRecorder()
+		h404.UpdateObservation(rec404, req404)
+		if rec404.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404", rec404.Code)
+		}
+	})
+
+	t.Run("DELETE /api/v1/admin/observations/{id}", func(t *testing.T) {
+		repo := &mockAdminRepo{}
+		h := NewHandler(repo)
+
+		req := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/observations/"+obsID, nil)
+		req = withObservationIDParam(req, obsID)
+		req = req.WithContext(auth.WithClaims(req.Context(), claims))
+		rec := httptest.NewRecorder()
+		h.DeleteObservation(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204; body=%s", rec.Code, rec.Body.String())
+		}
+		if repo.deleteObsID != obsID {
+			t.Fatalf("deleteObsID = %q, want %q", repo.deleteObsID, obsID)
+		}
+
+		reqBadID := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/observations/bad", nil)
+		reqBadID = withObservationIDParam(reqBadID, "bad")
+		reqBadID = reqBadID.WithContext(auth.WithClaims(reqBadID.Context(), claims))
+		recBadID := httptest.NewRecorder()
+		h.DeleteObservation(recBadID, reqBadID)
+		if recBadID.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", recBadID.Code)
+		}
+
+		h404 := NewHandler(&mockAdminRepo{deleteObsErr: ErrObservationNotFound})
+		req404 := httptest.NewRequest(http.MethodDelete, "/api/v1/admin/observations/"+obsID, nil)
+		req404 = withObservationIDParam(req404, obsID)
+		req404 = req404.WithContext(auth.WithClaims(req404.Context(), claims))
+		rec404 := httptest.NewRecorder()
+		h404.DeleteObservation(rec404, req404)
+		if rec404.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, want 404", rec404.Code)
+		}
+	})
 }

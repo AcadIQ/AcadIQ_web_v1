@@ -1,6 +1,6 @@
-import { OVERVIEW_MOCK_DATA } from "@/data/overviewMock";
 import type {
   DataConfidenceSegment,
+  DataConfidenceSegmentId,
   FrameworkReadinessItem,
   GoDataConfidenceSegmentDTO,
   GoFrameworkReadinessDTO,
@@ -10,23 +10,27 @@ import type {
   InstitutionalOverviewPayload,
   KeyObservationItem,
   KpiMetric,
+  ObservationSeverity,
   ReadinessStatus,
 } from "@/types/institutional";
 
 const OVERVIEW_ENDPOINT_PATH = "/api/v1/institutional/overview";
 
-export type OverviewApiStatus =
-  | "live"
-  | "mock_offline"
-  | "unauthorized"
-  | "forbidden"
-  | "error";
+export class OverviewApiError extends Error {
+  readonly status: number;
+  readonly code: string;
 
-export interface OverviewFetchResult {
+  constructor(message: string, options: { status: number; code: string }) {
+    super(message);
+    this.name = "OverviewApiError";
+    this.status = options.status;
+    this.code = options.code;
+  }
+}
+
+export interface OverviewResult {
   data: InstitutionalOverviewPayload;
-  apiStatus: OverviewApiStatus;
-  statusCode?: number;
-  errorMessage?: string;
+  statusCode: number;
 }
 
 export function getApiBaseUrl(): string | null {
@@ -81,7 +85,7 @@ function mapKpiDto(dto: GoKpiMetricDTO): KpiMetric {
 function mapFrameworkReadinessDto(
   dto: GoFrameworkReadinessDTO,
 ): FrameworkReadinessItem {
-  return {
+  const mapped: FrameworkReadinessItem = {
     id: dto.id,
     name: dto.name,
     shortCode: dto.short_code,
@@ -92,35 +96,77 @@ function mapFrameworkReadinessDto(
     owningUnit: dto.owning_unit,
     lastSyncedAt: dto.last_synced_at,
   };
+
+  if (typeof dto.target_elements === "number") {
+    mapped.targetElements = dto.target_elements;
+  }
+  if (typeof dto.verified_count === "number") {
+    mapped.verifiedCount = dto.verified_count;
+  }
+  if (typeof dto.pending_count === "number") {
+    mapped.pendingCount = dto.pending_count;
+  }
+
+  return mapped;
 }
 
 function mapKeyObservationDto(dto: GoKeyObservationDTO): KeyObservationItem {
-  return {
+  const normalizedSeverity: ObservationSeverity =
+    dto.severity === "info" ? "positive" : dto.severity;
+
+  const mapped: KeyObservationItem = {
     id: dto.id,
-    severity: dto.severity,
+    severity: normalizedSeverity,
     title: dto.title,
     description: dto.description,
     frameworkTags: dto.framework_tags,
     owningUnit: dto.owning_unit,
   };
+
+  if (dto.severity === "info") {
+    mapped.rawSeverity = "info";
+  }
+  if (dto.status !== undefined) {
+    mapped.status = dto.status;
+  }
+  if (dto.created_at !== undefined) {
+    mapped.createdAt = dto.created_at;
+  }
+
+  return mapped;
 }
 
 function mapDataConfidenceSegmentDto(
   dto: GoDataConfidenceSegmentDTO,
 ): DataConfidenceSegment {
-  return {
-    id: dto.id,
+  let normalizedId: DataConfidenceSegmentId;
+  if (dto.id === "submitted") {
+    normalizedId = "needs_review";
+  } else if (dto.id === "draft") {
+    normalizedId = "unverified";
+  } else {
+    normalizedId = dto.id;
+  }
+
+  const mapped: DataConfidenceSegment = {
+    id: normalizedId,
     label: dto.label,
     percentage: dto.percentage,
     color: dto.color,
     elementCount: dto.element_count,
   };
+
+  if (dto.id === "submitted" || dto.id === "draft") {
+    mapped.rawId = dto.id;
+  }
+
+  return mapped;
 }
 
-export function mapGoOverviewDtoToDomain(
+export function mapGoOverviewDtoToViewModel(
   dto: GoOverviewResponseDTO,
 ): InstitutionalOverviewPayload {
-  return {
+  const mapped: InstitutionalOverviewPayload = {
     institutionName: dto.institution_name,
     briefLabel: dto.brief_label,
     dataLayerStatus: dto.data_layer_status,
@@ -131,7 +177,15 @@ export function mapGoOverviewDtoToDomain(
     keyObservations: dto.key_observations.map(mapKeyObservationDto),
     dataConfidenceMix: dto.data_confidence_mix.map(mapDataConfidenceSegmentDto),
   };
+
+  if (typeof dto.is_empty_workspace === "boolean") {
+    mapped.isEmptyWorkspace = dto.is_empty_workspace;
+  }
+
+  return mapped;
 }
+
+export const mapGoOverviewDtoToDomain = mapGoOverviewDtoToViewModel;
 
 function isGoOverviewResponseDto(
   payload: unknown,
@@ -154,99 +208,111 @@ function isGoOverviewResponseDto(
   );
 }
 
-async function extractErrorMessage(response: Response): Promise<string> {
+async function parseOverviewErrorDetails(
+  response: Response,
+): Promise<{ code: string; message: string }> {
+  let code = `http_${response.status}`;
+  let message = response.statusText || `HTTP ${response.status}`;
+
   try {
-    const body = (await response.json()) as { error?: unknown; message?: unknown };
+    const body = (await response.json()) as {
+      error?: unknown;
+      message?: unknown;
+    };
     if (typeof body.error === "string" && body.error.trim()) {
-      return body.error;
+      code = body.error.trim();
     }
     if (typeof body.message === "string" && body.message.trim()) {
-      return body.message;
+      message = body.message.trim();
+    } else if (typeof body.error === "string" && body.error.trim()) {
+      message = body.error.trim();
     }
   } catch {
-    // Ignore non-JSON error bodies.
+    // Ignore non-JSON error responses.
   }
-  return response.statusText || `HTTP ${response.status}`;
+
+  return { code, message };
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === "AbortError") ||
+    (err instanceof Error && err.name === "AbortError")
+  );
 }
 
 /**
  * Fetches Module 01 Institutional Overview from the Go backend API using
  * `cache: "no-store"` to prevent cross-tenant ISR/data-cache leakage.
- * Falls back cleanly to OVERVIEW_MOCK_DATA when NEXT_PUBLIC_API_BASE_URL is
- * unset or the API is offline, while surfacing explicit auth/HTTP status.
+ * Throws typed `OverviewApiError` on unauthenticated sessions, unconfigured
+ * API base URL, HTTP errors, invalid responses, or network failures.
  */
-export async function fetchOverviewFromApi(
+export async function fetchInstitutionalOverview(
   accessToken?: string | null,
-): Promise<OverviewFetchResult> {
+  options?: { signal?: AbortSignal },
+): Promise<OverviewResult> {
   const baseUrl = getApiBaseUrl();
   if (!baseUrl) {
-    return {
-      data: OVERVIEW_MOCK_DATA,
-      apiStatus: "mock_offline",
-    };
+    throw new OverviewApiError(
+      "Institutional overview API URL (NEXT_PUBLIC_API_BASE_URL) is not configured.",
+      { status: 0, code: "api_unconfigured" },
+    );
+  }
+
+  const trimmedToken = accessToken?.trim();
+  if (!trimmedToken) {
+    throw new OverviewApiError(
+      "Authentication session is required to load institutional overview data.",
+      { status: 401, code: "unauthorized" },
+    );
   }
 
   const endpoint = `${baseUrl}${OVERVIEW_ENDPOINT_PATH}`;
 
   try {
     const response = await fetch(endpoint, {
-      headers: buildAuthHeaders(accessToken),
+      headers: buildAuthHeaders(trimmedToken),
       cache: "no-store",
+      signal: options?.signal,
     });
 
     if (!response.ok) {
-      const errorMessage = await extractErrorMessage(response);
-      if (response.status === 401) {
-        return {
-          data: OVERVIEW_MOCK_DATA,
-          apiStatus: "unauthorized",
-          statusCode: 401,
-          errorMessage,
-        };
-      }
-      if (response.status === 403) {
-        return {
-          data: OVERVIEW_MOCK_DATA,
-          apiStatus: "forbidden",
-          statusCode: 403,
-          errorMessage,
-        };
-      }
-      return {
-        data: OVERVIEW_MOCK_DATA,
-        apiStatus: "error",
-        statusCode: response.status,
-        errorMessage,
-      };
+      const details = await parseOverviewErrorDetails(response);
+      throw new OverviewApiError(details.message, {
+        status: response.status,
+        code: details.code,
+      });
     }
 
     const raw: unknown = await response.json();
     if (!isGoOverviewResponseDto(raw)) {
-      return {
-        data: OVERVIEW_MOCK_DATA,
-        apiStatus: "error",
-        statusCode: response.status,
-        errorMessage: "Unexpected response schema from overview endpoint.",
-      };
+      throw new OverviewApiError(
+        "Unexpected response schema from institutional overview endpoint.",
+        { status: response.status, code: "invalid_response" },
+      );
     }
 
     return {
-      data: mapGoOverviewDtoToDomain(raw),
-      apiStatus: "live",
+      data: mapGoOverviewDtoToViewModel(raw),
       statusCode: response.status,
     };
   } catch (err) {
-    return {
-      data: OVERVIEW_MOCK_DATA,
-      apiStatus: "mock_offline",
-      errorMessage: err instanceof Error ? err.message : "Network error",
-    };
+    if (err instanceof OverviewApiError || isAbortError(err)) {
+      throw err;
+    }
+    throw new OverviewApiError(
+      err instanceof Error
+        ? err.message
+        : "Network error while loading institutional overview.",
+      { status: 0, code: "network_error" },
+    );
   }
 }
 
 export async function getInstitutionalOverview(
   accessToken?: string | null,
+  options?: { signal?: AbortSignal },
 ): Promise<InstitutionalOverviewPayload> {
-  const result = await fetchOverviewFromApi(accessToken);
+  const result = await fetchInstitutionalOverview(accessToken, options);
   return result.data;
 }

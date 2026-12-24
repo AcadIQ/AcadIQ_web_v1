@@ -288,8 +288,8 @@ func validateOverview(o overview.Payload) error {
 	}
 
 	for i, obs := range o.KeyObservations {
-		if strings.TrimSpace(obs.ID) == "" || strings.TrimSpace(obs.Title) == "" || strings.TrimSpace(obs.Description) == "" {
-			return fmt.Errorf("overview.keyObservations[%d] requires non-empty id, title, and description", i)
+		if strings.TrimSpace(obs.ID) == "" || strings.TrimSpace(obs.Title) == "" {
+			return fmt.Errorf("overview.keyObservations[%d] requires non-empty id and title", i)
 		}
 		switch obs.Severity {
 		case "positive", "warning", "critical":
@@ -300,7 +300,7 @@ func validateOverview(o overview.Payload) error {
 
 	for i, seg := range o.DataConfidenceMix {
 		switch seg.ID {
-		case "verified", "needs_review", "unverified":
+		case "verified", "submitted", "needs_review", "draft", "unverified":
 		default:
 			return fmt.Errorf("overview.dataConfidenceMix[%d].id %q is invalid", i, seg.ID)
 		}
@@ -322,6 +322,7 @@ func validateOverview(o overview.Payload) error {
 // createDefaultControlState() in frontend/src/lib/admin/controlStore.ts.
 func DefaultControlState() AcadIQControlState {
 	baseOverview := overview.DefaultOverview()
+	baseOverview.InstitutionName = defaultInstitutionName
 	return AcadIQControlState{
 		Version:        1,
 		AutoDeriveKpis: true,

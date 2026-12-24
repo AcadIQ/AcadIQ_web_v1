@@ -1,7 +1,7 @@
 import type { InstitutionalOverviewPayload } from "@/types/institutional";
 
 export const OVERVIEW_MOCK_DATA: InstitutionalOverviewPayload = {
-  institutionName: "CHRIST (Deemed to be University), Bengaluru",
+  institutionName: "AcadIQ University",
   briefLabel: "Institutional Intelligence Platform — Confidential working brief",
   dataLayerStatus: "Live Data Layer",
   reportingCycle: "AY 2025–26 · Q3",

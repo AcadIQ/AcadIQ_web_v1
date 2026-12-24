@@ -1,5 +1,8 @@
 package overview
 
+// DefaultInstitutionName is the fallback institution name when no custom name is configured.
+const DefaultInstitutionName = "AcadIQ University"
+
 // Payload mirrors frontend InstitutionalOverviewPayload (camelCase, stored in
 // public.module1_control_states.state -> 'overview').
 type Payload struct {
@@ -38,6 +41,9 @@ type FrameworkReadinessItem struct {
 	OpenGapsCount       int     `json:"openGapsCount"`
 	OwningUnit          string  `json:"owningUnit"`
 	LastSyncedAt        string  `json:"lastSyncedAt"`
+	TargetElements      *int    `json:"targetElements,omitempty"`
+	VerifiedCount       *int    `json:"verifiedCount,omitempty"`
+	PendingCount        *int    `json:"pendingCount,omitempty"`
 }
 
 // KeyObservationItem mirrors frontend KeyObservationItem.
@@ -48,6 +54,8 @@ type KeyObservationItem struct {
 	Description   string   `json:"description"`
 	FrameworkTags []string `json:"frameworkTags,omitempty"`
 	OwningUnit    string   `json:"owningUnit,omitempty"`
+	Status        string   `json:"status,omitempty"`
+	CreatedAt     string   `json:"createdAt,omitempty"`
 }
 
 // DataConfidenceSegment mirrors frontend DataConfidenceSegment.
@@ -96,6 +104,9 @@ type GoFrameworkReadinessDTO struct {
 	OpenGapsCount       int     `json:"open_gaps_count"`
 	OwningUnit          string  `json:"owning_unit"`
 	LastSyncedAt        string  `json:"last_synced_at"`
+	TargetElements      *int    `json:"target_elements,omitempty"`
+	VerifiedCount       *int    `json:"verified_count,omitempty"`
+	PendingCount        *int    `json:"pending_count,omitempty"`
 }
 
 // GoKeyObservationDTO mirrors frontend GoKeyObservationDTO.
@@ -106,6 +117,8 @@ type GoKeyObservationDTO struct {
 	Description   string   `json:"description"`
 	FrameworkTags []string `json:"framework_tags,omitempty"`
 	OwningUnit    string   `json:"owning_unit,omitempty"`
+	Status        string   `json:"status,omitempty"`
+	CreatedAt     string   `json:"created_at,omitempty"`
 }
 
 // GoDataConfidenceSegmentDTO mirrors frontend GoDataConfidenceSegmentDTO.
@@ -161,6 +174,9 @@ func (p Payload) ToDTO() GoOverviewResponseDTO {
 			OpenGapsCount:       f.OpenGapsCount,
 			OwningUnit:          f.OwningUnit,
 			LastSyncedAt:        f.LastSyncedAt,
+			TargetElements:      cloneIntPtr(f.TargetElements),
+			VerifiedCount:       cloneIntPtr(f.VerifiedCount),
+			PendingCount:        cloneIntPtr(f.PendingCount),
 		}
 	}
 
@@ -178,6 +194,8 @@ func (p Payload) ToDTO() GoOverviewResponseDTO {
 			Description:   o.Description,
 			FrameworkTags: tags,
 			OwningUnit:    o.OwningUnit,
+			Status:        o.Status,
+			CreatedAt:     o.CreatedAt,
 		}
 	}
 
@@ -243,6 +261,9 @@ func (d GoOverviewResponseDTO) ToPayload() Payload {
 			OpenGapsCount:       f.OpenGapsCount,
 			OwningUnit:          f.OwningUnit,
 			LastSyncedAt:        f.LastSyncedAt,
+			TargetElements:      cloneIntPtr(f.TargetElements),
+			VerifiedCount:       cloneIntPtr(f.VerifiedCount),
+			PendingCount:        cloneIntPtr(f.PendingCount),
 		}
 	}
 
@@ -260,6 +281,8 @@ func (d GoOverviewResponseDTO) ToPayload() Payload {
 			Description:   o.Description,
 			FrameworkTags: tags,
 			OwningUnit:    o.OwningUnit,
+			Status:        o.Status,
+			CreatedAt:     o.CreatedAt,
 		}
 	}
 
@@ -296,10 +319,18 @@ func intPtr(v int) *int {
 	return &v
 }
 
-// DefaultOverview returns a fresh copy of OVERVIEW_MOCK_DATA from frontend/src/data/overviewMock.ts.
+func cloneIntPtr(src *int) *int {
+	if src == nil {
+		return nil
+	}
+	v := *src
+	return &v
+}
+
+// DefaultOverview returns a baseline institutional overview payload.
 func DefaultOverview() Payload {
 	return Payload{
-		InstitutionName: "CHRIST (Deemed to be University), Bengaluru",
+		InstitutionName: DefaultInstitutionName,
 		BriefLabel:      "Institutional Intelligence Platform — Confidential working brief",
 		DataLayerStatus: "Live Data Layer",
 		ReportingCycle:  "AY 2025–26 · Q3",

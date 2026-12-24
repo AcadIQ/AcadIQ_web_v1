@@ -6,7 +6,23 @@ export type DeltaTone = "positive" | "negative" | "neutral";
 
 export type ObservationSeverity = "positive" | "warning" | "critical";
 
+export type OverviewObservationSeverity = ObservationSeverity | "info";
+
+export type ObservationStatus = "open" | "acknowledged" | "resolved";
+
 export type DataConfidenceSegmentId = "verified" | "needs_review" | "unverified";
+
+export type OverviewConfidenceSegmentId =
+  | DataConfidenceSegmentId
+  | "submitted"
+  | "draft";
+
+export type SubmissionStatus =
+  | "draft"
+  | "submitted"
+  | "verified"
+  | "needs_review"
+  | "rejected";
 
 export interface KpiMetric {
   id: string;
@@ -30,19 +46,26 @@ export interface FrameworkReadinessItem {
   openGapsCount: number;
   owningUnit: string;
   lastSyncedAt: string;
+  targetElements?: number;
+  verifiedCount?: number;
+  pendingCount?: number;
 }
 
 export interface KeyObservationItem {
   id: string;
   severity: ObservationSeverity;
+  rawSeverity?: OverviewObservationSeverity;
   title: string;
   description: string;
   frameworkTags?: string[];
   owningUnit?: string;
+  status?: ObservationStatus;
+  createdAt?: string;
 }
 
 export interface DataConfidenceSegment {
   id: DataConfidenceSegmentId;
+  rawId?: OverviewConfidenceSegmentId;
   label: string;
   percentage: number;
   color: string;
@@ -59,6 +82,7 @@ export interface InstitutionalOverviewPayload {
   frameworkReadiness: FrameworkReadinessItem[];
   keyObservations: KeyObservationItem[];
   dataConfidenceMix: DataConfidenceSegment[];
+  isEmptyWorkspace?: boolean;
 }
 
 export interface GoKpiMetricDTO {
@@ -83,19 +107,24 @@ export interface GoFrameworkReadinessDTO {
   open_gaps_count: number;
   owning_unit: string;
   last_synced_at: string;
+  target_elements?: number;
+  verified_count?: number;
+  pending_count?: number;
 }
 
 export interface GoKeyObservationDTO {
   id: string;
-  severity: ObservationSeverity;
+  severity: OverviewObservationSeverity;
   title: string;
   description: string;
   framework_tags?: string[];
   owning_unit?: string;
+  status?: ObservationStatus;
+  created_at?: string;
 }
 
 export interface GoDataConfidenceSegmentDTO {
-  id: DataConfidenceSegmentId;
+  id: OverviewConfidenceSegmentId;
   label: string;
   percentage: number;
   color: string;
@@ -112,4 +141,26 @@ export interface GoOverviewResponseDTO {
   framework_readiness: GoFrameworkReadinessDTO[];
   key_observations: GoKeyObservationDTO[];
   data_confidence_mix: GoDataConfidenceSegmentDTO[];
+  is_empty_workspace?: boolean;
+}
+
+export interface SubmissionRecord {
+  id: string;
+  submitted_by: string;
+  submitted_by_name: string;
+  submitted_by_username?: string | null;
+  verified_by?: string | null;
+  verified_by_name?: string | null;
+  framework_code: string;
+  element_code: string;
+  metric_label: string;
+  metric_value: string;
+  unit: string;
+  reporting_period: string;
+  evidence_note: string;
+  review_note?: string;
+  status: SubmissionStatus;
+  verified_at?: string | null;
+  created_at: string;
+  updated_at?: string | null;
 }

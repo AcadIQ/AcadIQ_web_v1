@@ -74,6 +74,7 @@ type e2eStore struct {
 	loginEvents     []memLoginEvent
 	auditLog        []memAuditEntry
 	submissions     []submissions.SubmissionRecord
+	observations    []admin.ObservationRecord
 	controlState    *admin.AcadIQControlState
 	afterPermHook   func(claims auth.Claims, perms ...auth.Permission)
 }
@@ -525,13 +526,33 @@ func (s *e2eStore) GetOverview(_ context.Context, _ string) (overview.Payload, e
 	return overview.DefaultOverview(), nil
 }
 
-func (s *e2eStore) List(_ context.Context, _ string) ([]submissions.SubmissionRecord, error) {
+func (s *e2eStore) List(_ context.Context, _ string, filter submissions.ListFilter) (submissions.ListResult, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	out := make([]submissions.SubmissionRecord, len(s.submissions))
-	copy(out, s.submissions)
-	return out, nil
+	filtered := make([]submissions.SubmissionRecord, 0, len(s.submissions))
+	fw := strings.ToUpper(strings.TrimSpace(filter.Framework))
+	st := strings.ToLower(strings.TrimSpace(filter.Status))
+	q := strings.ToLower(strings.TrimSpace(filter.Query))
+	for _, rec := range s.submissions {
+		if fw != "" && strings.ToUpper(rec.FrameworkCode) != fw {
+			continue
+		}
+		if st != "" && strings.ToLower(rec.Status) != st {
+			continue
+		}
+		if q != "" &&
+			!strings.Contains(strings.ToLower(rec.ElementCode), q) &&
+			!strings.Contains(strings.ToLower(rec.MetricLabel), q) &&
+			!strings.Contains(strings.ToLower(rec.EvidenceNote), q) {
+			continue
+		}
+		filtered = append(filtered, rec)
+	}
+	return submissions.ListResult{
+		Items: filtered,
+		Total: len(filtered),
+	}, nil
 }
 
 func (s *e2eStore) Create(_ context.Context, userID string, input submissions.ValidatedSubmission) (submissions.SubmissionRecord, error) {
@@ -541,6 +562,10 @@ func (s *e2eStore) Create(_ context.Context, userID string, input submissions.Va
 	u, ok := s.users[userID]
 	if !ok {
 		return submissions.SubmissionRecord{}, errors.New("submitter not found")
+	}
+	status := input.Status
+	if status == "" {
+		status = "submitted"
 	}
 	rec := submissions.SubmissionRecord{
 		ID:                  newUUIDUnsafe(),
@@ -554,11 +579,117 @@ func (s *e2eStore) Create(_ context.Context, userID string, input submissions.Va
 		Unit:                input.Unit,
 		ReportingPeriod:     input.ReportingPeriod,
 		EvidenceNote:        input.EvidenceNote,
-		Status:              "submitted",
+		Status:              status,
 		CreatedAt:           s.now(),
 	}
 	s.submissions = append(s.submissions, rec)
 	return rec, nil
+}
+
+func (s *e2eStore) UpdateStatus(_ context.Context, _ string, input submissions.UpdateStatusInput) (submissions.SubmissionRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for i := range s.submissions {
+		if s.submissions[i].ID != input.ID {
+			continue
+		}
+		if input.Status == "verified" && input.ActorRole != "admin" && s.submissions[i].SubmittedBy == input.ActorID {
+			return submissions.SubmissionRecord{}, submissions.ErrSelfVerificationForbidden
+		}
+		now := s.now()
+		s.submissions[i].Status = input.Status
+		s.submissions[i].ReviewNote = input.ReviewNote
+		if input.Status == "submitted" {
+			s.submissions[i].VerifiedBy = nil
+			s.submissions[i].VerifiedByName = nil
+			s.submissions[i].VerifiedAt = nil
+		} else {
+			actor := input.ActorID
+			s.submissions[i].VerifiedBy = &actor
+			if u, ok := s.users[actor]; ok {
+				name := u.FullName
+				s.submissions[i].VerifiedByName = &name
+			}
+			s.submissions[i].VerifiedAt = &now
+		}
+		s.submissions[i].UpdatedAt = &now
+		return s.submissions[i], nil
+	}
+	return submissions.SubmissionRecord{}, submissions.ErrSubmissionNotFound
+}
+
+func (s *e2eStore) CreateObservation(_ context.Context, userID string, input admin.CreateObservationInput) (admin.ObservationRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.now()
+	tags := append([]string(nil), input.FrameworkTags...)
+	rec := admin.ObservationRecord{
+		ID:            newUUIDUnsafe(),
+		Severity:      input.Severity,
+		Title:         input.Title,
+		Description:   input.Description,
+		FrameworkTags: tags,
+		OwningUnit:    input.OwningUnit,
+		Status:        input.Status,
+		CreatedBy:     &userID,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	s.observations = append(s.observations, rec)
+	return rec, nil
+}
+
+func (s *e2eStore) UpdateObservation(_ context.Context, userID, id string, patch admin.UpdateObservationPatch) (admin.ObservationRecord, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for i := range s.observations {
+		if s.observations[i].ID != id {
+			continue
+		}
+		if patch.Severity != nil {
+			s.observations[i].Severity = *patch.Severity
+		}
+		if patch.Title != nil {
+			s.observations[i].Title = *patch.Title
+		}
+		if patch.Description != nil {
+			s.observations[i].Description = *patch.Description
+		}
+		if patch.FrameworkTags != nil {
+			s.observations[i].FrameworkTags = append([]string(nil), (*patch.FrameworkTags)...)
+		}
+		if patch.OwningUnit != nil {
+			s.observations[i].OwningUnit = *patch.OwningUnit
+		}
+		if patch.Status != nil {
+			s.observations[i].Status = *patch.Status
+			if *patch.Status == "resolved" {
+				now := s.now()
+				actor := userID
+				s.observations[i].ResolvedBy = &actor
+				s.observations[i].ResolvedAt = &now
+			}
+		}
+		s.observations[i].UpdatedAt = s.now()
+		return s.observations[i], nil
+	}
+	return admin.ObservationRecord{}, admin.ErrObservationNotFound
+}
+
+func (s *e2eStore) DeleteObservation(_ context.Context, _, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for i := range s.observations {
+		if s.observations[i].ID == id {
+			s.observations = append(s.observations[:i], s.observations[i+1:]...)
+			return nil
+		}
+	}
+	return admin.ErrObservationNotFound
 }
 
 func cloneUser(u users.UserRecord) users.UserRecord {
@@ -935,6 +1066,21 @@ func newE2ERouter(
 			authed.With(
 				auth.RequireRole("admin"),
 				auth.RequirePermission(store, "manage", "user"),
+			).Post("/admin/observations", adminHandler.CreateObservation)
+
+			authed.With(
+				auth.RequireRole("admin"),
+				auth.RequirePermission(store, "manage", "user"),
+			).Patch("/admin/observations/{id}", adminHandler.UpdateObservation)
+
+			authed.With(
+				auth.RequireRole("admin"),
+				auth.RequirePermission(store, "manage", "user"),
+			).Delete("/admin/observations/{id}", adminHandler.DeleteObservation)
+
+			authed.With(
+				auth.RequireRole("admin"),
+				auth.RequirePermission(store, "manage", "user"),
 			).Get("/admin/users", usersHandler.ListUsers)
 
 			authed.With(
@@ -959,6 +1105,10 @@ func newE2ERouter(
 			authed.With(
 				auth.RequirePermission(store, "write", "record"),
 			).Post("/submissions", submissionsHandler.CreateSubmission)
+
+			authed.With(
+				auth.RequirePermission(store, "verify", "record"),
+			).Patch("/submissions/{id}/status", submissionsHandler.UpdateSubmissionStatus)
 		})
 	})
 
@@ -976,7 +1126,7 @@ func e2eCORSMiddleware(allowedOrigins []string) func(http.Handler) http.Handler 
 			origin := strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")), "/")
 			if _, ok := allowed[origin]; ok {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
-				w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, POST, PATCH, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, POST, PATCH, DELETE, OPTIONS")
 				w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 			}
 			if r.Method == http.MethodOptions {
@@ -1784,5 +1934,201 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 		if secret != "" && strings.Contains(capturedLogs, secret) {
 			t.Fatalf("zero-leak violation: secret leaked into captured logs")
 		}
+	}
+}
+
+func TestModule1OverviewSubmissionsAndObservationsE2E(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	store := newE2EStore(func() time.Time { return now })
+	fakeSupa := newFakeSupabaseAuth(store, testJWTSecret, testAnonKey, testServiceKey)
+	defer fakeSupa.Close()
+
+	fakeMailer := mailer.NewFakeMailer()
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	trustedCIDRs, err := auth.ParseTrustedProxyCIDRs("127.0.0.1/32,::1/128")
+	if err != nil {
+		t.Fatalf("ParseTrustedProxyCIDRs: %v", err)
+	}
+	provisioner := auth.NewSupabaseAuthProvisioner(fakeSupa.URL(), testServiceKey, testAnonKey, nil)
+	verifier := auth.NewVerifier(auth.VerifierOptions{
+		JWTSecret:   testJWTSecret,
+		SupabaseURL: fakeSupa.URL(),
+	})
+	turnstile := auth.NewTurnstileVerifierWithOptions(auth.TurnstileOptions{
+		SecretKey: "",
+		Env:       "development",
+		Logger:    logger,
+	})
+	authHandler := auth.NewHandler(auth.HandlerOptions{
+		Repo:          store,
+		Turnstile:     turnstile,
+		Provisioner:   provisioner,
+		TrustedCIDRs:  trustedCIDRs,
+		MaxFailures:   5,
+		LockoutWindow: 15 * time.Minute,
+		DummyWork:     func(context.Context) {},
+	})
+	overviewHandler := overview.NewHandler(store)
+	adminHandler := admin.NewHandler(store)
+	usersHandler := users.NewHandler(users.HandlerOptions{
+		Repo:            store,
+		AuthAdmin:       e2eAuthAdminAdapter{provisioner: provisioner},
+		Mailer:          e2eMailerAdapter{client: fakeMailer},
+		InstitutionName: testInstitutionName,
+		LoginURL:        testLoginURL,
+		TempPasswordTTL: 24 * time.Hour,
+		Logger:          logger,
+	})
+	submissionsHandler := submissions.NewHandler(store)
+	apiSrv := httptest.NewServer(newE2ERouter(
+		logger,
+		trustedCIDRs,
+		verifier,
+		store,
+		authHandler,
+		overviewHandler,
+		adminHandler,
+		usersHandler,
+		submissionsHandler,
+	))
+	defer apiSrv.Close()
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	seedUser := func(email, fullName, role, password string) string {
+		uid, err := provisioner.CreateUser(context.Background(), auth.CreateAuthUserInput{
+			Email:    email,
+			Password: password,
+			FullName: fullName,
+		})
+		if err != nil {
+			t.Fatalf("CreateUser %s: %v", email, err)
+		}
+		store.mu.Lock()
+		store.users[uid] = &users.UserRecord{
+			ID:        uid,
+			FullName:  fullName,
+			Email:     email,
+			Role:      role,
+			IsAdmin:   role == "admin",
+			Active:    true,
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		store.mu.Unlock()
+		status, raw, _ := doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.1", map[string]any{
+			"identifier":      email,
+			"password":        password,
+			"turnstile_token": "fake-turnstile-token",
+		})
+		if status != http.StatusOK {
+			t.Fatalf("login %s = %d; body=%s", email, status, string(raw))
+		}
+		var res struct {
+			AccessToken string `json:"access_token"`
+		}
+		if err := json.Unmarshal(raw, &res); err != nil {
+			t.Fatalf("unmarshal login %s: %v", email, err)
+		}
+		return res.AccessToken
+	}
+
+	adminTok := seedUser("m1admin@x.edu", "Module1 Admin", "admin", "Fake-Admin-Pass-1111!")
+	ownerTok := seedUser("m1owner@x.edu", "Module1 Owner", "owner", "Fake-Owner-Pass-1111!")
+	reviewerTok := seedUser("m1rev@x.edu", "Module1 Reviewer", "reviewer", "Fake-Rev-Pass-1111!")
+	viewerTok := seedUser("m1viewer@x.edu", "Module1 Viewer", "viewer", "Fake-View-Pass-1111!")
+
+	// Viewer cannot create or verify submissions.
+	status, _, _ := doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/submissions", viewerTok, "198.51.100.1", map[string]any{
+		"framework_code":   "NAAC",
+		"element_code":     "2.2.2",
+		"metric_label":     "Ratio",
+		"metric_value":     "14.5",
+		"reporting_period": "2025-26",
+	})
+	if status != http.StatusForbidden {
+		t.Fatalf("viewer create submission = %d, want 403", status)
+	}
+
+	// Owner creates a submitted record; reviewer verifies it.
+	status, raw, _ := doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/submissions", ownerTok, "198.51.100.1", map[string]any{
+		"framework_code":   "NAAC",
+		"element_code":     "2.2.2",
+		"metric_label":     "Student Full-Time Teacher Ratio",
+		"metric_value":     "14.5",
+		"unit":             "ratio",
+		"reporting_period": "2025-26",
+		"evidence_note":    "Verified IQAC payroll extract",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("owner create submission = %d, want 201; body=%s", status, string(raw))
+	}
+	var createdSub submissions.SubmissionRecord
+	if err := json.Unmarshal(raw, &createdSub); err != nil {
+		t.Fatalf("unmarshal submission: %v", err)
+	}
+
+	// Owner lacks verify:record permission.
+	status, _, _ = doJSON(t, client, http.MethodPatch, apiSrv.URL+"/api/v1/submissions/"+createdSub.ID+"/status", ownerTok, "198.51.100.1", map[string]any{
+		"status": "verified",
+	})
+	if status != http.StatusForbidden {
+		t.Fatalf("owner verify submission = %d, want 403", status)
+	}
+
+	// Reviewer transitions to needs_review requires review_note (400 if blank), then verifies.
+	status, _, _ = doJSON(t, client, http.MethodPatch, apiSrv.URL+"/api/v1/submissions/"+createdSub.ID+"/status", reviewerTok, "198.51.100.1", map[string]any{
+		"status": "needs_review",
+	})
+	if status != http.StatusBadRequest {
+		t.Fatalf("needs_review without note = %d, want 400", status)
+	}
+	status, raw, _ = doJSON(t, client, http.MethodPatch, apiSrv.URL+"/api/v1/submissions/"+createdSub.ID+"/status", reviewerTok, "198.51.100.1", map[string]any{
+		"status":      "verified",
+		"review_note": "Matches registrar ledger",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("reviewer verify submission = %d, want 200; body=%s", status, string(raw))
+	}
+
+	// Filtered list by framework & status returns the verified record.
+	status, raw, _ = doJSON(t, client, http.MethodGet, apiSrv.URL+"/api/v1/submissions?framework=NAAC&status=verified", viewerTok, "198.51.100.1", nil)
+	if status != http.StatusOK {
+		t.Fatalf("filtered list submissions = %d, want 200; body=%s", status, string(raw))
+	}
+	var listResp submissions.ListResponse
+	if err := json.Unmarshal(raw, &listResp); err != nil {
+		t.Fatalf("unmarshal listResp: %v", err)
+	}
+	if listResp.Total != 1 || len(listResp.Items) != 1 || listResp.Items[0].Status != "verified" {
+		t.Fatalf("unexpected filtered listResp: %+v", listResp)
+	}
+
+	// Admin observation CRUD lifecycle.
+	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/admin/observations", adminTok, "198.51.100.1", map[string]any{
+		"severity":       "warning",
+		"title":          "NIRF patent evidence pending",
+		"description":    "Upload signed R&D ledger",
+		"framework_tags": []string{"NIRF"},
+		"owning_unit":    "Research Cell",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create observation = %d, want 201; body=%s", status, string(raw))
+	}
+	var obs admin.ObservationRecord
+	if err := json.Unmarshal(raw, &obs); err != nil {
+		t.Fatalf("unmarshal observation: %v", err)
+	}
+
+	status, raw, _ = doJSON(t, client, http.MethodPatch, apiSrv.URL+"/api/v1/admin/observations/"+obs.ID, adminTok, "198.51.100.1", map[string]any{
+		"status": "resolved",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("resolve observation = %d, want 200; body=%s", status, string(raw))
+	}
+
+	status, _, _ = doJSON(t, client, http.MethodDelete, apiSrv.URL+"/api/v1/admin/observations/"+obs.ID, adminTok, "198.51.100.1", nil)
+	if status != http.StatusNoContent {
+		t.Fatalf("delete observation = %d, want 204", status)
 	}
 }

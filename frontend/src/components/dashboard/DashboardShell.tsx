@@ -3,11 +3,14 @@
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import { AlertCircle, Eye, Lock, LogIn, Menu, SlidersHorizontal, UserCheck } from "lucide-react";
+import { ChangePasswordView } from "@/components/auth/ChangePasswordView";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
 import {
+  DEFAULT_INSTITUTION_NAME,
   useAcadIQControlState,
   useDashboardShellMeta,
 } from "@/lib/admin/controlStore";
+import { useRequireSession } from "@/lib/session/useRequireSession";
 import { useSupabaseAuthStatus } from "@/lib/supabase/client";
 
 export interface DashboardShellProps {
@@ -19,7 +22,7 @@ export interface DashboardShellProps {
   briefLabel?: string;
   dataLayerStatus?: string;
   requireAdmin?: boolean;
-  children: ReactNode;
+  children?: ReactNode;
 }
 
 export function DashboardShell({
@@ -27,9 +30,10 @@ export function DashboardShell({
   moduleEyebrow,
   title,
   subtitle,
-  institutionName = "CHRIST (Deemed to be University), Bengaluru",
+  institutionName = DEFAULT_INSTITUTION_NAME,
   briefLabel = "Confidential working brief",
   dataLayerStatus = "Live Data Layer",
+  requireAdmin,
   children,
 }: DashboardShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -49,9 +53,28 @@ export function DashboardShell({
   );
 
   const {
-    institutionName: effectiveInstitutionName,
+    status: sessionStatus,
+    me,
+    accessToken,
+    email: sessionEmail,
+    username: sessionUsername,
+    refresh: refreshSession,
+  } = useRequireSession({
+    requireAdmin: requireAdmin ?? activeModuleId <= 0,
+  });
+
+  const preferredInstitutionName =
+    me?.institution_name?.trim() ||
+    institutionName.trim() ||
+    DEFAULT_INSTITUTION_NAME;
+
+  const {
+    institutionName: controlInstitutionName,
     dataLayerStatus: effectiveDataLayerStatus,
-  } = useDashboardShellMeta(institutionName, dataLayerStatus);
+  } = useDashboardShellMeta(preferredInstitutionName, dataLayerStatus);
+  const effectiveInstitutionName =
+    controlInstitutionName.trim() || preferredInstitutionName;
+
   const { state: controlState, commitState } = useAcadIQControlState();
   const previewUser = controlState.activePreviewUserId
     ? controlState.managedUsers.find(
@@ -77,20 +100,51 @@ export function DashboardShell({
   };
   const { email: authEmail } = useSupabaseAuthStatus();
 
+  if (sessionStatus === "loading") {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        className="min-h-screen flex items-center justify-center bg-[#F8FAFC] px-4 text-sm font-medium text-[#011F7B]"
+      >
+        Verifying institutional session...
+      </div>
+    );
+  }
+
+  if (sessionStatus === "must_change_password") {
+    return (
+      <ChangePasswordView
+        accessToken={accessToken ?? ""}
+        email={sessionEmail ?? ""}
+        username={sessionUsername}
+        onSuccess={() => {
+          void refreshSession();
+        }}
+      />
+    );
+  }
+
+  if (sessionStatus === "unauthenticated" || sessionStatus === "forbidden_admin") {
+    return null;
+  }
+
   const code =
     activeModuleId <= 0
       ? "AD"
       : String(activeModuleId).padStart(2, "0");
-  const sidebarInstitutionName =
-    effectiveInstitutionName === "CHRIST (Deemed to be University), Bengaluru"
-      ? "CHRIST (Deemed to be University)"
-      : effectiveInstitutionName;
+  const displayEmail = sessionEmail ?? authEmail;
+  const activeRoleLabel = previewUser
+    ? previewUser.role
+    : me?.is_admin
+      ? "Admin"
+      : me?.role ?? null;
 
   return (
     <div className="min-h-screen flex bg-[#F8FAFC] bg-[radial-gradient(ellipse_at_top_right,_rgba(21,76,179,0.05),_transparent_55%),radial-gradient(ellipse_at_bottom_left,_rgba(255,186,9,0.04),_transparent_50%)] text-[#0F172A]">
       <SidebarNav
         activeModuleId={activeModuleId}
-        institutionName={sidebarInstitutionName}
+        institutionName={effectiveInstitutionName}
         briefLabel={briefLabel}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
@@ -164,24 +218,35 @@ export function DashboardShell({
                   {effectiveDataLayerStatus}
                 </span>
 
-                {activeModuleId > 0 && (!previewUser || previewUser.role === "admin") && (
-                  <Link
-                    href="/dashboard/admin"
-                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white/80 px-3 py-1 text-xs font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3]/40 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                {activeRoleLabel && (
+                  <span
+                    data-testid="dashboard-role-badge"
+                    className="inline-flex items-center rounded-full border border-[#154CB3]/25 bg-[#154CB3]/10 px-2.5 py-1 font-mono text-[11px] font-semibold uppercase text-[#011F7B]"
                   >
-                    <SlidersHorizontal className="h-3 w-3 text-[#154CB3]" aria-hidden="true" />
-                    Control Center
-                  </Link>
+                    {activeRoleLabel}
+                  </span>
                 )}
+
+                {activeModuleId > 0 &&
+                  (!me || me.is_admin) &&
+                  (!previewUser || previewUser.role === "admin") && (
+                    <Link
+                      href="/dashboard/admin"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white/80 px-3 py-1 text-xs font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3]/40 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                    >
+                      <SlidersHorizontal className="h-3 w-3 text-[#154CB3]" aria-hidden="true" />
+                      Control Center
+                    </Link>
+                  )}
 
                 <Link
                   href="/login"
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#154CB3]/25 bg-white px-3 py-1 text-xs font-semibold text-[#154CB3] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
                 >
-                  {authEmail ? (
+                  {displayEmail ? (
                     <>
                       <UserCheck className="h-3 w-3" aria-hidden="true" />
-                      <span className="max-w-[160px] truncate">{authEmail}</span>
+                      <span className="max-w-[160px] truncate">{displayEmail}</span>
                     </>
                   ) : (
                     <>
@@ -193,7 +258,10 @@ export function DashboardShell({
               </div>
 
               <div className="space-y-0.5">
-                <p className="text-xs font-semibold text-[#0F172A]">
+                <p
+                  className="max-w-[280px] truncate text-xs font-semibold text-[#0F172A]"
+                  title={effectiveInstitutionName}
+                >
                   {effectiveInstitutionName}
                 </p>
                 <p className="text-xs text-[#64748B]">

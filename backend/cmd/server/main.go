@@ -158,7 +158,7 @@ func main() {
 		MaxFailures:   cfg.LoginMaxFailures,
 		LockoutWindow: cfg.LoginLockoutWindow,
 	})
-	overviewHandler := overview.NewHandler(overview.NewMemoryRepository(cfg.InstitutionName))
+	overviewHandler := overview.NewHandler(overview.NewPGRepository(runner, cfg.InstitutionName))
 	adminHandler := admin.NewHandler(admin.NewPGRepository(runner, cfg.InstitutionName))
 	usersHandler := users.NewHandler(users.HandlerOptions{
 		Repo:            users.NewPGRepository(runner),
@@ -169,7 +169,7 @@ func main() {
 		TempPasswordTTL: cfg.TempPasswordTTL,
 		Logger:          logger,
 	})
-	submissionsHandler := submissions.NewHandler(submissions.NewMemoryRepository())
+	submissionsHandler := submissions.NewHandler(submissions.NewPGRepository(runner))
 
 	router := NewRouter(Dependencies{
 		Logger:             logger,
@@ -277,6 +277,21 @@ func NewRouter(deps Dependencies) http.Handler {
 				auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
 			).Put("/admin/control-state", deps.AdminHandler.PutControlState)
 
+			authed.With(
+				auth.RequireRole("admin"),
+				auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
+			).Post("/admin/observations", deps.AdminHandler.CreateObservation)
+
+			authed.With(
+				auth.RequireRole("admin"),
+				auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
+			).Patch("/admin/observations/{id}", deps.AdminHandler.UpdateObservation)
+
+			authed.With(
+				auth.RequireRole("admin"),
+				auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
+			).Delete("/admin/observations/{id}", deps.AdminHandler.DeleteObservation)
+
 			if deps.UsersHandler != nil {
 				authed.With(
 					auth.RequireRole("admin"),
@@ -307,6 +322,10 @@ func NewRouter(deps Dependencies) http.Handler {
 				authed.With(
 					auth.RequirePermission(deps.PermissionChecker, "write", "record"),
 				).Post("/submissions", deps.SubmissionsHandler.CreateSubmission)
+
+				authed.With(
+					auth.RequirePermission(deps.PermissionChecker, "verify", "record"),
+				).Patch("/submissions/{id}/status", deps.SubmissionsHandler.UpdateSubmissionStatus)
 			}
 		})
 	})
@@ -361,7 +380,7 @@ func corsMiddleware(allowedOrigins []string) func(http.Handler) http.Handler {
 			if origin != "" {
 				if _, ok := allowed[origin]; ok || allowWildcard {
 					w.Header().Set("Access-Control-Allow-Origin", origin)
-					w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, POST, PATCH, OPTIONS")
+					w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, POST, PATCH, DELETE, OPTIONS")
 					w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 					w.Header().Set("Access-Control-Max-Age", "600")
 				}

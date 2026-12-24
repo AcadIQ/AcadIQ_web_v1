@@ -1,218 +1,429 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InstitutionalOverviewView } from "@/components/dashboard/overview/InstitutionalOverviewView";
 import { KeyObservationsCard } from "@/components/dashboard/overview/KeyObservationsCard";
-import { OVERVIEW_MOCK_DATA } from "@/data/overviewMock";
+import * as authApi from "@/lib/api/auth";
+import * as overviewApi from "@/lib/api/overview";
+import * as submissionsApi from "@/lib/api/submissions";
+import * as supabaseClient from "@/lib/supabase/client";
+import type {
+  InstitutionalOverviewPayload,
+  SubmissionRecord,
+} from "@/types/institutional";
+
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+const SAMPLE_OVERVIEW: InstitutionalOverviewPayload = {
+  institutionName: "AcadIQ University",
+  briefLabel: "Executive Brief",
+  dataLayerStatus: "SSDF LIVE",
+  reportingCycle: "AY 2025-26",
+  lastUpdated: "2026-05-01T10:00:00Z",
+  isEmptyWorkspace: false,
+  kpis: [
+    {
+      id: "overall-readiness",
+      label: "Overall Readiness",
+      value: 82,
+      unit: "%",
+      subtext: "Across 5 active frameworks",
+      accent: "primary",
+    },
+    {
+      id: "verified-records",
+      label: "Verified Records",
+      value: 18,
+      subtext: "24 total submissions",
+      accent: "blue",
+    },
+    {
+      id: "pending-review",
+      label: "Pending Review",
+      value: 4,
+      subtext: "Awaiting reviewer sign-off",
+      accent: "gold",
+    },
+    {
+      id: "open-observations",
+      label: "Open Observations",
+      value: 3,
+      subtext: "1 critical signal",
+      accent: "gold",
+    },
+  ],
+  frameworkReadiness: [
+    {
+      id: "naac",
+      name: "NAAC Accreditation",
+      shortCode: "NAAC",
+      scorePct: 85,
+      status: "on_track",
+      sharedElementsCount: 20,
+      openGapsCount: 3,
+      owningUnit: "IQAC Secretariat",
+      lastSyncedAt: "2026-05-01T09:45:00Z",
+      targetElements: 20,
+      verifiedCount: 17,
+      pendingCount: 2,
+    },
+    {
+      id: "esg",
+      name: "ESG Disclosures",
+      shortCode: "ESG",
+      scorePct: 64,
+      status: "watch",
+      sharedElementsCount: 10,
+      openGapsCount: 4,
+      owningUnit: "Sustainability Cell",
+      lastSyncedAt: "2026-05-01T08:30:00Z",
+      targetElements: 10,
+      verifiedCount: 6,
+      pendingCount: 1,
+    },
+  ],
+  keyObservations: [
+    {
+      id: "obs-crit",
+      severity: "critical",
+      status: "open",
+      title: "Research grant evidence missing in Criterion 3",
+      description: "Three extramural sanction PDFs are awaiting upload.",
+      frameworkTags: ["NAAC"],
+      owningUnit: "Research Office",
+    },
+    {
+      id: "obs-warn",
+      severity: "warning",
+      status: "acknowledged",
+      title: "Solar metering telemetry pending Q3 sign-off",
+      description: "Monthly utility bill verification is incomplete.",
+      frameworkTags: ["ESG"],
+      owningUnit: "Sustainability Cell",
+    },
+    {
+      id: "obs-info",
+      severity: "positive",
+      rawSeverity: "info",
+      status: "open",
+      title: "AY 2025-26 HRMS faculty sync completed",
+      description: "All permanent faculty PhD credentials synchronized.",
+      frameworkTags: ["NAAC", "NIRF"],
+      owningUnit: "HR & IQAC",
+    },
+  ],
+  dataConfidenceMix: [
+    {
+      id: "verified",
+      label: "Verified Data",
+      percentage: 75,
+      color: "#10B981",
+      elementCount: 18,
+    },
+    {
+      id: "needs_review",
+      rawId: "submitted",
+      label: "Submitted Pending Review",
+      percentage: 12.5,
+      color: "#154CB3",
+      elementCount: 3,
+    },
+    {
+      id: "needs_review",
+      label: "Needs Review",
+      percentage: 8.3,
+      color: "#F59E0B",
+      elementCount: 2,
+    },
+    {
+      id: "unverified",
+      rawId: "draft",
+      label: "Draft / Unsubmitted",
+      percentage: 4.2,
+      color: "#64748B",
+      elementCount: 1,
+    },
+  ],
+};
+
+const SAMPLE_SUBMISSIONS: SubmissionRecord[] = [
+  {
+    id: "sub-1",
+    submitted_by: "user-owner",
+    submitted_by_name: "IQAC Owner",
+    framework_code: "NAAC",
+    element_code: "2.4.2",
+    metric_label: "PhD Faculty Ratio",
+    metric_value: "78.4",
+    unit: "%",
+    reporting_period: "2025-26",
+    evidence_note: "HRMS verified roster",
+    status: "verified",
+    created_at: "2026-05-01T08:00:00Z",
+  },
+  {
+    id: "sub-2",
+    submitted_by: "user-owner",
+    submitted_by_name: "Sustainability Lead",
+    framework_code: "ESG",
+    element_code: "7.1.2",
+    metric_label: "Solar Generation",
+    metric_value: "1420",
+    unit: "MWh",
+    reporting_period: "2025-26",
+    evidence_note: "Smart meter export",
+    status: "submitted",
+    created_at: "2026-05-01T09:00:00Z",
+  },
+];
 
 describe("InstitutionalOverviewView", () => {
-  it("renders all 5 KPI values and labels from mock data", () => {
-    render(<InstitutionalOverviewView data={OVERVIEW_MOCK_DATA} />);
-
-    const kpiSection = screen.getByRole("region", {
-      name: "Institutional key performance indicators",
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+    vi.spyOn(supabaseClient, "getSupabaseAccessToken").mockResolvedValue(
+      "jwt-live-token",
+    );
+    vi.spyOn(authApi, "fetchAuthMe").mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        user_id: "user-reviewer",
+        institution_name: "AcadIQ University",
+        full_name: "Reviewer Lead",
+        email: "reviewer@acadiq.edu",
+        role: "reviewer",
+        is_admin: false,
+        active: true,
+        must_change_password: false,
+        permissions: [
+          { action: "read", resource: "record" },
+          { action: "write", resource: "record" },
+          { action: "verify", resource: "record" },
+        ],
+      },
     });
-
-    expect(within(kpiSection).getByText("Overall Readiness")).toBeInTheDocument();
-    expect(within(kpiSection).getByText("82")).toBeInTheDocument();
-
-    expect(within(kpiSection).getByText("Frameworks Tracked")).toBeInTheDocument();
-    expect(within(kpiSection).getByText("5")).toBeInTheDocument();
-
-    expect(within(kpiSection).getByText("Open Gaps")).toBeInTheDocument();
-    expect(within(kpiSection).getByText("17")).toBeInTheDocument();
-
-    expect(within(kpiSection).getByText("Data Confidence")).toBeInTheDocument();
-    expect(within(kpiSection).getByText("71%")).toBeInTheDocument();
-
-    expect(within(kpiSection).getByText("Modules Live")).toBeInTheDocument();
-    expect(within(kpiSection).getByText("15 / 15")).toBeInTheDocument();
   });
 
-  it("renders all 5 frameworks in FrameworkReadinessCard", () => {
-    render(<InstitutionalOverviewView data={OVERVIEW_MOCK_DATA} />);
-
-    const frameworkNames = [
-      "NAAC",
-      "NIRF",
-      "ESG / SDG",
-      "AQAR / IQAC",
-      "Governance",
-    ];
-
-    for (const shortCode of frameworkNames) {
-      expect(
-        screen.getByRole("button", { name: new RegExp(shortCode) }),
-      ).toBeInTheDocument();
-    }
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
-  it("expands and collapses framework details when clicking a framework row", () => {
-    render(<InstitutionalOverviewView data={OVERVIEW_MOCK_DATA} />);
-
-    const naacRowButton = screen.getByRole("button", {
-      name: /NAAC Accreditation/i,
-    });
-    expect(naacRowButton).toHaveAttribute("aria-expanded", "false");
-    expect(
-      screen.queryByRole("region", { name: "NAAC framework details" }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(naacRowButton);
-
-    expect(naacRowButton).toHaveAttribute("aria-expanded", "true");
-    const detailPanel = screen.getByRole("region", {
-      name: "NAAC framework details",
-    });
-    expect(within(detailPanel).getByText("Shared Elements")).toBeInTheDocument();
-    expect(within(detailPanel).getByText("57")).toBeInTheDocument();
-    expect(within(detailPanel).getByText("Open Gaps")).toBeInTheDocument();
-    expect(within(detailPanel).getByText("4")).toBeInTheDocument();
-    expect(
-      within(detailPanel).getByText("IQAC & Academic Affairs"),
-    ).toBeInTheDocument();
-
-    fireEvent.click(naacRowButton);
-
-    expect(naacRowButton).toHaveAttribute("aria-expanded", "false");
-    expect(
-      screen.queryByRole("region", { name: "NAAC framework details" }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("filters observations via severity filter pills in KeyObservationsCard", () => {
-    render(<InstitutionalOverviewView data={OVERVIEW_MOCK_DATA} />);
-
-    const filterGroup = screen.getByRole("group", {
-      name: "Filter observations by severity",
-    });
-
-    const allBtn = within(filterGroup).getByRole("button", { name: "All" });
-    const criticalBtn = within(filterGroup).getByRole("button", {
-      name: "Critical",
-    });
-    const watchBtn = within(filterGroup).getByRole("button", { name: "Watch" });
-    const verifiedBtn = within(filterGroup).getByRole("button", {
-      name: "Verified",
-    });
-
-    expect(allBtn).toHaveAttribute("aria-pressed", "true");
-    expect(
-      screen.getByText("PhD faculty count shared live across NAAC, NIRF, ESG"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "ESG & Sustainability trails due to manual environmental data",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("6 evidence gaps in Criterion 3 unresolved past deadline"),
-    ).toBeInTheDocument();
-
-    fireEvent.click(criticalBtn);
-    expect(criticalBtn).toHaveAttribute("aria-pressed", "true");
-    expect(allBtn).toHaveAttribute("aria-pressed", "false");
-    expect(
-      screen.getByText("6 evidence gaps in Criterion 3 unresolved past deadline"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(
-        "PhD faculty count shared live across NAAC, NIRF, ESG",
-      ),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(
-        "ESG & Sustainability trails due to manual environmental data",
-      ),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(watchBtn);
-    expect(watchBtn).toHaveAttribute("aria-pressed", "true");
-    expect(
-      screen.getByText(
-        "ESG & Sustainability trails due to manual environmental data",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(
-        "6 evidence gaps in Criterion 3 unresolved past deadline",
-      ),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(verifiedBtn);
-    expect(verifiedBtn).toHaveAttribute("aria-pressed", "true");
-    expect(
-      screen.getByText("PhD faculty count shared live across NAAC, NIRF, ESG"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByText(
-        "ESG & Sustainability trails due to manual environmental data",
-      ),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(allBtn);
-    expect(allBtn).toHaveAttribute("aria-pressed", "true");
-    expect(
-      screen.getByText("6 evidence gaps in Criterion 3 unresolved past deadline"),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "ESG & Sustainability trails due to manual environmental data",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("PhD faculty count shared live across NAAC, NIRF, ESG"),
-    ).toBeInTheDocument();
-  });
-
-  it("shows empty state and reset button when no observations match a selected severity", () => {
-    render(
-      <KeyObservationsCard
-        observations={OVERVIEW_MOCK_DATA.keyObservations.filter(
-          (obs) => obs.severity === "positive",
-        )}
-      />,
+  it("renders accessible SkeletonCard loading states before live API resolves", () => {
+    vi.spyOn(overviewApi, "fetchInstitutionalOverview").mockImplementation(
+      () => new Promise(() => {}),
+    );
+    vi.spyOn(submissionsApi, "listSubmissions").mockImplementation(
+      () => new Promise(() => {}),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Critical" }));
+    render(<InstitutionalOverviewView />);
+
     expect(
-      screen.getByText("No observations match the selected filter."),
+      screen.getByRole("status", {
+        name: "Loading institutional overview header",
+      }),
+    ).toHaveAttribute("aria-busy", "true");
+    expect(
+      screen.getByRole("status", { name: "Loading framework readiness" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("status", { name: "Loading data confidence mix" }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders ErrorBanner with Retry and recovers when API succeeds on retry", async () => {
+    const fetchOverviewSpy = vi
+      .spyOn(overviewApi, "fetchInstitutionalOverview")
+      .mockRejectedValueOnce(
+        new overviewApi.OverviewApiError("Database temporarily unavailable", {
+          status: 503,
+          code: "service_unavailable",
+        }),
+      )
+      .mockResolvedValueOnce({ data: SAMPLE_OVERVIEW, statusCode: 200 });
+
+    vi.spyOn(submissionsApi, "listSubmissions").mockResolvedValue({
+      submissions: SAMPLE_SUBMISSIONS,
+      total: 2,
+    });
+
+    render(<InstitutionalOverviewView />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Unable to load institutional overview");
+    expect(alert).toHaveTextContent("Database temporarily unavailable");
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Overall Readiness")).toBeInTheDocument();
+    });
+    expect(fetchOverviewSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("renders EmptyState when workspace has zero verified data and supports jumping to Data Submission", async () => {
+    const emptyOverview: InstitutionalOverviewPayload = {
+      ...SAMPLE_OVERVIEW,
+      isEmptyWorkspace: true,
+      frameworkReadiness: [],
+      keyObservations: [],
+    };
+    vi.spyOn(overviewApi, "fetchInstitutionalOverview").mockResolvedValue({
+      data: emptyOverview,
+      statusCode: 200,
+    });
+    vi.spyOn(submissionsApi, "listSubmissions").mockResolvedValue({
+      submissions: [],
+      total: 0,
+    });
+
+    const scrollSpy = vi.fn();
+    Element.prototype.scrollIntoView = scrollSpy;
+
+    render(<InstitutionalOverviewView />);
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "No verified institutional metrics yet",
+      }),
     ).toBeInTheDocument();
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Show all observations" }),
+      screen.getByRole("button", { name: "Jump to Data Submission" }),
     );
-    expect(
-      screen.getByText("PhD faculty count shared live across NAAC, NIRF, ESG"),
-    ).toBeInTheDocument();
+    expect(scrollSpy).toHaveBeenCalled();
   });
 
-  it("renders donut chart, center percentage, and legend items in DataConfidenceMixCard", () => {
-    render(<InstitutionalOverviewView data={OVERVIEW_MOCK_DATA} />);
+  it("toggles between Recharts Chart and Data Table in FrameworkReadinessCard and DataConfidenceMixCard", async () => {
+    vi.spyOn(overviewApi, "fetchInstitutionalOverview").mockResolvedValue({
+      data: SAMPLE_OVERVIEW,
+      statusCode: 200,
+    });
+    vi.spyOn(submissionsApi, "listSubmissions").mockResolvedValue({
+      submissions: SAMPLE_SUBMISSIONS,
+      total: 2,
+    });
 
+    render(<InstitutionalOverviewView />);
+
+    expect(
+      await screen.findByRole("img", {
+        name: "Framework readiness score bar chart",
+      }),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("img", {
         name: "Data confidence distribution donut chart",
       }),
     ).toBeInTheDocument();
 
-    const legend = screen.getByRole("list", {
-      name: "Data confidence legend",
+    const readinessToggle = screen.getByRole("group", {
+      name: "Framework readiness view mode",
+    });
+    fireEvent.click(within(readinessToggle).getByRole("button", { name: "Table" }));
+
+    const readinessTable = screen.getByRole("table", {
+      name: "Framework readiness data table",
+    });
+    expect(within(readinessTable).getByText("17 / 20")).toBeInTheDocument();
+    expect(
+      within(readinessTable).getByText("IQAC Secretariat"),
+    ).toBeInTheDocument();
+
+    const confidenceToggle = screen.getByRole("group", {
+      name: "Data confidence mix view mode",
+    });
+    fireEvent.click(within(confidenceToggle).getByRole("button", { name: "Table" }));
+
+    const confidenceTable = screen.getByRole("table", {
+      name: "Data confidence mix data table",
+    });
+    expect(within(confidenceTable).getByText("Verified Data")).toBeInTheDocument();
+    expect(within(confidenceTable).getByText("75%")).toBeInTheDocument();
+  });
+
+  it("opens framework drill-down showing verified/target provenance and filtered live submissions", async () => {
+    vi.spyOn(overviewApi, "fetchInstitutionalOverview").mockResolvedValue({
+      data: SAMPLE_OVERVIEW,
+      statusCode: 200,
+    });
+    vi.spyOn(submissionsApi, "listSubmissions").mockResolvedValue({
+      submissions: SAMPLE_SUBMISSIONS,
+      total: 2,
     });
 
-    expect(within(legend).getByText("Verified — 71%")).toBeInTheDocument();
-    expect(within(legend).getByText("144 elements")).toBeInTheDocument();
+    render(<InstitutionalOverviewView />);
 
-    expect(within(legend).getByText("Needs review — 18%")).toBeInTheDocument();
-    expect(within(legend).getByText("37 elements")).toBeInTheDocument();
-
-    expect(within(legend).getByText("Unverified — 11%")).toBeInTheDocument();
-    expect(within(legend).getByText("22 elements")).toBeInTheDocument();
-
-    const needsReviewLegendButton = within(legend).getByRole("button", {
-      name: /Needs review/i,
+    const naacButton = await screen.findByRole("button", {
+      name: /NAAC · NAAC Accreditation/i,
     });
-    fireEvent.click(needsReviewLegendButton);
+    fireEvent.click(naacButton);
 
-    expect(screen.getByText("18%")).toBeInTheDocument();
+    const detailRegion = screen.getByRole("region", {
+      name: "NAAC framework details",
+    });
+    expect(within(detailRegion).getByText("17 / 20")).toBeInTheDocument();
+    expect(within(detailRegion).getByText("2.4.2")).toBeInTheDocument();
+    expect(within(detailRegion).getByText("PhD Faculty Ratio")).toBeInTheDocument();
+    expect(within(detailRegion).queryByText("7.1.2")).not.toBeInTheDocument();
+  });
+
+  it("filters observations in KeyObservationsCard and renders resolved empty state", () => {
+    const { rerender } = render(
+      <KeyObservationsCard observations={SAMPLE_OVERVIEW.keyObservations} />,
+    );
+
+    const filterGroup = screen.getByRole("group", {
+      name: "Filter observations by severity",
+    });
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "Critical" }));
+
+    expect(
+      screen.getByText("Research grant evidence missing in Criterion 3"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Solar metering telemetry pending Q3 sign-off"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(filterGroup).getByRole("button", { name: "Info" }));
+    expect(
+      screen.getByText("AY 2025-26 HRMS faculty sync completed"),
+    ).toBeInTheDocument();
+
+    rerender(<KeyObservationsCard observations={[]} />);
+    expect(
+      screen.getByRole("heading", { name: "All institutional signals resolved" }),
+    ).toBeInTheDocument();
+  });
+
+  it("refreshes overview and submissions when clicking Refresh data", async () => {
+    const fetchSpy = vi
+      .spyOn(overviewApi, "fetchInstitutionalOverview")
+      .mockResolvedValue({ data: SAMPLE_OVERVIEW, statusCode: 200 });
+    const listSpy = vi
+      .spyOn(submissionsApi, "listSubmissions")
+      .mockResolvedValue({ submissions: SAMPLE_SUBMISSIONS, total: 2 });
+
+    render(<InstitutionalOverviewView />);
+
+    const refreshBtn = await screen.findByRole("button", {
+      name: "Refresh data",
+    });
+    fireEvent.click(refreshBtn);
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(listSpy).toHaveBeenCalledTimes(2);
+    });
   });
 });

@@ -65,6 +65,49 @@ func (stubAdminRepo) UpsertControlState(_ context.Context, _ string, s admin.Aca
 	return s, nil
 }
 
+func (stubAdminRepo) CreateObservation(_ context.Context, _ string, input admin.CreateObservationInput) (admin.ObservationRecord, error) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	return admin.ObservationRecord{
+		ID:            "44444444-4444-4444-4444-444444444444",
+		Severity:      input.Severity,
+		Title:         input.Title,
+		Description:   input.Description,
+		FrameworkTags: input.FrameworkTags,
+		OwningUnit:    input.OwningUnit,
+		Status:        input.Status,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}, nil
+}
+
+func (stubAdminRepo) UpdateObservation(_ context.Context, _, id string, patch admin.UpdateObservationPatch) (admin.ObservationRecord, error) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	sev := "warning"
+	if patch.Severity != nil {
+		sev = *patch.Severity
+	}
+	title := "Updated Observation"
+	if patch.Title != nil {
+		title = *patch.Title
+	}
+	status := "open"
+	if patch.Status != nil {
+		status = *patch.Status
+	}
+	return admin.ObservationRecord{
+		ID:        id,
+		Severity:  sev,
+		Title:     title,
+		Status:    status,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}, nil
+}
+
+func (stubAdminRepo) DeleteObservation(_ context.Context, _, _ string) error {
+	return nil
+}
+
 func signTestJWT(t *testing.T, secret, role string) string {
 	t.Helper()
 	claims := jwt.MapClaims{
@@ -246,8 +289,8 @@ func (stubUsersMailer) SendInvite(_ context.Context, _ users.InviteMessage) erro
 
 type stubSubmissionsRepo struct{}
 
-func (stubSubmissionsRepo) List(_ context.Context, _ string) ([]submissions.SubmissionRecord, error) {
-	return []submissions.SubmissionRecord{
+func (stubSubmissionsRepo) List(_ context.Context, _ string, _ submissions.ListFilter) (submissions.ListResult, error) {
+	records := []submissions.SubmissionRecord{
 		{
 			ID:              "33333333-3333-3333-3333-333333333333",
 			SubmittedBy:     "22222222-2222-2222-2222-222222222222",
@@ -260,10 +303,18 @@ func (stubSubmissionsRepo) List(_ context.Context, _ string) ([]submissions.Subm
 			Status:          "submitted",
 			CreatedAt:       time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
 		},
+	}
+	return submissions.ListResult{
+		Items: records,
+		Total: len(records),
 	}, nil
 }
 
 func (stubSubmissionsRepo) Create(_ context.Context, userID string, input submissions.ValidatedSubmission) (submissions.SubmissionRecord, error) {
+	status := input.Status
+	if status == "" {
+		status = "submitted"
+	}
 	return submissions.SubmissionRecord{
 		ID:              "33333333-3333-3333-3333-333333333333",
 		SubmittedBy:     userID,
@@ -275,7 +326,25 @@ func (stubSubmissionsRepo) Create(_ context.Context, userID string, input submis
 		Unit:            input.Unit,
 		ReportingPeriod: input.ReportingPeriod,
 		EvidenceNote:    input.EvidenceNote,
-		Status:          "submitted",
+		Status:          status,
+		CreatedAt:       time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
+	}, nil
+}
+
+func (stubSubmissionsRepo) UpdateStatus(_ context.Context, _ string, input submissions.UpdateStatusInput) (submissions.SubmissionRecord, error) {
+	now := time.Date(2026, 12, 10, 12, 5, 0, 0, time.UTC)
+	return submissions.SubmissionRecord{
+		ID:              input.ID,
+		SubmittedBy:     "22222222-2222-2222-2222-222222222222",
+		SubmittedByName: "Test Owner",
+		FrameworkCode:   "NAAC",
+		ElementCode:     "2.2.2",
+		MetricLabel:     "Student Teacher Ratio",
+		MetricValue:     "14.5",
+		ReportingPeriod: "2025-26",
+		ReviewNote:      input.ReviewNote,
+		Status:          input.Status,
+		VerifiedAt:      &now,
 		CreatedAt:       time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC),
 	}, nil
 }

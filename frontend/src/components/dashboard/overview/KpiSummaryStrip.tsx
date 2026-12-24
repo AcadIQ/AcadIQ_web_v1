@@ -3,6 +3,8 @@
 import { useMemo, type ReactNode } from "react";
 import {
   AlertCircle,
+  CheckCircle2,
+  Clock,
   Gauge,
   Layers,
   LayoutGrid,
@@ -24,6 +26,9 @@ const DELTA_DIRECTION_MAP: Record<DeltaTone, KpiTrend["direction"]> = {
 
 const KPI_ICON_MAP: Record<string, ReactNode> = {
   "overall-readiness": <Gauge className="h-4 w-4" />,
+  "verified-records": <CheckCircle2 className="h-4 w-4" />,
+  "pending-review": <Clock className="h-4 w-4" />,
+  "open-observations": <AlertCircle className="h-4 w-4" />,
   "frameworks-tracked": <Layers className="h-4 w-4" />,
   "open-gaps": <AlertCircle className="h-4 w-4" />,
   "data-confidence": <ShieldCheck className="h-4 w-4" />,
@@ -35,16 +40,9 @@ function stripLeadingIndicator(value: string): string {
 }
 
 /**
- * Responsive 5-card institutional KPI summary strip for Module 01 Overview.
+ * Responsive institutional KPI summary strip for Module 01 Overview.
  */
 export function KpiSummaryStrip({ kpis, className }: KpiSummaryStripProps) {
-  const gridClasses = [
-    "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-stretch",
-    className,
-  ]
-    .filter(Boolean)
-    .join(" ");
-
   const kpiCards = useMemo(
     () =>
       kpis.map((metric) => {
@@ -83,11 +81,26 @@ export function KpiSummaryStrip({ kpis, className }: KpiSummaryStripProps) {
           trend,
           subtext,
           accent: metric.accent,
-          icon: KPI_ICON_MAP[metric.id],
+          icon: KPI_ICON_MAP[metric.id] ?? <Gauge className="h-4 w-4" />,
         };
       }),
     [kpis],
   );
+
+  if (kpiCards.length === 0) {
+    return null;
+  }
+
+  const colClass =
+    kpiCards.length <= 4 ? "lg:grid-cols-4" : "lg:grid-cols-5";
+
+  const gridClasses = [
+    "grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch",
+    colClass,
+    className,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <section aria-label="Institutional key performance indicators">

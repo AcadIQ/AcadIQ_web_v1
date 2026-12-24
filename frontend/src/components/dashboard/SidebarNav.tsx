@@ -234,7 +234,7 @@ function SidebarContent({
 
 export function SidebarNav({
   activeModuleId,
-  institutionName = "CHRIST (Deemed to be University)",
+  institutionName = "AcadIQ University",
   briefLabel = "Confidential working brief",
   mobileOpen = false,
   onCloseMobile,

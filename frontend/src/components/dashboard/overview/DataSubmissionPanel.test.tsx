@@ -1,45 +1,209 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DataSubmissionPanel } from "@/components/dashboard/overview/DataSubmissionPanel";
 import {
-  SUBMISSIONS_STORAGE_KEY,
-  createSubmission,
-  getSubmissions,
-} from "@/lib/api/submissions";
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DataSubmissionPanel,
+  buildSubmissionsCsv,
+  sanitizeCsvCell,
+} from "@/components/dashboard/overview/DataSubmissionPanel";
+import * as submissionsApi from "@/lib/api/submissions";
+import * as supabaseClient from "@/lib/supabase/client";
+import type { SubmissionRecord } from "@/types/institutional";
 
-describe("DataSubmissionPanel & submissions API", () => {
-  const originalBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+const BASE_RECORDS: SubmissionRecord[] = [
+  {
+    id: "sub-1",
+    submitted_by: "user-owner",
+    submitted_by_name: "IQAC Owner",
+    framework_code: "NAAC",
+    element_code: "2.4.2",
+    metric_label: "PhD Faculty Ratio",
+    metric_value: "78.4",
+    unit: "%",
+    reporting_period: "2025-26",
+    evidence_note: "HRMS verified roster",
+    status: "submitted",
+    created_at: "2026-05-01T08:00:00Z",
+  },
+  {
+    id: "sub-2",
+    submitted_by: "user-other",
+    submitted_by_name: "Sustainability Lead",
+    framework_code: "ESG",
+    element_code: "7.1.2",
+    metric_label: "On-Site Solar Generation",
+    metric_value: "1420",
+    unit: "MWh",
+    reporting_period: "2025-26",
+    evidence_note: "Smart meter telemetry",
+    status: "verified",
+    verified_by: "user-reviewer",
+    verified_by_name: "Reviewer Lead",
+    created_at: "2026-05-01T09:00:00Z",
+  },
+];
 
+describe("CSV formula-injection sanitization", () => {
+  it("neutralizes leading =, +, -, @, tab, and CR characters before quoting", () => {
+    expect(sanitizeCsvCell("=CMD('calc')")).toBe(`"'=CMD('calc')"`);
+    expect(sanitizeCsvCell("+SUM(A1:A2)")).toBe(`"'+SUM(A1:A2)"`);
+    expect(sanitizeCsvCell("-10+20")).toBe(`"'-10+20"`);
+    expect(sanitizeCsvCell("@HYPERLINK")).toBe(`"'@HYPERLINK"`);
+    expect(sanitizeCsvCell('Normal "quoted" text')).toBe(`"Normal ""quoted"" text"`);
+  });
+
+  it("serializes full submission rows with sanitized headers and cells", () => {
+    const csv = buildSubmissionsCsv([
+      {
+        ...BASE_RECORDS[0],
+        evidence_note: "=1+1",
+      },
+    ]);
+    expect(csv).toContain(`"ID","Framework","Element Code"`);
+    expect(csv).toContain(`"'=1+1"`);
+  });
+});
+
+describe("DataSubmissionPanel", () => {
   beforeEach(() => {
-    window.localStorage.clear();
-    delete process.env.NEXT_PUBLIC_API_BASE_URL;
+    vi.spyOn(supabaseClient, "getSupabaseAccessToken").mockResolvedValue(
+      "jwt-token",
+    );
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
-    if (originalBaseUrl === undefined) {
-      delete process.env.NEXT_PUBLIC_API_BASE_URL;
-    } else {
-      process.env.NEXT_PUBLIC_API_BASE_URL = originalBaseUrl;
+  });
+
+  it("renders loading skeleton, error banner with retry, and empty state cleanly", async () => {
+    const listSpy = vi
+      .spyOn(submissionsApi, "listSubmissions")
+      .mockRejectedValueOnce(
+        new submissionsApi.SubmissionsApiError("Gateway timeout", {
+          status: 504,
+          code: "timeout",
+        }),
+      )
+      .mockResolvedValueOnce({ submissions: [], total: 0 });
+
+    render(<DataSubmissionPanel />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Unable to load institutional submissions");
+    expect(alert).toHaveTextContent("Gateway timeout");
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "No matching institutional records",
+      }),
+    ).toBeInTheDocument();
+    expect(listSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("filters rows by search query, framework, and status, and triggers sanitized CSV export", async () => {
+    const createObjectUrlSpy = vi.fn(() => "blob:mock-csv");
+    const revokeObjectUrlSpy = vi.fn();
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = createObjectUrlSpy;
+    URL.revokeObjectURL = revokeObjectUrlSpy;
+
+    try {
+      vi.spyOn(submissionsApi, "listSubmissions").mockResolvedValue({
+        submissions: BASE_RECORDS,
+        total: 2,
+      });
+
+      render(<DataSubmissionPanel />);
+
+      const list = await screen.findByRole("list", {
+        name: "Submitted institutional data records",
+      });
+      expect(within(list).getByText("2.4.2")).toBeInTheDocument();
+      expect(within(list).getByText("7.1.2")).toBeInTheDocument();
+
+      fireEvent.change(screen.getByLabelText("Filter by framework"), {
+        target: { value: "ESG" },
+      });
+      await waitFor(() => {
+        expect(within(list).queryByText("2.4.2")).not.toBeInTheDocument();
+        expect(within(list).getByText("7.1.2")).toBeInTheDocument();
+      });
+
+      fireEvent.change(screen.getByLabelText("Filter by framework"), {
+        target: { value: "" },
+      });
+      fireEvent.change(screen.getByLabelText("Filter by status"), {
+        target: { value: "submitted" },
+      });
+      await waitFor(() => {
+        expect(within(list).getByText("2.4.2")).toBeInTheDocument();
+        expect(within(list).queryByText("7.1.2")).not.toBeInTheDocument();
+      });
+
+      fireEvent.change(screen.getByLabelText("Filter by status"), {
+        target: { value: "" },
+      });
+      fireEvent.change(screen.getByLabelText("Search submissions"), {
+        target: { value: "Solar" },
+      });
+      await waitFor(() => {
+        expect(within(list).getByText("7.1.2")).toBeInTheDocument();
+        expect(within(list).queryByText("2.4.2")).not.toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+      expect(createObjectUrlSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:mock-csv");
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
     }
   });
 
-  it("renders local preview records and allows submitting new institutional data live", async () => {
-    render(<DataSubmissionPanel />);
+  it("supports Draft and Submit for Review creation via API and notifies onDataChanged", async () => {
+    const onDataChanged = vi.fn();
+    const createSpy = vi
+      .spyOn(submissionsApi, "createSubmission")
+      .mockResolvedValueOnce({
+        id: "sub-draft",
+        submitted_by: "user-1",
+        submitted_by_name: "IQAC Owner",
+        framework_code: "NIRF",
+        element_code: "GPHD-01",
+        metric_label: "Doctoral Graduates",
+        metric_value: "138",
+        unit: "graduates",
+        reporting_period: "2025-26",
+        evidence_note: "Convocation list",
+        status: "draft",
+        created_at: "2026-05-01T10:00:00Z",
+      });
 
-    const list = await screen.findByRole("list", {
-      name: "Submitted institutional data records",
-    });
-    expect(within(list).getByText("NAAC-2.4.2")).toBeInTheDocument();
+    render(
+      <DataSubmissionPanel
+        submissions={BASE_RECORDS}
+        total={2}
+        loading={false}
+        onDataChanged={onDataChanged}
+      />,
+    );
 
     fireEvent.change(screen.getByLabelText("Framework"), {
       target: { value: "NIRF" },
     });
     fireEvent.change(screen.getByLabelText("Element Code"), {
-      target: { value: "NIRF-GPHD-01" },
+      target: { value: "GPHD-01" },
     });
     fireEvent.change(screen.getByLabelText("Metric Label"), {
-      target: { value: "Doctoral Graduates Awarded" },
+      target: { value: "Doctoral Graduates" },
     });
     fireEvent.change(screen.getByLabelText("Value"), {
       target: { value: "138" },
@@ -47,120 +211,107 @@ describe("DataSubmissionPanel & submissions API", () => {
     fireEvent.change(screen.getByLabelText("Unit"), {
       target: { value: "graduates" },
     });
-    fireEvent.change(screen.getByLabelText("Reporting Period"), {
-      target: { value: "AY 2025-26" },
-    });
     fireEvent.change(screen.getByLabelText("Evidence Note"), {
-      target: { value: "Controller of Examinations convocation list PDF" },
+      target: { value: "Convocation list" },
     });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Submit Institutional Data" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
 
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent(
-        'Submitted "Doctoral Graduates Awarded" (NIRF-GPHD-01) for validation.',
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          framework_code: "NIRF",
+          element_code: "GPHD-01",
+          status: "draft",
+        }),
+        "jwt-token",
       );
+      expect(onDataChanged).toHaveBeenCalledTimes(1);
     });
-
-    const updatedList = screen.getByRole("list", {
-      name: "Submitted institutional data records",
-    });
-    expect(within(updatedList).getByText("NIRF-GPHD-01")).toBeInTheDocument();
-    expect(
-      within(updatedList).getByText("Doctoral Graduates Awarded"),
-    ).toBeInTheDocument();
-    expect(window.localStorage.getItem(SUBMISSIONS_STORAGE_KEY)).toContain(
-      "NIRF-GPHD-01",
-    );
   });
 
-  it("calls GET and POST /api/v1/submissions with Bearer JWT and cache: no-store", async () => {
-    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            items: [
-              {
-                id: "sub-api-1",
-                framework_code: "NAAC",
-                element_code: "NAAC-3.4.4",
-                metric_label: "UGC CARE Publications",
-                metric_value: "640",
-                unit: "papers",
-                reporting_period: "AY 2025-26",
-                evidence_note: "Research cell DOI dump",
-                status: "verified",
-                created_at: "2026-04-08T10:00:00Z",
-              },
-            ],
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
+  it("supports Verify and Flag Needs Review actions and surfaces 403 4-eyes errors", async () => {
+    const onDataChanged = vi.fn();
+    const updateSpy = vi
+      .spyOn(submissionsApi, "updateSubmissionStatus")
+      .mockRejectedValueOnce(
+        new submissionsApi.SubmissionsApiError(
+          "cannot self-verify own submission",
+          { status: 403, code: "forbidden" },
         ),
       )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            id: "sub-api-2",
-            framework_code: "NIRF",
-            element_code: "NIRF-IPR-02",
-            metric_label: "Granted Patents",
-            metric_value: "24",
-            unit: "patents",
-            reporting_period: "AY 2025-26",
-            evidence_note: "Patent office gazette PDF",
-            status: "pending_validation",
-            created_at: "2026-04-08T10:05:00Z",
-          }),
-          { status: 201, headers: { "Content-Type": "application/json" } },
-        ),
+      .mockResolvedValueOnce({
+        ...BASE_RECORDS[0],
+        status: "needs_review",
+        review_note: "Attach signed certificate",
+      });
+
+    render(
+      <DataSubmissionPanel
+        submissions={[BASE_RECORDS[0]]}
+        total={1}
+        loading={false}
+        permissions={{
+          canWrite: true,
+          canVerify: true,
+          isAdmin: false,
+          currentUserId: "user-owner",
+        }}
+        onDataChanged={onDataChanged}
+      />,
+    );
+
+    expect(
+      screen.getByText("4-eyes rule: peer review required"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+
+    const errorAlert = await screen.findByRole("alert");
+    expect(errorAlert).toHaveTextContent(
+      "Verification blocked (403): cannot self-verify own submission",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Flag Needs Review" }));
+    fireEvent.change(screen.getByLabelText("Review note (required)"), {
+      target: { value: "Attach signed certificate" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Flag" }));
+
+    await waitFor(() => {
+      expect(updateSpy).toHaveBeenNthCalledWith(
+        2,
+        "sub-1",
+        { status: "needs_review", review_note: "Attach signed certificate" },
+        "jwt-token",
       );
+      expect(onDataChanged).toHaveBeenCalledTimes(1);
+    });
+  });
 
-    const fetched = await getSubmissions("jwt-contributor");
-    expect(fetched.mode).toBe("live");
-    expect(fetched.items).toHaveLength(1);
-    expect(fetched.items[0].elementCode).toBe("NAAC-3.4.4");
-    expect(fetchSpy).toHaveBeenNthCalledWith(
-      1,
-      "http://localhost:8080/api/v1/submissions",
-      expect.objectContaining({
-        method: "GET",
-        cache: "no-store",
-        headers: expect.objectContaining({
-          Authorization: "Bearer jwt-contributor",
-        }),
-      }),
+  it("hides write and verify controls for read-only roles", () => {
+    render(
+      <DataSubmissionPanel
+        submissions={BASE_RECORDS}
+        total={2}
+        loading={false}
+        permissions={{
+          canWrite: false,
+          canVerify: false,
+          isAdmin: false,
+          currentUserId: "user-viewer",
+        }}
+      />,
     );
 
-    const created = await createSubmission(
-      {
-        framework: "NIRF",
-        elementCode: "NIRF-IPR-02",
-        metricLabel: "Granted Patents",
-        value: "24",
-        unit: "patents",
-        reportingPeriod: "AY 2025-26",
-        evidenceNote: "Patent office gazette PDF",
-      },
-      "jwt-contributor",
-    );
-    expect(created.ok).toBe(true);
-    expect(created.mode).toBe("live");
-    expect(created.item?.elementCode).toBe("NIRF-IPR-02");
-    expect(fetchSpy).toHaveBeenNthCalledWith(
-      2,
-      "http://localhost:8080/api/v1/submissions",
-      expect.objectContaining({
-        method: "POST",
-        cache: "no-store",
-        headers: expect.objectContaining({
-          Authorization: "Bearer jwt-contributor",
-          "Content-Type": "application/json",
-        }),
-      }),
-    );
+    expect(
+      screen.getByText("Read-only submission access"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("form", { name: "Submit institutional data form" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Verify" }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -2,7 +2,10 @@
 
 Canonical contract: [`db/CONTRACT.md`](./CONTRACT.md)  
 Auth & provisioning contract: [`docs/auth-provisioning/CONTRACT.md`](../docs/auth-provisioning/CONTRACT.md)  
-Target migration: [`db/0001_module1_supabase.sql`](./0001_module1_supabase.sql) (single combined Supabase-SQL-Editor-ready script)  
+Module 01 overview contract: [`docs/module1-overview/CONTRACT.md`](../docs/module1-overview/CONTRACT.md)  
+Target migrations:
+1. [`db/0001_module1_supabase.sql`](./0001_module1_supabase.sql) (Auth & Identity Core — 3 tables, 2 enums)
+2. [`db/0002_module1_overview.sql`](./0002_module1_overview.sql) (Module 01 Overview, Submissions & Control State — 7 tables, 4 enums, 3 views)  
 PostgreSQL target: **PostgreSQL 15+ / Supabase Cloud**
 
 ---
@@ -127,10 +130,44 @@ Configure the following in the Supabase Dashboard before staging or production u
 
 ## 5. Automated Database Contract & RLS Tests
 
-Run the local PostgreSQL contract test suite ([`db/tests/run_tests.ps1`](./tests/run_tests.ps1)), which spins up an isolated scratch database, loads `01_stub_auth.sql`, verifies both destructive (`v_do_reset := true`) and idempotent (`v_do_reset := false`) runs of `0001_module1_supabase.sql`, and executes `02_rls_and_contracts.sql`:
+Run the local PostgreSQL contract test suite ([`db/tests/run_tests.ps1`](./tests/run_tests.ps1)), which spins up an isolated scratch database, loads `01_stub_auth.sql`, verifies both destructive (`v_do_reset := true`) and idempotent (`v_do_reset := false`) runs of `0001_module1_supabase.sql`, executes `02_rls_and_contracts.sql`, verifies both seeded (`v_seed_sample_data := true`) and idempotent (`v_seed_sample_data := false`) runs of `0002_module1_overview.sql`, and executes `03_module1_overview_contracts.sql`:
 
 ```powershell
-pwsh -File db/tests/run_tests.ps1
+powershell -ExecutionPolicy Bypass -File db\tests\run_tests.ps1
 ```
 
 (Uses `PGUSER` default `postgres`, `PGHOST` default `localhost`, `PGPORT` default `5432`, and requires `psql` on `PATH` or at `C:\Program Files\PostgreSQL\18\bin\psql.exe`.)
+
+---
+
+## 6. Module 01 Overview, Submissions & Control State (`db/0002_module1_overview.sql`)
+
+Applied **after** `db/0001_module1_supabase.sql` (`docs/module1-overview/CONTRACT.md` §2). Additive, idempotent, and zero `psql` meta-commands.
+
+### Schema Layout (7 Tables, 4 Enums, 3 Views)
+- **Enums (`public` — 4):** `submission_status` (`draft`, `submitted`, `verified`, `needs_review`, `rejected`), `observation_severity` (`critical`, `warning`, `info`), `observation_status` (`open`, `acknowledged`, `resolved`), `framework_status` (`on_track`, `watch`, `at_risk`).
+- **Tables (`public` — 7, all RLS-enabled):**
+  - `institution_settings` (singleton `id = 1`, defaults to `AcadIQ University`, `auto_derive_kpis = true`).
+  - `frameworks` (6 canonical frameworks: `NAAC`, `NIRF`, `ESG`, `AQAR`, `IQAC`, `GOVERNANCE`).
+  - `submissions` (metric submissions with `REFERENCES public.users(id)`, composite/partial indexes, and 4-eyes `trg_submissions_guard_self_verification`).
+  - `executive_observations` (executive brief findings with `open` / `acknowledged` / `resolved` lifecycle).
+  - `platform_modules` (`01..15` AcadIQ modules).
+  - `validation_gates` (`Level 1..5` blocking/advisory quality gates).
+  - `control_state_extensions` (singleton `id = 1` persisting `connectors`, `domain_owners`, `kpis_override`, `framework_overrides`).
+- **Empirical SQL Views (`public`, `security_invoker = true` — 3):**
+  - `v_framework_readiness` — per-framework counts, `open_gaps_count`, `score_pct`, and derived `status` (`on_track` / `watch` / `at_risk`).
+  - `v_data_confidence_mix` — always returns the 4 ordered segments (`verified`, `submitted`, `needs_review`, `draft`) with safe `0.0%` handling when `submissions` is empty.
+  - `v_overview_kpis` — single-row live KPI summary (`overall_readiness_pct`, `verified_submissions`, `total_submissions`, `pending_review_count`, `open_observations_count`, `critical_observations_count`, `active_frameworks_count`).
+
+### Key Invariants & Least Privilege
+- **4-Eyes Self-Verification Guard (`app.guard_submission_self_verification`):** Only active `admin` or `reviewer` users can update a submission to `status = 'verified'` (`SQLSTATE '42501'` otherwise). A `reviewer` cannot verify their own submission (`SQLSTATE 'P0403'`); an `admin` may verify any submission.
+- **RLS & Role Isolation:** `PUBLIC`, `anon`, and `authenticated` have zero grants on the 7 new tables and 3 views. `ssdf_app` policies use `(SELECT app.current_is_active_user())`, `(SELECT app.current_user_role())`, and `(SELECT app.current_is_admin())` for InitPlan caching.
+- **Starter Sample Data:** Seeded inside a guarded `DO $$ ... END $$;` block (`v_seed_sample_data boolean := true;`). If `public.users` has no active users yet (fresh DB before `bootstrap-admin`), starter `submissions` are skipped gracefully without error.
+
+### Applying `db/0002_module1_overview.sql` in Supabase SQL Editor
+1. Ensure [`db/0001_module1_supabase.sql`](./0001_module1_supabase.sql) has already been applied.
+2. Open your Supabase project dashboard -> **SQL Editor** -> **New query**.
+3. Paste the entire contents of [`db/0002_module1_overview.sql`](./0002_module1_overview.sql).
+   - *(Optional)* To skip starter `submissions` and `executive_observations` sample rows, change `v_seed_sample_data boolean := true;` to `false` in Section 7 before running.
+4. Click **Run** and confirm it completes with zero errors.
+5. Re-running the script is safe and idempotent (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`); if you have not yet run `bootstrap-admin`, run it afterwards and optionally run `0002` again (or submit records via `/dashboard`) to populate submissions.

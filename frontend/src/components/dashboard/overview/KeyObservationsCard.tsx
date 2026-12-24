@@ -1,57 +1,104 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, BellRing, Check, X } from "lucide-react";
+import {
+  AlertOctagon,
+  AlertTriangle,
+  BellRing,
+  CheckCircle2,
+  Info,
+} from "lucide-react";
+import { Card } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/EmptyState";
 import type {
   KeyObservationItem,
-  ObservationSeverity,
+  ObservationStatus,
+  OverviewObservationSeverity,
 } from "@/types/institutional";
-
-const CLAY_SHADOW =
-  "shadow-[0_6px_14px_rgba(1,31,123,0.08),inset_0_2px_4px_rgba(255,255,255,0.85)]";
 
 export interface KeyObservationsCardProps {
   observations: KeyObservationItem[];
   className?: string;
 }
 
-type ObservationFilter = "all" | ObservationSeverity;
+type ObservationFilter = "all" | "critical" | "warning" | "info";
 
 const FILTER_OPTIONS: { id: ObservationFilter; label: string }[] = [
   { id: "all", label: "All" },
   { id: "critical", label: "Critical" },
-  { id: "warning", label: "Watch" },
-  { id: "positive", label: "Verified" },
+  { id: "warning", label: "Warning" },
+  { id: "info", label: "Info" },
 ];
 
 const SEVERITY_BADGE_CONFIG: Record<
-  ObservationSeverity,
+  OverviewObservationSeverity,
   {
     wrapperClasses: string;
-    Icon: typeof Check;
-    srLabel: string;
+    pillClasses: string;
+    Icon: typeof Info;
+    label: string;
   }
 > = {
-  positive: {
-    wrapperClasses: "bg-[#154CB3]/10 text-[#011F7B] border-[#154CB3]/25",
-    Icon: Check,
-    srLabel: "Verified",
-  },
-  warning: {
-    wrapperClasses: "bg-[#FFBA09]/20 text-[#0F172A] border-[#FFBA09]/65",
-    Icon: AlertTriangle,
-    srLabel: "Watch",
-  },
   critical: {
     wrapperClasses: "bg-red-50 text-red-700 border-red-200",
-    Icon: X,
-    srLabel: "Critical",
+    pillClasses: "bg-red-50 text-red-800 border-red-200",
+    Icon: AlertOctagon,
+    label: "Critical",
+  },
+  warning: {
+    wrapperClasses: "bg-[#FFBA09]/20 text-[#0F172A] border-[#FFBA09]/60",
+    pillClasses: "bg-[#FFBA09]/20 text-[#0F172A] border-[#FFBA09]/60",
+    Icon: AlertTriangle,
+    label: "Warning",
+  },
+  info: {
+    wrapperClasses: "bg-[#154CB3]/10 text-[#011F7B] border-[#154CB3]/25",
+    pillClasses: "bg-[#154CB3]/10 text-[#011F7B] border-[#154CB3]/25",
+    Icon: Info,
+    label: "Info",
+  },
+  positive: {
+    wrapperClasses: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    pillClasses: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    Icon: CheckCircle2,
+    label: "Verified",
   },
 };
 
+const OBSERVATION_STATUS_CONFIG: Record<
+  ObservationStatus,
+  { label: string; classes: string }
+> = {
+  open: {
+    label: "Open",
+    classes: "border-[#E2E8F0] bg-[#F8FAFC] text-[#0F172A]",
+  },
+  acknowledged: {
+    label: "Acknowledged",
+    classes: "border-[#154CB3]/25 bg-[#154CB3]/8 text-[#011F7B]",
+  },
+  resolved: {
+    label: "Resolved",
+    classes: "border-emerald-200 bg-emerald-50 text-emerald-800",
+  },
+};
+
+function matchesObservationFilter(
+  severity: OverviewObservationSeverity,
+  filter: ObservationFilter,
+): boolean {
+  if (filter === "all") {
+    return true;
+  }
+  if (filter === "info") {
+    return severity === "info" || severity === "positive";
+  }
+  return severity === filter;
+}
+
 /**
- * Filterable institutional observations card highlighting verified syncs,
- * watch items, and unresolved compliance gaps.
+ * Filterable institutional observations card highlighting open compliance
+ * exceptions, warning signals, and informational updates.
  */
 export function KeyObservationsCard({
   observations,
@@ -61,29 +108,22 @@ export function KeyObservationsCard({
 
   const filteredObservations = useMemo(
     () =>
-      activeFilter === "all"
-        ? observations
-        : observations.filter((item) => item.severity === activeFilter),
+      observations.filter((item) =>
+        matchesObservationFilter(item.rawSeverity ?? item.severity, activeFilter),
+      ),
     [observations, activeFilter],
   );
 
   return (
-    <section
+    <Card
+      className={["flex flex-col", className].filter(Boolean).join(" ")}
       aria-label="Key institutional observations"
-      className={[
-        "bg-white/75 backdrop-blur-md border border-white/80 rounded-xl shadow-[0_8px_28px_rgba(1,31,123,0.06)] overflow-hidden flex flex-col",
-        className,
-      ]
-        .filter(Boolean)
-        .join(" ")}
     >
-      <div className="h-[3px] w-full bg-[#154CB3]" aria-hidden="true" />
-
       <div className="px-5 py-4 border-b border-[#E2E8F0] flex flex-col gap-3">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <span
-              className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#154CB3]/20 bg-[#154CB3]/10 text-[#011F7B] ${CLAY_SHADOW}`}
+              className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#154CB3]/20 bg-[#154CB3]/10 text-[#011F7B]"
               aria-hidden="true"
             >
               <BellRing className="h-4 w-4" />
@@ -97,42 +137,50 @@ export function KeyObservationsCard({
               </p>
             </div>
           </div>
-          <span
-            className={`inline-flex items-center rounded-full border border-[#FFBA09]/60 bg-[#FFBA09]/18 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#0F172A] tabular-nums shrink-0 ${CLAY_SHADOW}`}
-          >
+          <span className="inline-flex items-center rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#0F172A] tabular-nums shrink-0">
             {filteredObservations.length}
           </span>
         </div>
 
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          role="group"
-          aria-label="Filter observations by severity"
-        >
-          {FILTER_OPTIONS.map((option) => {
-            const isActive = activeFilter === option.id;
-            return (
-              <button
-                key={option.id}
-                type="button"
-                aria-pressed={isActive}
-                onClick={() => setActiveFilter(option.id)}
-                className={[
-                  "px-3 py-1 rounded-full text-xs font-medium border transition-all",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]",
-                  isActive
-                    ? `bg-[#011F7B] text-white border-[#011F7B] ${CLAY_SHADOW}`
-                    : "bg-[#FFFFFF]/90 text-[#64748B] border-[#E2E8F0] hover:border-[#154CB3] hover:text-[#011F7B]",
-                ].join(" ")}
-              >
-                {option.label}
-              </button>
-            );
-          })}
-        </div>
+        {observations.length > 0 && (
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label="Filter observations by severity"
+          >
+            {FILTER_OPTIONS.map((option) => {
+              const isActive = activeFilter === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => setActiveFilter(option.id)}
+                  className={[
+                    "cursor-pointer px-3 py-1 rounded-full text-xs font-medium border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#154CB3]",
+                    isActive
+                      ? "bg-[#011F7B] text-white border-[#011F7B]"
+                      : "bg-white text-[#475569] border-[#E2E8F0] hover:border-[#154CB3] hover:text-[#011F7B]",
+                  ].join(" ")}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {filteredObservations.length === 0 ? (
+      {observations.length === 0 ? (
+        <div className="p-5">
+          <EmptyState
+            title="All institutional signals resolved"
+            description="No open compliance exceptions or executive observations require attention right now."
+            icon={CheckCircle2}
+            className="border-dashed shadow-none"
+          />
+        </div>
+      ) : filteredObservations.length === 0 ? (
         <div className="px-5 py-8 text-center">
           <p className="text-sm text-[#64748B]">
             No observations match the selected filter.
@@ -140,7 +188,7 @@ export function KeyObservationsCard({
           <button
             type="button"
             onClick={() => setActiveFilter("all")}
-            className="mt-2 text-xs font-semibold text-[#154CB3] hover:text-[#011F7B] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] rounded"
+            className="mt-2 cursor-pointer text-xs font-semibold text-[#154CB3] hover:text-[#011F7B] underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#154CB3] rounded"
           >
             Show all observations
           </button>
@@ -148,27 +196,47 @@ export function KeyObservationsCard({
       ) : (
         <ul className="grid grid-cols-1 lg:grid-cols-3 divide-y lg:divide-y-0 lg:divide-x divide-[#E2E8F0]">
           {filteredObservations.map((obs) => {
-            const config = SEVERITY_BADGE_CONFIG[obs.severity];
+            const effectiveSeverity = obs.rawSeverity ?? obs.severity;
+            const config =
+              SEVERITY_BADGE_CONFIG[effectiveSeverity] ??
+              SEVERITY_BADGE_CONFIG.info;
             const SeverityIcon = config.Icon;
+            const statusConfig = obs.status
+              ? OBSERVATION_STATUS_CONFIG[obs.status]
+              : null;
 
             return (
               <li
                 key={obs.id}
-                className="px-5 py-4 flex items-start gap-3.5 transition-colors hover:bg-[#F8FAFC]/70"
+                className="px-5 py-4 flex items-start gap-3.5 transition-colors hover:bg-[#F8FAFC]"
               >
                 <span
                   className={[
                     "mt-0.5 h-8 w-8 rounded-xl border flex items-center justify-center shrink-0",
                     config.wrapperClasses,
-                    CLAY_SHADOW,
                   ].join(" ")}
-                  title={config.srLabel}
+                  title={config.label}
                 >
                   <SeverityIcon className="h-4 w-4" aria-hidden="true" />
-                  <span className="sr-only">{config.srLabel}</span>
+                  <span className="sr-only">{config.label}</span>
                 </span>
 
                 <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${config.pillClasses}`}
+                    >
+                      {config.label}
+                    </span>
+                    {statusConfig && (
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${statusConfig.classes}`}
+                      >
+                        {statusConfig.label}
+                      </span>
+                    )}
+                  </div>
+
                   <h3 className="text-sm font-semibold text-[#0F172A] leading-snug text-balance">
                     {obs.title}
                   </h3>
@@ -181,7 +249,7 @@ export function KeyObservationsCard({
                       {obs.frameworkTags?.map((tag) => (
                         <span
                           key={tag}
-                          className="inline-flex items-center rounded-full border border-[#154CB3]/20 bg-[#154CB3]/6 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#154CB3]"
+                          className="inline-flex items-center rounded-full border border-[#154CB3]/20 bg-[#154CB3]/8 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#011F7B]"
                         >
                           {tag}
                         </span>
@@ -199,7 +267,7 @@ export function KeyObservationsCard({
           })}
         </ul>
       )}
-    </section>
+    </Card>
   );
 }
 
