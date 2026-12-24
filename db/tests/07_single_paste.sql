@@ -18,7 +18,7 @@ DO $$
 DECLARE v_failed boolean := false;
 BEGIN
     BEGIN
-        PERFORM * FROM dblink('editor', regexp_replace(current_setting('t.paste'), '\nCOMMIT;\n', E'\nSELECT 1/0;\nCOMMIT;\n'))
+        PERFORM * FROM dblink('editor', regexp_replace(current_setting('t.paste'), '\nCOMMIT;\r?\n', E'\nSELECT 1/0;\nCOMMIT;\n'))
             AS r (result text, active_admins bigint, users bigint, ownership_items bigint);
     EXCEPTION WHEN division_by_zero THEN v_failed := true;
     END;
