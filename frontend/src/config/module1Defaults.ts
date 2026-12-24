@@ -14,7 +14,6 @@ export const MODULE1_DEFAULTS = {
   /** Minimum password length enforced by policy. */
   minPasswordLength: 12,
   /** Maximum password length enforced by backend. */
-  maxPasswordLength: 128,
   /** Default guest access duration in days. */
   guestDefaultDays: 14,
   /** Maximum guest access duration in days (no 14-day minimum). */

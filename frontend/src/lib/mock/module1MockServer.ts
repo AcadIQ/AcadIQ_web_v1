@@ -1,13 +1,25 @@
 import { MODULE1_DEFAULTS } from "@/config/module1Defaults";
 import type { AppRole, AuthMeResponse, LoginResponse } from "@/lib/api/auth";
 import type {
+  HandoverPreviewResult,
+  OwnershipItemRecord,
+  OwnershipMatrix,
+  SignInEventRecord,
+  UserDetail,
+} from "@/lib/api/ownership";
+import type { ApiResult } from "@/lib/api/request";
+import type {
   AdminUserRecord,
   CreateAdminUserInput,
   CreateAdminUserResponse,
   ListAdminUsersResponse,
+  ListUsersFilters,
   ResendInviteResponse,
   UpdateAdminUserInput,
 } from "@/lib/api/users";
+import { institutionToday, toInstitutionDate } from "@/lib/institutionDate";
+import { isPasswordTooLong } from "@/lib/passwordReasons";
+import { isAssignableRole } from "@/lib/roles";
 
 /**
  * Mock server is strictly disabled in production builds.
@@ -24,14 +36,6 @@ export interface MockCollege {
   name: string;
 }
 
-export interface SignInEventRecord {
-  id: string;
-  at: string;
-  ip: string;
-  method: "password" | "magic_link";
-  result: "success" | "failure" | "delayed";
-}
-
 export interface MockUserInternal extends AdminUserRecord {
   college_id: string;
   college_name: string;
@@ -41,24 +45,10 @@ export interface MockUserInternal extends AdminUserRecord {
   recent_sign_ins: SignInEventRecord[];
 }
 
-export interface OwnershipItemRecord {
-  id: string;
+/** Assignment fields stay after they end, so a refused save can say when that was. */
+interface MockItemInternal extends OwnershipItemRecord {
   college_id: string;
-  code: string;
-  title: string;
-  framework: string;
-  owner_id: string | null;
-  owner_name: string | null;
-  deputy_id: string | null;
-  deputy_name: string | null;
-  start_date: string | null;
-  end_date: string | null;
-  open_tasks: number;
-  value_text: string;
-  evidence_note: string;
-  verified: boolean;
-  last_edited_by: string | null;
-  last_edited_at: string | null;
+  revoked_on?: string;
 }
 
 export interface GuestGrantRecord {
@@ -71,16 +61,6 @@ export interface GuestGrantRecord {
   expires_at: string;
   active: boolean;
   expired: boolean;
-}
-
-export interface HandoverPreviewResult {
-  leaving_user_id: string;
-  leaving_user_name: string;
-  successor_user_id: string;
-  successor_user_name: string;
-  items: OwnershipItemRecord[];
-  total_items: number;
-  total_open_tasks: number;
 }
 
 export interface MockApiError {
@@ -102,16 +82,7 @@ export interface MockSessionState {
   expiresAt: string;
 }
 
-export interface MockApiResponse<T> {
-  ok: boolean;
-  status: number;
-  data?: T;
-  error?: string;
-  errorCode?: string;
-  referenceCode?: string;
-  retryAfterSeconds?: number;
-  reasons?: string[];
-}
+export type MockApiResponse<T> = ApiResult<T>;
 
 interface MockTokenLink {
   token: string;
@@ -135,8 +106,7 @@ function addDaysIso(days: number): string {
 }
 
 function daysFromTodayDate(days: number): string {
-  const d = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
-  return d.toISOString().slice(0, 10);
+  return toInstitutionDate(new Date(Date.now() + days * 24 * 60 * 60 * 1000));
 }
 
 function createInitialUsers(): MockUserInternal[] {
@@ -417,7 +387,7 @@ function createInitialUsers(): MockUserInternal[] {
   ];
 }
 
-function createInitialItems(): OwnershipItemRecord[] {
+function createInitialItems(): MockItemInternal[] {
   return [
     {
       id: "item-a-1",
@@ -427,8 +397,8 @@ function createInitialItems(): OwnershipItemRecord[] {
       framework: "NAAC / NIRF",
       owner_id: "u-a-owner",
       owner_name: "Prof. Vikramaditya Rao",
-      deputy_id: "u-a-reviewer",
-      deputy_name: "Dr. Ananya Deshmukh",
+      deputy_id: "u-a-admin",
+      deputy_name: "Dr. Meenakshi Nair",
       start_date: daysFromTodayDate(-30),
       end_date: daysFromTodayDate(60),
       open_tasks: 2,
@@ -449,7 +419,7 @@ function createInitialItems(): OwnershipItemRecord[] {
       deputy_id: null,
       deputy_name: null,
       start_date: daysFromTodayDate(-45),
-      end_date: daysFromTodayDate(-5), // Expired ownership!
+      end_date: daysFromTodayDate(-5), // Ended, so the item has no owner
       open_tasks: 3,
       value_text: "27 funded projects",
       evidence_note: "Sanction letters awaiting Q3 sign-off",
@@ -474,7 +444,7 @@ function createInitialItems(): OwnershipItemRecord[] {
       evidence_note: "Unassigned utility meter feed",
       verified: false,
       last_edited_by: null,
-      last_edited_at: null,
+      last_edited_at: "2026-12-17T09:00:00Z",
     },
     {
       id: "item-b-1",
@@ -512,14 +482,14 @@ function createInitialItems(): OwnershipItemRecord[] {
       evidence_note: "College B unowned item",
       verified: false,
       last_edited_by: null,
-      last_edited_at: null,
+      last_edited_at: "2026-12-16T09:00:00Z",
     },
   ];
 }
 
 interface MockServerDB {
   users: MockUserInternal[];
-  items: OwnershipItemRecord[];
+  items: MockItemInternal[];
   failureTimestamps: Record<string, number[]>;
   delayUntil: Record<string, number>;
   tokens: Map<string, MockTokenLink>;
@@ -673,8 +643,6 @@ export function devSwitchMockUser(email: string): MockSessionState | null {
 export function getMockPermissionsForRole(
   role: AppRole,
 ): { action: string; resource: string }[] {
-  // Enforces prompt §4 strictly:
-  // Admin cannot verify values; Reviewer cannot access user/ownership admin screens.
   switch (role) {
     case "admin":
       return [
@@ -682,6 +650,8 @@ export function getMockPermissionsForRole(
         { action: "manage", resource: "ownership" },
         { action: "publish", resource: "snapshot" },
         { action: "read", resource: "record" },
+        { action: "write", resource: "record" },
+        { action: "verify", resource: "record" },
         { action: "read", resource: "report" },
       ];
     case "owner":
@@ -1031,8 +1001,17 @@ export async function mockRequestPasswordReset(
 export async function mockResetPassword(
   token: string,
   newPassword: string,
-): Promise<MockApiResponse<{ message: string }>> {
+): Promise<MockApiResponse<void>> {
   assertMockAllowed();
+  if (isPasswordTooLong(newPassword)) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "weak_password",
+      error: "Password does not meet the requirements.",
+      reasons: ["max_length_72"],
+    };
+  }
   if (newPassword.length < MODULE1_DEFAULTS.minPasswordLength) {
     return {
       ok: false,
@@ -1043,39 +1022,30 @@ export async function mockResetPassword(
     };
   }
   const entry = db.tokens.get(token.trim());
-  if (!entry || entry.kind !== "reset_password") {
+  const user = entry
+    ? db.users.find((u) => u.active && u.email.toLowerCase() === entry.email)
+    : undefined;
+  if (
+    !entry ||
+    entry.kind !== "reset_password" ||
+    entry.used ||
+    entry.expiresAt <= Date.now() ||
+    !user
+  ) {
     return {
       ok: false,
       status: 400,
-      errorCode: "invalid_link",
-      error: "This reset link is invalid. Request a new password reset.",
-    };
-  }
-  if (entry.used || entry.expiresAt <= Date.now()) {
-    return {
-      ok: false,
-      status: 400,
-      errorCode: "link_expired",
-      error: "This reset link has expired or was already used. Request a new one.",
+      errorCode: "invalid_reset_token",
+      error: "This reset link is not valid or has expired. Ask for a new one.",
     };
   }
   entry.used = true;
-  const user = db.users.find((u) => u.email.toLowerCase() === entry.email);
-  if (user) {
-    user.password = newPassword;
-    user.must_change_password = false;
-    user.invite_status = "accepted";
-    user.updated_at = new Date().toISOString();
-  }
+  user.password = newPassword;
+  user.must_change_password = false;
+  user.invite_status = "accepted";
+  user.updated_at = new Date().toISOString();
   saveMockSession(null);
-  return {
-    ok: true,
-    status: 200,
-    data: {
-      message:
-        "Password updated. All other active sessions have been signed out.",
-    },
-  };
+  return { ok: true, status: 204 };
 }
 
 export async function mockChangePassword(
@@ -1084,6 +1054,15 @@ export async function mockChangePassword(
   assertMockAllowed();
   const actor = getAuthenticatedActor();
   if (!actor.ok || !actor.data) return { ok: false, status: actor.status, error: actor.error, errorCode: actor.errorCode };
+  if (isPasswordTooLong(newPassword)) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "weak_password",
+      error: "Password does not meet the requirements.",
+      reasons: ["max_length_72"],
+    };
+  }
   if (newPassword.length < MODULE1_DEFAULTS.minPasswordLength) {
     return {
       ok: false,
@@ -1135,33 +1114,71 @@ export async function mockGetMe(): Promise<MockApiResponse<AuthMeResponse>> {
       temp_password_expires_at: u.temp_password_expires_at,
       permissions: getMockPermissionsForRole(u.role),
     },
+    referenceCode: makeRefCode(200),
   };
 }
 
-export async function mockGetProfile(): Promise<
-  MockApiResponse<{
-    user: AdminUserRecord;
-    collegeName: string;
-    guestPublishedYear?: string;
-    guestExpiresAt?: string | null;
-    recentSignIns: SignInEventRecord[];
-  }>
-> {
+function isInCollege(item: MockItemInternal, collegeId: string): boolean {
+  return item.college_id === collegeId;
+}
+
+/** Whether the assignment on an item is current or still to come. */
+function hasOpenAssignment(item: MockItemInternal): boolean {
+  if (item.revoked_on) return false;
+  return !item.end_date || item.end_date >= institutionToday();
+}
+
+function isAssignedTo(item: MockItemInternal, userId: string): boolean {
+  return item.owner_id === userId || item.deputy_id === userId;
+}
+
+function isCurrentlyAssignedTo(item: MockItemInternal, userId: string): boolean {
+  return (
+    isAssignedTo(item, userId) &&
+    hasOpenAssignment(item) &&
+    (!item.start_date || item.start_date <= institutionToday())
+  );
+}
+
+/** The item as the API shows it: ended assignments and disabled people are left out. */
+function toItemView(item: MockItemInternal): OwnershipItemRecord {
+  const { revoked_on: _revokedOn, ...view } = item;
+  void _revokedOn;
+  const isActive = (id: string | null) =>
+    hasOpenAssignment(item) && db.users.some((u) => u.id === id && u.active);
+  if (!isActive(item.owner_id)) {
+    view.owner_id = null;
+    view.owner_name = null;
+  }
+  if (!isActive(item.deputy_id)) {
+    view.deputy_id = null;
+    view.deputy_name = null;
+  }
+  if (!view.owner_id && !view.deputy_id) {
+    view.start_date = null;
+    view.end_date = null;
+  }
+  return view;
+}
+
+function getUserDetail(user: MockUserInternal): UserDetail {
+  return {
+    user,
+    ownedItems: db.items
+      .filter(
+        (i) => isInCollege(i, user.college_id) && isAssignedTo(i, user.id),
+      )
+      .map(toItemView)
+      .filter((i) => i.owner_id === user.id || i.deputy_id === user.id),
+    recentSignIns: user.recent_sign_ins,
+  };
+}
+
+export async function mockGetProfile(): Promise<MockApiResponse<UserDetail>> {
   assertMockAllowed();
   const actor = getAuthenticatedActor();
   if (!actor.ok || !actor.data) return { ok: false, status: actor.status, error: actor.error, errorCode: actor.errorCode };
-  const u = actor.data;
-  return {
-    ok: true,
-    status: 200,
-    data: {
-      user: u,
-      collegeName: u.college_name,
-      guestPublishedYear: u.guest_published_year,
-      guestExpiresAt: u.guest_expires_at,
-      recentSignIns: u.recent_sign_ins,
-    },
-  };
+  return { ok: true, status: 200, data: getUserDetail(actor.data) };
 }
 
 function requireAdminActor(): MockApiResponse<MockUserInternal> {
@@ -1179,9 +1196,9 @@ function requireAdminActor(): MockApiResponse<MockUserInternal> {
   return actor;
 }
 
-export async function mockListUsers(): Promise<
-  MockApiResponse<ListAdminUsersResponse>
-> {
+export async function mockListUsers(
+  filters: ListUsersFilters = {},
+): Promise<MockApiResponse<ListAdminUsersResponse>> {
   assertMockAllowed();
   const admin = requireAdminActor();
   if (!admin.ok || !admin.data) {
@@ -1193,9 +1210,19 @@ export async function mockListUsers(): Promise<
       referenceCode: admin.referenceCode,
     };
   }
-  const collegeUsers = db.users.filter(
-    (u) => u.college_id === admin.data!.college_id,
-  );
+  const search = filters.query?.trim().toLowerCase() ?? "";
+  const collegeUsers = db.users.filter((u) => {
+    if (u.college_id !== admin.data!.college_id) return false;
+    if (filters.role && u.role !== filters.role) return false;
+    if (filters.status === "active" && !u.active) return false;
+    if (filters.status === "disabled" && u.active) return false;
+    if (filters.status === "pending" && !(u.active && u.must_change_password)) {
+      return false;
+    }
+    return [u.full_name, u.email, u.username ?? ""].some((value) =>
+      value.toLowerCase().includes(search),
+    );
+  });
   return {
     ok: true,
     status: 200,
@@ -1203,13 +1230,9 @@ export async function mockListUsers(): Promise<
   };
 }
 
-export async function mockGetUserDetail(userId: string): Promise<
-  MockApiResponse<{
-    user: AdminUserRecord;
-    ownedItems: OwnershipItemRecord[];
-    recentSignIns: SignInEventRecord[];
-  }>
-> {
+export async function mockGetUserDetail(
+  userId: string,
+): Promise<MockApiResponse<UserDetail>> {
   assertMockAllowed();
   const admin = requireAdminActor();
   if (!admin.ok || !admin.data) {
@@ -1232,19 +1255,15 @@ export async function mockGetUserDetail(userId: string): Promise<
       error: "User not found in your college.",
     };
   }
-  const ownedItems = db.items.filter(
-    (item) =>
-      item.college_id === admin.data!.college_id &&
-      (item.owner_id === target.id || item.deputy_id === target.id),
-  );
+  return { ok: true, status: 200, data: getUserDetail(target) };
+}
+
+function invalidRoleResponse<T>(): MockApiResponse<T> {
   return {
-    ok: true,
-    status: 200,
-    data: {
-      user: target,
-      ownedItems,
-      recentSignIns: target.recent_sign_ins,
-    },
+    ok: false,
+    status: 400,
+    errorCode: "bad_request",
+    error: "Role must be Admin or Owner.",
   };
 }
 
@@ -1271,9 +1290,10 @@ export async function mockCreateUser(
       error: "A user with this email already exists.",
     };
   }
+  const role = (input.is_admin ? "admin" : input.role) as MockUserInternal["role"];
+  if (!isAssignableRole(role)) return invalidRoleResponse();
   const now = new Date().toISOString();
   const expiresAt = addDaysIso(1); // 24h temp password per CONTRACT.md
-  const role = (input.is_admin ? "admin" : input.role) as MockUserInternal["role"];
   const created: MockUserInternal = {
     id: `u-${Date.now()}`,
     college_id: admin.data.college_id,
@@ -1330,6 +1350,9 @@ export async function mockUpdateUser(
       errorCode: "not_found",
       error: "User not found.",
     };
+  }
+  if (patch.role !== undefined && !isAssignableRole(patch.role)) {
+    return invalidRoleResponse();
   }
   if (
     target.id === admin.data.id &&
@@ -1392,9 +1415,11 @@ export async function mockBulkUpdateUsers(
     };
   }
 
+  const usersBefore = db.users.map((u) => ({ ...u }));
   for (const id of userIds) {
     const res = await mockUpdateUser(id, patch as UpdateAdminUserInput);
     if (!res.ok) {
+      db.users = usersBefore; // All or nothing, like the API.
       return {
         ok: false,
         status: res.status,
@@ -1438,38 +1463,42 @@ export async function mockResendInvite(
   };
 }
 
-export async function mockListOwnershipItems(): Promise<
-  MockApiResponse<{ items: OwnershipItemRecord[]; users: AdminUserRecord[] }>
-> {
+export async function mockListOwnershipItems(
+  options: { unownedOnly?: boolean } = {},
+): Promise<MockApiResponse<OwnershipMatrix>> {
   assertMockAllowed();
-  const actor = getAuthenticatedActor();
-  if (!actor.ok || !actor.data) {
+  const admin = requireAdminActor();
+  if (!admin.ok || !admin.data) {
     return {
       ok: false,
-      status: actor.status,
-      error: actor.error,
-      errorCode: actor.errorCode,
-      referenceCode: actor.referenceCode,
+      status: admin.status,
+      error: admin.error,
+      errorCode: admin.errorCode,
+      referenceCode: admin.referenceCode,
     };
   }
-  const u = actor.data;
-  if (u.role === "reviewer") {
-    return {
-      ok: false,
-      status: 403,
-      errorCode: "forbidden",
-      error: "Reviewers do not have access to ownership administration.",
-      referenceCode: makeRefCode(403),
-    };
-  }
-
-  const collegeItems = db.items.filter((i) => i.college_id === u.college_id);
-  const collegeUsers = db.users.filter((p) => p.college_id === u.college_id);
-  return {
-    ok: true,
-    status: 200,
-    data: { items: collegeItems, users: collegeUsers },
-  };
+  const collegeId = admin.data.college_id;
+  const collegeItems = db.items.filter((i) => isInCollege(i, collegeId));
+  const items = collegeItems
+    .map(toItemView)
+    .filter((i) => !options.unownedOnly || !i.owner_id);
+  const users = db.users
+    .filter(
+      (u) =>
+        u.college_id === collegeId &&
+        (isAssignableRole(u.role) ||
+          collegeItems.some(
+            (i) => hasOpenAssignment(i) && isAssignedTo(i, u.id),
+          )),
+    )
+    .map(({ id, full_name, email, role, active }) => ({
+      id,
+      full_name,
+      email,
+      role,
+      active,
+    }));
+  return { ok: true, status: 200, data: { items, users } };
 }
 
 export async function mockListRoleWorkspaceItems(): Promise<
@@ -1487,17 +1516,12 @@ export async function mockListRoleWorkspaceItems(): Promise<
     };
   }
   const u = actor.data;
-  const collegeItems = db.items.filter((i) => i.college_id === u.college_id);
-  if (u.role === "owner") {
-    return {
-      ok: true,
-      status: 200,
-      data: collegeItems.filter(
-        (i) => i.owner_id === u.id || i.deputy_id === u.id,
-      ),
-    };
-  }
-  return { ok: true, status: 200, data: collegeItems };
+  const items = db.items.filter(
+    (i) =>
+      isInCollege(i, u.college_id) &&
+      (u.role !== "owner" || isCurrentlyAssignedTo(i, u.id)),
+  );
+  return { ok: true, status: 200, data: items.map(toItemView) };
 }
 
 export async function mockAssignOwnership(input: {
@@ -1548,42 +1572,39 @@ export async function mockAssignOwnership(input: {
       )
     : null;
 
-  if (owner && !owner.active) {
-    return {
-      ok: false,
-      status: 400,
-      errorCode: "inactive_user",
-      error: "Cannot assign an inactive user as primary owner. Only active users can own items.",
-    };
-  }
-
-  if (deputy && !deputy.active) {
-    return {
-      ok: false,
-      status: 400,
-      errorCode: "inactive_user",
-      error: "Cannot assign an inactive user as deputy. Only active users can own items.",
-    };
-  }
-
-  for (const itemId of input.itemIds) {
-    const item = db.items.find(
-      (i) => i.id === itemId && i.college_id === admin.data!.college_id,
-    );
-    if (!item) {
+  for (const person of [owner, deputy]) {
+    if (person && (!person.active || !isAssignableRole(person.role))) {
       return {
         ok: false,
-        status: 404,
-        errorCode: "not_found",
-        error: "Item not found in this college.",
+        status: 400,
+        errorCode: "inactive_user",
+        error: "Only active admins and owners can be given an item.",
       };
     }
+  }
+
+  const items = db.items.filter(
+    (i) =>
+      input.itemIds.includes(i.id) &&
+      i.college_id === admin.data!.college_id,
+  );
+  if (items.length !== input.itemIds.length) {
+    return {
+      ok: false,
+      status: 404,
+      errorCode: "not_found",
+      error: "Item not found in this college.",
+    };
+  }
+
+  for (const item of items) {
+    delete item.revoked_on;
     item.owner_id = owner ? owner.id : null;
     item.owner_name = owner ? owner.full_name : null;
     item.deputy_id = deputy ? deputy.id : null;
     item.deputy_name = deputy ? deputy.full_name : null;
-    item.start_date = input.ownerId ? input.startDate : null;
-    item.end_date = input.ownerId ? input.endDate : null;
+    item.start_date = owner || deputy ? input.startDate : null;
+    item.end_date = owner || deputy ? input.endDate || null : null;
   }
 
   return { ok: true, status: 200, data: { updatedCount: input.itemIds.length } };
@@ -1609,13 +1630,8 @@ export async function mockEndOwnership(
   if (!item) {
     return { ok: false, status: 404, errorCode: "not_found", error: "Item not found." };
   }
-  item.owner_id = null;
-  item.owner_name = null;
-  item.deputy_id = null;
-  item.deputy_name = null;
-  item.start_date = null;
-  item.end_date = null;
-  return { ok: true, status: 200, data: item };
+  if (hasOpenAssignment(item)) item.revoked_on = institutionToday();
+  return { ok: true, status: 200, data: toItemView(item) };
 }
 
 export async function mockPreviewHandover(
@@ -1656,11 +1672,14 @@ export async function mockPreviewHandover(
     };
   }
 
-  const affected = db.items.filter(
-    (i) =>
-      i.college_id === admin.data!.college_id &&
-      (i.owner_id === leaving.id || i.deputy_id === leaving.id),
-  );
+  const affected = db.items
+    .filter(
+      (i) =>
+        i.college_id === admin.data!.college_id &&
+        hasOpenAssignment(i) &&
+        isAssignedTo(i, leaving.id),
+    )
+    .map(toItemView);
   return {
     ok: true,
     status: 200,
@@ -1679,7 +1698,6 @@ export async function mockPreviewHandover(
 export async function mockExecuteHandover(input: {
   leavingUserId: string;
   successorUserId: string;
-  simulateFailure?: boolean;
 }): Promise<MockApiResponse<{ movedItems: number }>> {
   assertMockAllowed();
   const admin = requireAdminActor();
@@ -1697,36 +1715,32 @@ export async function mockExecuteHandover(input: {
     (u) =>
       u.id === input.successorUserId && u.college_id === admin.data!.college_id,
   );
-  if (!successor || !successor.active) {
+  if (!successor || !successor.active || !isAssignableRole(successor.role)) {
     return {
       ok: false,
       status: 400,
       errorCode: "handover_failed",
-      error: "Hand-over failed: successor account is inactive. No items were changed.",
+      error: "Hand-over failed: the new person must be an active admin or owner. No items were changed.",
     };
   }
-  if (input.simulateFailure) {
-    return {
-      ok: false,
-      status: 500,
-      errorCode: "handover_failed",
-      error:
-        "Atomic hand-over failed mid-transaction. All items and open tasks remain unchanged.",
-    };
-  }
-
   let moved = 0;
   for (const item of db.items) {
     if (item.college_id !== admin.data.college_id) continue;
+    if (!hasOpenAssignment(item) || !isAssignedTo(item, input.leavingUserId)) {
+      continue;
+    }
+    moved += 1;
     if (item.owner_id === input.leavingUserId) {
       item.owner_id = successor.id;
       item.owner_name = successor.full_name;
-      moved += 1;
     }
     if (item.deputy_id === input.leavingUserId) {
       item.deputy_id = successor.id;
       item.deputy_name = successor.full_name;
-      moved += 1;
+    }
+    if (item.owner_id === item.deputy_id) {
+      item.deputy_id = null;
+      item.deputy_name = null;
     }
   }
   return { ok: true, status: 200, data: { movedItems: moved } };
@@ -1754,16 +1768,19 @@ export async function mockSaveItemValue(
       referenceCode: makeRefCode(403),
     };
   }
-  if (u.role !== "owner") {
-    return {
-      ok: false,
-      status: 403,
-      errorCode: "forbidden",
-      error: "Only an assigned owner or deputy can edit item values.",
-      referenceCode: makeRefCode(403),
-    };
-  }
-  if (item.owner_id !== u.id && item.deputy_id !== u.id) {
+  if (u.role !== "admin" && !(u.role === "owner" && isCurrentlyAssignedTo(item, u.id))) {
+    if (u.role === "owner" && isAssignedTo(item, u.id) && !hasOpenAssignment(item)) {
+      const endedOn = [item.end_date, item.revoked_on]
+        .filter((date): date is string => Boolean(date))
+        .sort()[0];
+      return {
+        ok: false,
+        status: 403,
+        errorCode: "ownership_expired",
+        error: `Save refused: ownership for "${item.title}" ended on ${endedOn}.`,
+        referenceCode: makeRefCode(403),
+      };
+    }
     return {
       ok: false,
       status: 403,
@@ -1772,14 +1789,12 @@ export async function mockSaveItemValue(
       referenceCode: makeRefCode(403),
     };
   }
-  const today = new Date().toISOString().slice(0, 10);
-  if (item.end_date && today > item.end_date) {
+  if (!valueText.trim() || valueText.length > 500 || evidenceNote.length > 2000) {
     return {
       ok: false,
-      status: 403,
-      errorCode: "ownership_expired",
-      error: `Save refused: ownership for "${item.title}" ended on ${item.end_date}.`,
-      referenceCode: makeRefCode(403),
+      status: 400,
+      errorCode: "bad_request",
+      error: "Enter a value of up to 500 characters and a note of up to 2000.",
     };
   }
 
@@ -1788,26 +1803,24 @@ export async function mockSaveItemValue(
   item.verified = false;
   item.last_edited_by = u.id;
   item.last_edited_at = new Date().toISOString();
-  return { ok: true, status: 200, data: item };
+  return { ok: true, status: 200, data: toItemView(item) };
 }
 
 export async function mockVerifyItemValue(
   itemId: string,
+  seenAt: string | null,
 ): Promise<MockApiResponse<OwnershipItemRecord>> {
   assertMockAllowed();
   const actor = getAuthenticatedActor();
   if (!actor.ok || !actor.data) return { ok: false, status: actor.status, error: actor.error, errorCode: actor.errorCode };
 
   const u = actor.data;
-  if (u.role !== "reviewer") {
+  if (u.role !== "admin" && u.role !== "reviewer") {
     return {
       ok: false,
       status: 403,
       errorCode: "forbidden",
-      error:
-        u.role === "admin"
-          ? "Administrators cannot verify data values."
-          : "Only a Reviewer can verify data values.",
+      error: "You do not have permission to verify values.",
       referenceCode: makeRefCode(403),
     };
   }
@@ -1818,7 +1831,15 @@ export async function mockVerifyItemValue(
   if (!item) {
     return { ok: false, status: 404, errorCode: "not_found", error: "Item not found." };
   }
-  if (item.last_edited_by === u.id) {
+  if (!item.value_text.trim()) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "no_value",
+      error: `"${item.title}" has no value to verify.`,
+    };
+  }
+  if (u.role === "reviewer" && item.last_edited_by === u.id) {
     return {
       ok: false,
       status: 403,
@@ -1827,8 +1848,24 @@ export async function mockVerifyItemValue(
       referenceCode: makeRefCode(403),
     };
   }
+  if (!seenAt) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "bad_request",
+      error: "seen_at is required.",
+    };
+  }
+  if (seenAt !== item.last_edited_at) {
+    return {
+      ok: false,
+      status: 409,
+      errorCode: "value_changed",
+      error: `"${item.title}" changed after you opened it. Check the new value and verify again.`,
+    };
+  }
   item.verified = true;
-  return { ok: true, status: 200, data: item };
+  return { ok: true, status: 200, data: toItemView(item) };
 }
 
 export async function mockListPublishedYears(): Promise<

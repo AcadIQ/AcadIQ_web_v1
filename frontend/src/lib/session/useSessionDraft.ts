@@ -19,6 +19,48 @@ function sanitizeDraft<T extends Record<string, unknown>>(value: T): Partial<T> 
   return safe as Partial<T>;
 }
 
+function readStoredDraft<T extends Record<string, unknown>>(
+  storageKey: string,
+  userId: string,
+): Partial<T> | null {
+  try {
+    const raw = window.sessionStorage.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { userId?: string; data?: T };
+    if (parsed.userId !== userId || !parsed.data) return null;
+    const data = sanitizeDraft(parsed.data);
+    return Object.keys(data).length > 0 ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredDraft(
+  storageKey: string,
+  userId: string,
+  data: Record<string, unknown> | null,
+) {
+  try {
+    if (data === null) {
+      window.sessionStorage.removeItem(storageKey);
+    } else {
+      window.sessionStorage.setItem(
+        storageKey,
+        JSON.stringify({ userId, data: sanitizeDraft(data) }),
+      );
+    }
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
+interface DraftState<T> {
+  /** The user and form this draft belongs to. It is never shown for another one. */
+  storageKey: string | null;
+  draft: T;
+  restored: boolean;
+}
+
 /**
  * Persists non-secret form drafts per userId in sessionStorage so that if a
  * session expires mid-edit, the user can sign back in as the same userId and
@@ -27,73 +69,96 @@ function sanitizeDraft<T extends Record<string, unknown>>(value: T): Partial<T> 
 export function useSessionDraft<T extends Record<string, unknown>>(
   userId: string | null | undefined,
   scopeKey: string,
-  initialValue: T
+  initialValue: T,
 ) {
-  const [draft, setDraft] = useState<T>(initialValue);
-  const [restoredFromDraft, setRestoredFromDraft] = useState(false);
+  const [initial] = useState<T>(initialValue);
+  const storageKey = userId ? buildStorageKey(userId, scopeKey) : null;
+  const [state, setState] = useState<DraftState<T>>({
+    storageKey,
+    draft: initial,
+    restored: false,
+  });
+  const isCurrent = state.storageKey === storageKey;
 
   useEffect(() => {
+    let cancelled = false;
     queueMicrotask(() => {
-      if (!userId || typeof window === "undefined") {
-        setRestoredFromDraft(false);
-        return;
-      }
-      try {
-        const raw = window.sessionStorage.getItem(buildStorageKey(userId, scopeKey));
-        if (!raw) {
-          setRestoredFromDraft(false);
-          return;
+      if (cancelled) return;
+      const stored =
+        storageKey && userId ? readStoredDraft<T>(storageKey, userId) : null;
+      setState((prev) => {
+        // Text typed in this form before the user was known is theirs: keep it.
+        const typed =
+          prev.storageKey === null
+            ? Object.fromEntries(
+                Object.entries(prev.draft).filter(([k, v]) => v !== initial[k]),
+              )
+            : {};
+        const draft = { ...initial, ...stored, ...typed };
+        if (storageKey && userId && Object.keys(typed).length > 0) {
+          writeStoredDraft(storageKey, userId, draft);
         }
-        const parsed = JSON.parse(raw) as { userId?: string; data?: Partial<T> };
-        if (parsed.userId !== userId || !parsed.data) {
-          setRestoredFromDraft(false);
-          return;
-        }
-        setDraft((prev) => ({ ...prev, ...sanitizeDraft(parsed.data as T) }));
-        setRestoredFromDraft(true);
-      } catch {
-        setRestoredFromDraft(false);
-      }
+        return { storageKey, draft, restored: stored !== null };
+      });
     });
-  }, [userId, scopeKey]);
+    return () => {
+      cancelled = true;
+    };
+  }, [storageKey, userId, initial]);
 
-  const updateDraft = useCallback(
+  const setDraft = useCallback(
     (updater: T | ((prev: T) => T)) => {
-      setDraft((prev) => {
-        const next = typeof updater === "function" ? updater(prev) : updater;
-        if (userId && typeof window !== "undefined") {
-          try {
-            window.sessionStorage.setItem(
-              buildStorageKey(userId, scopeKey),
-              JSON.stringify({ userId, data: sanitizeDraft(next) })
-            );
-          } catch {
-            // Ignore storage quota errors
-          }
-        }
-        return next;
+      setState((prev) => {
+        const isSameDraft = prev.storageKey === storageKey;
+        const base = isSameDraft ? prev.draft : initial;
+        const next = typeof updater === "function" ? updater(base) : updater;
+        if (storageKey && userId) writeStoredDraft(storageKey, userId, next);
+        return {
+          storageKey,
+          draft: next,
+          restored: isSameDraft && prev.restored,
+        };
       });
     },
-    [userId, scopeKey]
+    [storageKey, userId, initial],
+  );
+
+  /** Forgets one entry, such as the item that was just saved, and keeps the rest. */
+  const clearDraftKey = useCallback(
+    (key: string) => {
+      setState((prev) => {
+        if (prev.storageKey !== storageKey) return prev;
+        const next: Record<string, unknown> = { ...prev.draft };
+        if (key in initial) {
+          next[key] = initial[key];
+        } else {
+          delete next[key];
+        }
+        const isEmpty = Object.keys(next).every((k) => next[k] === initial[k]);
+        if (storageKey && userId) {
+          writeStoredDraft(storageKey, userId, isEmpty ? null : next);
+        }
+        return {
+          storageKey,
+          draft: next as T,
+          restored: prev.restored && !isEmpty,
+        };
+      });
+    },
+    [storageKey, userId, initial],
   );
 
   const clearDraft = useCallback(() => {
-    setDraft(initialValue);
-    setRestoredFromDraft(false);
-    if (userId && typeof window !== "undefined") {
-      try {
-        window.sessionStorage.removeItem(buildStorageKey(userId, scopeKey));
-      } catch {
-        // Ignore storage errors
-      }
-    }
-  }, [initialValue, userId, scopeKey]);
+    if (storageKey && userId) writeStoredDraft(storageKey, userId, null);
+    setState({ storageKey, draft: initial, restored: false });
+  }, [storageKey, userId, initial]);
 
   return {
-    draft,
-    setDraft: updateDraft,
+    draft: isCurrent ? state.draft : initial,
+    setDraft,
     clearDraft,
-    restoredFromDraft,
+    clearDraftKey,
+    restoredFromDraft: isCurrent && state.restored,
   };
 }
 

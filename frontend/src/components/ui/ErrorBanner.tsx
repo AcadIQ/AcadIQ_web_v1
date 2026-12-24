@@ -3,6 +3,7 @@ import { AlertCircle, RefreshCw } from "lucide-react";
 export interface ErrorBannerProps {
   message: string;
   title?: string;
+  referenceCode?: string;
   onRetry?: () => void;
   retryLabel?: string;
   retrying?: boolean;
@@ -16,6 +17,7 @@ export interface ErrorBannerProps {
 export function ErrorBanner({
   message,
   title,
+  referenceCode,
   onRetry,
   retryLabel = "Retry",
   retrying = false,
@@ -40,6 +42,11 @@ export function ErrorBanner({
             <p className="text-sm font-semibold text-red-900">{title}</p>
           )}
           <p className="text-sm text-red-800">{message}</p>
+          {referenceCode && (
+            <p className="font-mono text-[11px] text-red-800">
+              Reference: {referenceCode}
+            </p>
+          )}
         </div>
       </div>
 

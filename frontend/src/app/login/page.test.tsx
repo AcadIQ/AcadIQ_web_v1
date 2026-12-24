@@ -397,6 +397,10 @@ describe("LoginPage (/login)", () => {
       refresh_token: "fake-temp-refresh",
     });
     expect(mockPush).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Sign In Form").closest("[inert]"),
+    ).not.toBeNull();
     expect(
       screen.getByRole("button", { name: "Sign out" }),
     ).toBeInTheDocument();
@@ -442,5 +446,67 @@ describe("LoginPage (/login)", () => {
     await waitFor(() => {
       expect(screen.getByText("Christ University")).toBeInTheDocument();
     });
+  });
+
+  it("links to forgot password, not to one-time links", () => {
+    render(<LoginPage />);
+    expect(
+      screen.getByRole("link", { name: "Forgot password?" }),
+    ).toHaveAttribute("href", "/auth/forgot-password");
+    expect(screen.queryByRole("link", { name: /one-time/i })).toBeNull();
+  });
+
+  it("signs in again after the new password and returns to the page asked for", async () => {
+    window.history.replaceState(null, "", "/login?next=%2Fprofile");
+    const loginReply = (mustChange: boolean, token: string) =>
+      new Response(
+        JSON.stringify({
+          access_token: token,
+          refresh_token: `${token}-refresh`,
+          expires_in: 3600,
+          token_type: "bearer",
+          must_change_password: mustChange,
+          user: {
+            id: "u-2",
+            email: "bob@example.edu",
+            full_name: "Bob",
+            role: "owner",
+            is_admin: false,
+          },
+        }),
+        { status: 200 },
+      );
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(loginReply(true, "temp"))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(loginReply(false, "fresh"));
+
+    render(<LoginPage />);
+    fireEvent.change(screen.getByLabelText("Email or Username"), {
+      target: { value: "bob@example.edu" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "Fake-Temp-Pass-0000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+
+    fireEvent.change(await screen.findByLabelText("New Password"), {
+      target: { value: "Fake-Strong-Passphrase-9999!" },
+    });
+    fireEvent.change(screen.getByLabelText("Confirm Password"), {
+      target: { value: "Fake-Strong-Passphrase-9999!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Update password" }));
+
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/profile"));
+    expect(JSON.parse(String(fetchSpy.mock.calls[2][1]?.body))).toMatchObject({
+      password: "Fake-Strong-Passphrase-9999!",
+    });
+    expect(mockSetSession).toHaveBeenLastCalledWith({
+      access_token: "fresh",
+      refresh_token: "fresh-refresh",
+    });
+    window.history.replaceState(null, "", "/");
   });
 });

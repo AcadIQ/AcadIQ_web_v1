@@ -271,4 +271,30 @@ describe("ChangePasswordView", () => {
       expect(onSignedOut).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("is a popup that keeps focus inside and cannot be dismissed", () => {
+    render(
+      <>
+        <button type="button">Outside</button>
+        <ChangePasswordView accessToken="jwt" email="alice@example.edu" />
+      </>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Set your new password" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(screen.getByLabelText("New Password")).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /close|cancel/i })).toBeNull();
+
+    const signOut = screen.getByRole("button", { name: "Sign out" });
+    signOut.focus();
+    fireEvent.keyDown(signOut, { key: "Tab" });
+    expect(screen.getByLabelText("New Password")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Tab", shiftKey: true });
+    expect(signOut).toHaveFocus();
+
+    screen.getByRole("button", { name: "Outside" }).focus();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
 });

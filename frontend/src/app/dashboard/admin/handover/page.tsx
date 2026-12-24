@@ -1,115 +1,107 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ArrowRightLeft } from "lucide-react";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
+import { ItemCell } from "@/components/dashboard/UserActivityTables";
 import { Module1AdminNav } from "@/components/dashboard/admin/Module1AdminNav";
 import { AlertMessage } from "@/components/ui/AlertMessage";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import {
   executeHandoverModule1,
-  listUsersModule1,
+  listOwnershipItemsModule1,
   previewHandoverModule1,
   type HandoverPreviewResult,
   type OwnershipItemRecord,
 } from "@/lib/api/module1";
-import type { AdminUserRecord } from "@/lib/api/users";
-import { useRequireSession } from "@/lib/session/useRequireSession";
+import { toRequestFailure, type RequestFailure } from "@/lib/api/request";
+import { isAssignableRole } from "@/lib/roles";
+import { useApiResource } from "@/lib/session/useApiResource";
+import { useAuthErrorHandler } from "@/lib/session/useAuthErrorHandler";
 
-export default function HandoverPage() {
-  const session = useRequireSession({ requireAdmin: true });
-  const [users, setUsers] = useState<AdminUserRecord[]>([]);
+const loadMatrix = () => listOwnershipItemsModule1();
+
+const previewColumns = (
+  leavingUserId: string,
+): DataTableColumn<OwnershipItemRecord>[] => [
+  { key: "item", header: "Item", render: (row) => <ItemCell item={row} /> },
+  {
+    key: "role",
+    header: "Current Role",
+    render: (row) =>
+      row.owner_id === leavingUserId
+        ? "Primary Owner"
+        : row.deputy_id === leavingUserId
+          ? "Deputy"
+          : // The API leaves out the names of disabled people.
+            "—",
+  },
+  {
+    key: "tasks",
+    header: "Open Tasks",
+    render: (row) => String(row.open_tasks),
+  },
+];
+
+function HandoverContent() {
+  const matrix = useApiResource(loadMatrix, "Unable to load people.");
+  const handleAuthError = useAuthErrorHandler();
   const [fromUserId, setFromUserId] = useState("");
   const [toUserId, setToUserId] = useState("");
   const [preview, setPreview] = useState<HandoverPreviewResult | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<RequestFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (session.status !== "authenticated") return;
-    void listUsersModule1(100).then((res) => {
-      if (res.ok && res.data) {
-        setUsers(res.data.items.filter((u) => u.active));
-      }
-    });
-  }, [session.status]);
+  const people = matrix.data?.users ?? [];
+  const successors = people.filter(
+    (u) => u.active && isAssignableRole(u.role) && u.id !== fromUserId,
+  );
 
   const handlePreview = async () => {
-    if (!fromUserId || !toUserId) return;
-    setError(null);
+    setActionError(null);
     setNotice(null);
     setLoadingPreview(true);
     const res = await previewHandoverModule1(fromUserId, toUserId);
+    if (handleAuthError(res)) return;
     setLoadingPreview(false);
     if (!res.ok || !res.data) {
-      setError(res.error ?? "Unable to preview hand-over.");
+      setActionError(toRequestFailure(res, "Unable to preview hand-over."));
       return;
     }
     setPreview(res.data);
   };
 
   const handleExecute = async () => {
-    if (!fromUserId || !toUserId) return;
     setSubmitting(true);
-    setError(null);
+    setActionError(null);
     const res = await executeHandoverModule1({
       leavingUserId: fromUserId,
       successorUserId: toUserId,
     });
+    if (handleAuthError(res)) return;
     setSubmitting(false);
     setConfirmOpen(false);
     if (!res.ok || !res.data) {
-      setError(res.error ?? "Hand-over failed; no items were transferred.");
+      setActionError(
+        toRequestFailure(res, "Hand-over failed. No items were moved."),
+      );
       return;
     }
-    setNotice(
-      `Hand-over complete: transferred ${res.data.movedItems} item(s) atomically.`
-    );
+    setNotice(`Hand-over complete. Moved ${res.data.movedItems} item(s).`);
     setPreview(null);
   };
 
-  const previewColumns: DataTableColumn<OwnershipItemRecord>[] = [
-    {
-      key: "item",
-      header: "Item",
-      render: (row) => (
-        <div>
-          <div className="font-medium text-[#0F172A]">{row.title}</div>
-          <div className="text-xs text-[#64748B]">
-            {row.code} · {row.framework}
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: "role",
-      header: "Current Role",
-      render: (row) =>
-        row.owner_id === fromUserId ? "Primary Owner" : "Deputy",
-    },
-    {
-      key: "tasks",
-      header: "Open Tasks",
-      render: (row) => String(row.open_tasks),
-    },
-  ];
-
   return (
-    <DashboardShell
-      activeModuleId={0}
-      moduleEyebrow="ADMINISTRATION · HAND-OVER"
-      title="Atomic Ownership Hand-Over"
-      subtitle="Transfer all owned items and open tasks from a leaving user to an active successor in one atomic step."
-      requireAdmin
-    >
-      <Module1AdminNav active="handover" />
-
       <div className="space-y-5">
-        {error && <AlertMessage tone="error" message={error} />}
+        {matrix.failure && (
+          <ErrorBanner {...matrix.failure} onRetry={() => void matrix.reload()} />
+        )}
+        {actionError && <AlertMessage tone="error" {...actionError} />}
         {notice && <AlertMessage tone="success" message={notice} />}
 
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 space-y-4">
@@ -119,16 +111,18 @@ export default function HandoverPage() {
               <select
                 aria-label="Leaving user"
                 value={fromUserId}
+                disabled={loadingPreview}
                 onChange={(e) => {
                   setFromUserId(e.target.value);
+                  if (e.target.value === toUserId) setToUserId("");
                   setPreview(null);
                 }}
                 className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm"
               >
                 <option value="">Select user...</option>
-                {users.map((u) => (
+                {people.map((u) => (
                   <option key={u.id} value={u.id}>
-                    {u.full_name} ({u.email})
+                    {u.full_name} ({u.email}){u.active ? "" : " - disabled"}
                   </option>
                 ))}
               </select>
@@ -139,6 +133,7 @@ export default function HandoverPage() {
               <select
                 aria-label="Successor user"
                 value={toUserId}
+                disabled={loadingPreview}
                 onChange={(e) => {
                   setToUserId(e.target.value);
                   setPreview(null);
@@ -146,13 +141,11 @@ export default function HandoverPage() {
                 className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm"
               >
                 <option value="">Select successor...</option>
-                {users
-                  .filter((u) => u.id !== fromUserId)
-                  .map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.full_name} ({u.email})
-                    </option>
-                  ))}
+                {successors.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.full_name} ({u.email})
+                  </option>
+                ))}
               </select>
             </label>
           </div>
@@ -188,7 +181,7 @@ export default function HandoverPage() {
             </div>
             <DataTable
               caption="Hand-over preview items"
-              columns={previewColumns}
+              columns={previewColumns(preview.leaving_user_id)}
               rows={preview.items}
               rowKey={(row) => row.id}
               emptyMessage="The selected user has no assigned primary or deputy items."
@@ -210,6 +203,20 @@ export default function HandoverPage() {
           onConfirm={() => void handleExecute()}
         />
       </div>
+  );
+}
+
+export default function HandoverPage() {
+  return (
+    <DashboardShell
+      activeModuleId={0}
+      moduleEyebrow="ADMINISTRATION · HAND-OVER"
+      title="Atomic Ownership Hand-Over"
+      subtitle="Move all items and open tasks from a person who is leaving to someone else in one step."
+      requireAdmin
+    >
+      <Module1AdminNav active="handover" />
+      <HandoverContent />
     </DashboardShell>
   );
 }

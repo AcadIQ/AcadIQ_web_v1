@@ -2,11 +2,14 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   MOCK_DEFAULT_PASSWORD,
   mockAssignOwnership,
+  mockBulkUpdateUsers,
   mockCreateGuest,
   mockCreateUser,
+  mockEndOwnership,
   mockExecuteHandover,
   mockListGuests,
   mockListOwnershipItems,
+  mockListRoleWorkspaceItems,
   mockListUsers,
   mockLogin,
   mockPreviewHandover,
@@ -16,6 +19,7 @@ import {
   mockVerifyItemValue,
   resetMockServer,
 } from "@/lib/mock/module1MockServer";
+import { institutionToday } from "@/lib/institutionDate";
 
 describe("module1MockServer", () => {
   beforeEach(() => {
@@ -78,41 +82,90 @@ describe("module1MockServer", () => {
     expect(selfRes.error?.toLowerCase()).toContain("cannot modify your own");
   });
 
-  it("blocks Admin from verifying and blocks Reviewer from verifying their own last edit", async () => {
-    await mockLogin("admin-a@christ.edu", MOCK_DEFAULT_PASSWORD);
-    const itemsRes = await mockListOwnershipItems();
-    const firstItem = itemsRes.data!.items[0];
-
-    const adminVerify = await mockVerifyItemValue(firstItem.id);
-    expect(adminVerify.ok).toBe(false);
-    expect(adminVerify.status).toBe(403);
-
+  it("lets Admin verify any item with a value, but not Reviewer their own last edit", async () => {
     const reviewerLogin = await mockLogin(
       "reviewer-a@christ.edu",
       MOCK_DEFAULT_PASSWORD
     );
-    const selfEditedItem = itemsRes.data!.items.find(
+    const reviewerItems = await mockListRoleWorkspaceItems();
+    const selfEditedItem = reviewerItems.data!.find(
       (i) => i.last_edited_by === reviewerLogin.data!.user.id
     );
     expect(selfEditedItem).toBeDefined();
-    const reviewerSelfVerify = await mockVerifyItemValue(selfEditedItem!.id);
+    const reviewerSelfVerify = await mockVerifyItemValue(
+      selfEditedItem!.id,
+      selfEditedItem!.last_edited_at
+    );
     expect(reviewerSelfVerify.ok).toBe(false);
     expect(reviewerSelfVerify.errorCode).toBe("self_verification_forbidden");
+
+    await mockLogin("admin-a@christ.edu", MOCK_DEFAULT_PASSWORD);
+    const saved = await mockSaveItemValue(selfEditedItem!.id, "42", "Board note");
+    expect(saved.data).toMatchObject({
+      value_text: "42",
+      evidence_note: "Board note",
+      verified: false,
+    });
+    // The version seen before that save is out of date now.
+    const outdated = await mockVerifyItemValue(
+      selfEditedItem!.id,
+      selfEditedItem!.last_edited_at
+    );
+    expect(outdated.status).toBe(409);
+    expect(outdated.errorCode).toBe("value_changed");
+    const adminVerify = await mockVerifyItemValue(
+      selfEditedItem!.id,
+      saved.data!.last_edited_at
+    );
+    expect(adminVerify.ok).toBe(true);
+    expect(adminVerify.data!.verified).toBe(true);
   });
 
-  it("blocks saving on expired ownership with item name and end date", async () => {
+  it("refuses a save with the item name and date once ownership has ended", async () => {
+    await mockLogin("admin-a@christ.edu", MOCK_DEFAULT_PASSWORD);
+    const matrix = await mockListOwnershipItems();
+    const owner = matrix.data!.users.find(
+      (u) => u.email === "owner-a@christ.edu"
+    )!;
+    const item = matrix.data!.items.find((i) => i.owner_id === owner.id)!;
+    const ended = await mockEndOwnership(item.id);
+    expect(ended.data!.owner_id).toBeNull();
+    const unowned = await mockListOwnershipItems({ unownedOnly: true });
+    expect(unowned.data!.items.map((i) => i.id)).toContain(item.id);
+
     await mockLogin("owner-a@christ.edu", MOCK_DEFAULT_PASSWORD);
-    const itemsRes = await mockListOwnershipItems();
-    const today = new Date().toISOString().slice(0, 10);
-    const expiredItem = itemsRes.data?.items.find(
-      (i) => i.end_date !== null && i.end_date < today
-    );
-    expect(expiredItem).toBeDefined();
-    const saveRes = await mockSaveItemValue(expiredItem!.id, "99%", "note");
-    expect(saveRes.ok).toBe(false);
+    const workspace = await mockListRoleWorkspaceItems();
+    expect(workspace.data!.map((i) => i.id)).not.toContain(item.id);
+    const saveRes = await mockSaveItemValue(item.id, "99%", "note");
+    expect(saveRes.status).toBe(403);
     expect(saveRes.errorCode).toBe("ownership_expired");
-    expect(saveRes.error).toContain(expiredItem!.title);
-    expect(saveRes.error).toContain(expiredItem!.end_date!);
+    expect(saveRes.error).toContain(item.title);
+    expect(saveRes.error).toContain(institutionToday());
+  });
+
+  it("keeps the ownership matrix to admins and filters the user list", async () => {
+    await mockLogin("owner-a@christ.edu", MOCK_DEFAULT_PASSWORD);
+    expect((await mockListOwnershipItems()).status).toBe(403);
+
+    await mockLogin("admin-a@christ.edu", MOCK_DEFAULT_PASSWORD);
+    const disabled = await mockListUsers({ status: "disabled" });
+    expect(disabled.data!.items.length).toBeGreaterThan(0);
+    expect(disabled.data!.items.every((u) => !u.active)).toBe(true);
+    const found = await mockListUsers({ query: "OWNER-A", role: "owner" });
+    expect(found.data!.items.map((u) => u.email)).toEqual(["owner-a@christ.edu"]);
+  });
+
+  it("only assigns Admin or Owner, and changes nobody when one bulk change fails", async () => {
+    const login = await mockLogin("admin-a@christ.edu", MOCK_DEFAULT_PASSWORD);
+    const viewer = (await mockListUsers({ role: "viewer" })).data!.items[0];
+    expect((await mockUpdateUser(viewer.id, { role: "reviewer" })).status).toBe(400);
+
+    const bulk = await mockBulkUpdateUsers([viewer.id, login.data!.user.id], {
+      active: false,
+    });
+    expect(bulk.ok).toBe(false);
+    const after = await mockListUsers({ role: "viewer" });
+    expect(after.data!.items.find((u) => u.id === viewer.id)!.active).toBe(true);
   });
 
   it("performs atomic hand-over and enforces guest expiry limits", async () => {

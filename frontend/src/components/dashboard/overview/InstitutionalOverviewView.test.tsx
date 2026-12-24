@@ -186,6 +186,10 @@ const SAMPLE_SUBMISSIONS: SubmissionRecord[] = [
   },
 ];
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+}));
+
 describe("InstitutionalOverviewView", () => {
   beforeEach(() => {
     vi.stubGlobal("ResizeObserver", ResizeObserverStub);

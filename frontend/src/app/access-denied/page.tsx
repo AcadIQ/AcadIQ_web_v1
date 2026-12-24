@@ -6,12 +6,15 @@ import { ShieldAlert, ArrowLeft } from "lucide-react";
 
 export default function AccessDeniedPage() {
   const [reason, setReason] = useState<string | null>(null);
+  const [reference, setReference] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     queueMicrotask(() => {
       const params = new URLSearchParams(window.location.search);
       setReason(params.get("reason"));
+      const ref = params.get("ref") ?? "";
+      setReference(/^[\w-]{1,64}$/.test(ref) ? ref : null);
     });
   }, []);
 
@@ -39,6 +42,11 @@ export default function AccessDeniedPage() {
           </div>
           <h1 className="text-xl font-bold text-[#0F172A]">Access Denied</h1>
           <p className="text-sm text-[#64748B] leading-relaxed">{explanation}</p>
+          {reference && (
+            <p className="font-mono text-xs text-[#64748B]">
+              Reference: {reference}
+            </p>
+          )}
           <div className="pt-2 flex flex-col sm:flex-row gap-2.5 justify-center">
             <Link
               href="/home"

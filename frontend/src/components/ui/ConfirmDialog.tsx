@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { AlertTriangle, X } from "lucide-react";
+import { useFocusTrap } from "@/components/ui/useFocusTrap";
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -31,10 +32,15 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const cancelRef = useRef<HTMLButtonElement | null>(null);
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    if (open) cancelRef.current?.focus();
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
-    cancelRef.current?.focus();
-
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !busy) {
         onCancel();
@@ -54,6 +60,7 @@ export function ConfirmDialog({
         className="fixed inset-0 bg-[#011F7B]/25 backdrop-blur-sm"
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"

@@ -15,6 +15,10 @@ import * as submissionsApi from "@/lib/api/submissions";
 import * as supabaseClient from "@/lib/supabase/client";
 import type { SubmissionRecord } from "@/types/institutional";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+}));
+
 const BASE_RECORDS: SubmissionRecord[] = [
   {
     id: "sub-1",
@@ -313,5 +317,76 @@ describe("DataSubmissionPanel", () => {
     expect(
       screen.queryByRole("button", { name: "Verify" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the reference code and keeps typed text when a submission is refused", async () => {
+    vi.spyOn(submissionsApi, "createSubmission").mockRejectedValue(
+      new submissionsApi.SubmissionsApiError("Not your item.", {
+        status: 403,
+        code: "forbidden",
+        referenceCode: "req-5",
+      }),
+    );
+    render(<DataSubmissionPanel submissions={[]} total={0} loading={false} />);
+    for (const [label, value] of [
+      ["Element Code", "2.4.2"],
+      ["Metric Label", "PhD faculty"],
+      ["Value", "78"],
+    ]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Not your item.");
+    expect(alert).toHaveTextContent("Reference: req-5");
+    expect(screen.getByLabelText("Value")).toHaveValue("78");
+  });
+
+  it("says which version was seen when verifying, and reloads if it changed", async () => {
+    const onRefresh = vi.fn();
+    const updateSpy = vi
+      .spyOn(submissionsApi, "updateSubmissionStatus")
+      .mockRejectedValue(
+        new submissionsApi.SubmissionsApiError("The value changed.", {
+          status: 409,
+          code: "value_changed",
+        }),
+      );
+    const seenAt = "2026-05-02T08:00:00.123456Z";
+    const panel = (record: SubmissionRecord) => (
+      <DataSubmissionPanel
+        submissions={[record]}
+        total={1}
+        loading={false}
+        onRefresh={onRefresh}
+      />
+    );
+    const { rerender } = render(
+      panel({ ...BASE_RECORDS[0], updated_at: seenAt }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The value changed.",
+    );
+    expect(updateSpy).toHaveBeenLastCalledWith(
+      "sub-1",
+      { status: "verified", seen_at: seenAt },
+      "jwt-token",
+    );
+    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
+
+    // Records never edited since creation fall back to created_at.
+    rerender(panel({ ...BASE_RECORDS[0], updated_at: null }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() =>
+      expect(updateSpy).toHaveBeenLastCalledWith(
+        "sub-1",
+        { status: "verified", seen_at: "2026-05-01T08:00:00Z" },
+        "jwt-token",
+      ),
+    );
   });
 });

@@ -7,13 +7,14 @@ const ADMIN_ROUTES = [
   { key: "ownership", label: "Ownership Matrix", href: "/dashboard/admin/ownership" },
   { key: "handover", label: "Hand-Over", href: "/dashboard/admin/handover" },
   { key: "unowned", label: "Unowned Items", href: "/dashboard/admin/unowned" },
-  { key: "guests", label: "Guest Access", href: "/dashboard/admin/guests" },
+  { key: "values", label: "Item Values", href: "/home" },
 ] as const;
 
 export function Module1AdminNav({
   active,
 }: {
-  active: "users" | "ownership" | "handover" | "unowned" | "guests";
+  /** "guests" is a development preview and has no menu entry. */
+  active: "users" | "ownership" | "handover" | "unowned" | "values" | "guests";
 }) {
   return (
     <nav

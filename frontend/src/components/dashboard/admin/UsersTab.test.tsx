@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -13,6 +14,10 @@ import {
 } from "@/lib/admin/controlStore";
 import * as usersApi from "@/lib/api/users";
 import * as supabaseClient from "@/lib/supabase/client";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+}));
 
 function makeUser(
   overrides: Partial<usersApi.AdminUserRecord> = {},
@@ -197,15 +202,19 @@ describe("UsersTab", () => {
     fireEvent.click(makeAdminCheckbox);
     expect(makeAdminCheckbox.checked).toBe(false);
     expect(roleSelect).not.toBeDisabled();
-    expect(roleSelect.value).toBe("viewer");
+    expect(roleSelect.value).toBe("owner");
 
     fireEvent.change(roleSelect, { target: { value: "admin" } });
     expect(makeAdminCheckbox.checked).toBe(true);
     expect(roleSelect).toBeDisabled();
 
-    // Uncheck Make admin and choose reviewer for submission
+    // Only Admin and Owner can be given to someone
+    expect(
+      within(roleSelect).getAllByRole("option").map((o) => o.textContent),
+    ).toEqual(["Admin", "Owner"]);
+
+    // Uncheck Make admin to go back to Owner for submission
     fireEvent.click(makeAdminCheckbox);
-    fireEvent.change(roleSelect, { target: { value: "reviewer" } });
     fireEvent.change(within(dialog).getByLabelText("Full Name"), {
       target: { value: "Alice Doe" },
     });
@@ -223,7 +232,7 @@ describe("UsersTab", () => {
         full_name: "Alice Doe",
         email: "alice@example.edu",
         username: "alice.doe",
-        role: "reviewer",
+        role: "owner",
         is_admin: false,
       });
     });
@@ -236,7 +245,7 @@ describe("UsersTab", () => {
       full_name: "Alice Doe",
       email: "alice@example.edu",
       username: "alice.doe",
-      role: "reviewer",
+      role: "owner",
       is_admin: false,
       must_change_password: true,
       invite_status: "sent",
@@ -469,7 +478,7 @@ describe("UsersTab", () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        data: { ...viewerUser, role: "reviewer" },
+        data: { ...viewerUser, role: "owner" },
       })
       .mockResolvedValueOnce({
         ok: false,
@@ -487,22 +496,22 @@ describe("UsersTab", () => {
     const viewerRoleSelect = screen.getByLabelText(
       "Role for Normal Viewer",
     ) as HTMLSelectElement;
-    fireEvent.change(viewerRoleSelect, { target: { value: "reviewer" } });
+    fireEvent.change(viewerRoleSelect, { target: { value: "owner" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm role change" }));
 
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith(
         "jwt-admin",
         "user-viewer-1",
-        expect.objectContaining({ role: "reviewer" }),
+        expect.objectContaining({ role: "owner" }),
       );
-      expect(viewerRoleSelect.value).toBe("reviewer");
+      expect(viewerRoleSelect.value).toBe("owner");
     });
 
     const adminRoleSelect = screen.getByLabelText(
       "Role for Only Admin",
     ) as HTMLSelectElement;
-    fireEvent.change(adminRoleSelect, { target: { value: "viewer" } });
+    fireEvent.change(adminRoleSelect, { target: { value: "owner" } });
     fireEvent.click(screen.getByRole("button", { name: "Confirm role change" }));
 
     const errorAlert = await screen.findByRole("alert");
@@ -571,6 +580,118 @@ describe("UsersTab", () => {
     expect(
       screen.queryByRole("dialog", { name: "Invite User" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("sends filters to the server after a pause and ignores late replies", async () => {
+    let resolveSlow!: (
+      value: usersApi.UsersApiResult<usersApi.ListAdminUsersResponse>,
+    ) => void;
+    const listSpy = vi
+      .spyOn(usersApi, "listAdminUsers")
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { items: [makeUser()], next_cursor: "c-1" },
+      })
+      .mockImplementationOnce(
+        () => new Promise((resolve) => (resolveSlow = resolve)),
+      )
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { items: [makeUser({ id: "u-new", full_name: "New Match" })] },
+      });
+    render(<UsersTab currentUserId="user-self" />);
+    await screen.findByText("Dr. Priya Nair");
+
+    const search = screen.getByLabelText("Search users");
+    fireEvent.change(search, { target: { value: "o" } });
+    fireEvent.change(search, { target: { value: "old" } });
+    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2));
+    expect(listSpy).toHaveBeenLastCalledWith("jwt-admin", 50, undefined, {
+      query: "old",
+    });
+
+    fireEvent.change(search, { target: { value: "new" } });
+    fireEvent.change(screen.getByLabelText("Filter by role"), {
+      target: { value: "reviewer" },
+    });
+    fireEvent.change(screen.getByLabelText("Filter by status"), {
+      target: { value: "disabled" },
+    });
+    await screen.findByText("New Match");
+    expect(listSpy).toHaveBeenLastCalledWith("jwt-admin", 50, undefined, {
+      query: "new",
+      role: "reviewer",
+      status: "disabled",
+    });
+    expect(listSpy).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      resolveSlow({
+        ok: true,
+        status: 200,
+        data: { items: [makeUser({ id: "u-old", full_name: "Old Match" })] },
+      });
+    });
+    expect(screen.queryByText("Old Match")).toBeNull();
+    expect(screen.getByText("New Match")).toBeInTheDocument();
+  });
+
+  it("changes several users at once after asking, and never the current user", async () => {
+    const legacy = makeUser({
+      id: "u-2",
+      full_name: "Old Reviewer",
+      role: "reviewer",
+      is_admin: false,
+    });
+    vi.spyOn(usersApi, "listAdminUsers").mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [makeUser(), legacy] },
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ updated: [{ ...legacy, role: "owner" }] }), {
+        status: 200,
+      }),
+    );
+    render(<UsersTab currentUserId="user-1" />);
+    await screen.findByText("Old Reviewer");
+
+    const roleSelect = screen.getByLabelText("Role for Old Reviewer");
+    expect(roleSelect).toHaveDisplayValue("Reviewer");
+    expect(
+      within(roleSelect)
+        .getAllByRole("option")
+        .filter((o) => !(o as HTMLOptionElement).disabled)
+        .map((o) => o.textContent),
+    ).toEqual(["Admin", "Owner"]);
+
+    expect(screen.getByLabelText("Select Dr. Priya Nair")).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("Select all visible users"));
+    expect(screen.getByLabelText("Bulk role")).toHaveDisplayValue("Owner");
+    fireEvent.click(screen.getByRole("button", { name: "Apply role" }));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Apply change" }));
+
+    expect(await screen.findByText("Updated 1 user(s).")).toBeInTheDocument();
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe("http://localhost:8080/api/v1/admin/users/bulk");
+    expect(JSON.parse(String(init?.body))).toEqual({
+      user_ids: ["u-2"],
+      role: "owner",
+    });
+  });
+
+  it("has no link to the guests screen", async () => {
+    vi.spyOn(usersApi, "listAdminUsers").mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [] },
+    });
+    render(<UsersTab />);
+    await screen.findByText("No users provisioned yet.");
+    expect(screen.queryByRole("link", { name: /guest/i })).toBeNull();
   });
 });
 

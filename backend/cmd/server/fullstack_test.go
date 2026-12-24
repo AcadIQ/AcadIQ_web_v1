@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -90,6 +91,15 @@ func (f *fsSupabase) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(400, map[string]string{"error": "invalid_grant", "error_code": "invalid_credentials"})
+	case path == "/user": // supabase-js reads the user after it is given a session
+		claims := jwt.MapClaims{}
+		_, err := jwt.ParseWithClaims(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), claims,
+			func(*jwt.Token) (any, error) { return []byte(fsJWTSecret), nil })
+		if err != nil {
+			reply(401, map[string]string{"error": "bad_jwt"})
+			return
+		}
+		reply(200, map[string]any{"id": claims["sub"], "email": claims["email"], "aud": "authenticated", "app_metadata": claims["app_metadata"]})
 	case path == "/admin/users" && r.Method == http.MethodPost:
 		reply(200, map[string]string{"id": f.add(ctx, in.Email, in.Password), "email": in.Email})
 	case strings.HasPrefix(path, "/admin/users/") && r.Method == http.MethodPut:
@@ -330,7 +340,9 @@ func newFullStack(t *testing.T) *fullStack {
 
 	cfg, err := config.LoadFrom(func(k string) (string, bool) {
 		v, ok := map[string]string{
-			"ENV": "development", "SUPABASE_URL": supa.srv.URL, "SUPABASE_ANON_KEY": "anon",
+			"APP_LOGIN_URL":  cmp.Or(os.Getenv("FULLSTACK_APP_URL"), "http://localhost:3000") + "/login",
+			"ALLOWED_ORIGIN": cmp.Or(os.Getenv("FULLSTACK_APP_URL"), "http://localhost:3000"),
+			"ENV":            "development", "SUPABASE_URL": supa.srv.URL, "SUPABASE_ANON_KEY": "anon",
 			"SUPABASE_JWT_SECRET": fsJWTSecret, "SUPABASE_SERVICE_ROLE_KEY": "service",
 		}[k]
 		return v, ok

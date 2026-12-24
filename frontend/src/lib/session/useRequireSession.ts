@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import {
   clearControlStateOnAuthChange,
@@ -16,6 +22,11 @@ import {
   subscribeMockSession,
 } from "@/lib/mock/module1MockServer";
 import {
+  buildLoginPath,
+  getRoleHomePath,
+  type Module1Role,
+} from "@/lib/session/sessionRedirect";
+import {
   readSessionIdentity,
   writeSessionIdentity,
 } from "@/lib/session/sessionIdentity";
@@ -25,7 +36,7 @@ import {
   signOutSupabaseSession,
 } from "@/lib/supabase/client";
 
-export type Module1Role = "admin" | "owner" | "reviewer" | "viewer" | "guest";
+export { getRoleHomePath, type Module1Role };
 
 export type RequireSessionStatus =
   | "loading"
@@ -33,6 +44,8 @@ export type RequireSessionStatus =
   | "must_change_password"
   | "forbidden_admin"
   | "forbidden_role"
+  /** The session could not be checked (server or network trouble). Try again. */
+  | "error"
   | "authenticated";
 
 export interface UseRequireSessionOptions {
@@ -48,6 +61,8 @@ export interface UseRequireSessionResult {
   username: string | null;
   role: Module1Role | null;
   error: string | null;
+  /** Support code for `error`, when the server sent one. */
+  referenceCode?: string | null;
   refresh: () => Promise<void>;
 }
 
@@ -59,6 +74,7 @@ interface RequireSessionState {
   username: string | null;
   role: Module1Role | null;
   error: string | null;
+  referenceCode: string | null;
 }
 
 const INITIAL_STATE: RequireSessionState = {
@@ -69,6 +85,7 @@ const INITIAL_STATE: RequireSessionState = {
   username: null,
   role: null,
   error: null,
+  referenceCode: null,
 };
 
 export function resolveModule1Role(me: AuthMeResponse | null): Module1Role {
@@ -80,9 +97,15 @@ export function resolveModule1Role(me: AuthMeResponse | null): Module1Role {
   return "viewer";
 }
 
-export function getRoleHomePath(role: Module1Role | null): string {
-  if (role === "admin") return "/dashboard/admin";
-  return "/home";
+/** Records who is signed in and drops data cached for the previous user. */
+function rememberIdentity(userId: string): boolean {
+  const previous = readSessionIdentity();
+  if (previous === userId) return false;
+  if (previous !== null) {
+    clearControlStateOnAuthChange();
+  }
+  writeSessionIdentity(userId);
+  return true;
 }
 
 /**
@@ -109,293 +132,92 @@ export function useRequireSession(
   const verifySession = useCallback(async () => {
     const runId = ++runIdRef.current;
     const isStale = () => !mountedRef.current || runIdRef.current !== runId;
+    const isMock = isUsingMockBackend();
 
-    if (isUsingMockBackend()) {
-      const mockSession = getMockSession();
-      if (isStale()) return;
+    const goToLogin = (error: string | null = null, reason?: string) => {
+      setState({ ...INITIAL_STATE, status: "unauthenticated", error });
+      routerRef.current.replace(buildLoginPath(reason));
+    };
 
-      if (!mockSession?.token) {
-        if (readSessionIdentity() !== null) {
-          clearControlStateOnAuthChange();
-        }
-        setState({
-          ...INITIAL_STATE,
-          status: "unauthenticated",
-        });
-        routerRef.current.replace("/login");
-        return;
-      }
+    const session = isMock ? null : await getSupabaseSession();
+    if (isStale()) return;
+    const accessToken = isMock
+      ? getMockSession()?.token
+      : session?.access_token;
 
-      const meResult = await mockGetMe();
-      if (isStale()) return;
-
-      if (!meResult.ok || !meResult.data) {
-        await mockLogout();
-        if (isStale()) return;
-        setState({
-          ...INITIAL_STATE,
-          status: "unauthenticated",
-          error: meResult.error ?? "Session expired.",
-        });
-        const reason = meResult.errorCode ? `?reason=${encodeURIComponent(meResult.errorCode)}` : "";
-        routerRef.current.replace(`/login${reason}`);
-        return;
-      }
-
-      const me = meResult.data;
-      const role = resolveModule1Role(me);
-      const identity = `${me.user_id}`;
-      const prevIdentity = readSessionIdentity();
-      if (prevIdentity !== identity) {
-        if (prevIdentity !== null) {
-          clearControlStateOnAuthChange();
-        }
-        writeSessionIdentity(identity);
-      }
-
-      if (me.must_change_password === true) {
-        setState({
-          status: "must_change_password",
-          me,
-          accessToken: mockSession.token,
-          email: me.email,
-          username: me.username ?? null,
-          role,
-          error: null,
-        });
-        return;
-      }
-
-      if (requireAdmin && role !== "admin") {
-        setState({
-          status: "forbidden_admin",
-          me,
-          accessToken: mockSession.token,
-          email: me.email,
-          username: me.username ?? null,
-          role,
-          error: "Administrator access is required.",
-        });
-        routerRef.current.replace("/access-denied?reason=admin_required");
-        return;
-      }
-
-      if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(role)) {
-        setState({
-          status: "forbidden_role",
-          me,
-          accessToken: mockSession.token,
-          email: me.email,
-          username: me.username ?? null,
-          role,
-          error: "Your role does not have access to this page.",
-        });
-        routerRef.current.replace("/access-denied?reason=role_forbidden");
-        return;
-      }
-
-      setState({
-        status: "authenticated",
-        me,
-        accessToken: mockSession.token,
-        email: me.email,
-        username: me.username ?? null,
-        role,
-        error: null,
-      });
-      return;
-    }
-
-    const session = await getSupabaseSession();
-    if (isStale()) {
-      return;
-    }
-
-    if (!session?.access_token) {
+    if (!accessToken) {
       if (readSessionIdentity() !== null) {
         clearControlStateOnAuthChange();
       }
-      setState({
-        status: "unauthenticated",
-        me: null,
-        accessToken: null,
-        email: null,
-        username: null,
-        role: null,
-        error: null,
-      });
-      routerRef.current.replace("/login");
+      goToLogin();
       return;
     }
 
-    const accessToken = session.access_token;
-    const apiBaseUrl = getApiBaseUrl();
-
-    if (!apiBaseUrl) {
-      const userId = session.user?.id ?? null;
-      if (userId) {
-        const prevIdentity = readSessionIdentity();
-        if (prevIdentity !== userId) {
-          if (prevIdentity !== null) {
-            clearControlStateOnAuthChange();
-          }
-          writeSessionIdentity(userId);
-        }
-      }
-
-      if (requireAdmin) {
-        setState({
-          status: "forbidden_admin",
-          me: null,
-          accessToken,
-          email: session.user?.email ?? null,
-          username: null,
-          role: "viewer",
-          error: "Admin access verification requires NEXT_PUBLIC_API_BASE_URL.",
-        });
-        routerRef.current.replace("/access-denied?reason=admin_required");
-        return;
-      }
-
+    if (!isMock && !getApiBaseUrl()) {
+      const userId = session?.user?.id;
+      if (userId) rememberIdentity(userId);
       setState({
-        status: "authenticated",
-        me: null,
+        ...INITIAL_STATE,
+        status: requireAdmin ? "forbidden_admin" : "authenticated",
         accessToken,
-        email: session.user?.email ?? null,
-        username: null,
+        email: session?.user?.email ?? null,
         role: "viewer",
-        error: null,
+        error: requireAdmin
+          ? "Admin access verification requires NEXT_PUBLIC_API_BASE_URL."
+          : null,
       });
+      if (requireAdmin) {
+        routerRef.current.replace("/access-denied?reason=admin_required");
+      }
       return;
     }
 
-    const meResult = await fetchAuthMe(accessToken);
-    if (isStale()) {
-      return;
-    }
+    const meResult = isMock ? await mockGetMe() : await fetchAuthMe(accessToken);
+    if (isStale()) return;
 
     if (!meResult.ok || !meResult.data) {
-      if (meResult.status === 401) {
-        await signOutSupabaseSession();
-        if (isStale()) {
-          return;
-        }
+      const { status, errorCode } = meResult;
+      if (errorCode === "password_change_required") {
         setState({
-          status: "unauthenticated",
-          me: null,
-          accessToken: null,
-          email: null,
-          username: null,
-          role: null,
-          error: meResult.error ?? "Session expired.",
+          ...INITIAL_STATE,
+          status: "must_change_password",
+          accessToken,
+          email: session?.user?.email ?? null,
         });
-        routerRef.current.replace("/login");
         return;
       }
-
-      if (meResult.status === 403) {
-        const code = meResult.errorCode;
-        if (code === "password_change_required") {
-          setState({
-            status: "must_change_password",
-            me: null,
-            accessToken,
-            email: session.user?.email ?? null,
-            username: null,
-            role: null,
-            error: null,
-          });
-          return;
-        }
-
-        await signOutSupabaseSession();
-        if (isStale()) {
-          return;
-        }
-        setState({
-          status: "unauthenticated",
-          me: null,
-          accessToken: null,
-          email: null,
-          username: null,
-          role: null,
-          error: meResult.error ?? "Access denied.",
-        });
-        if (code === "account_inactive" || code === "temp_password_expired") {
-          routerRef.current.replace(`/login?reason=${encodeURIComponent(code)}`);
-        } else {
-          routerRef.current.replace("/login");
-        }
+      if (status === 401 || status === 403) {
+        await (isMock ? mockLogout() : signOutSupabaseSession());
+        if (isStale()) return;
+        const reason =
+          errorCode === "account_inactive" ||
+          errorCode === "temp_password_expired"
+            ? errorCode
+            : undefined;
+        goToLogin(meResult.error ?? "Session expired.", reason);
         return;
       }
-
-      setState({
-        status: "unauthenticated",
-        me: null,
-        accessToken: null,
-        email: null,
-        username: null,
-        role: null,
-        error: meResult.error ?? "Unable to verify session.",
-      });
-      routerRef.current.replace("/login");
+      // The session itself may be fine, so keep it and any page already open.
+      setState((prev) =>
+        prev.status === "authenticated"
+          ? prev
+          : {
+              ...INITIAL_STATE,
+              status: "error",
+              error: meResult.error ?? "Unable to verify session.",
+              referenceCode: meResult.referenceCode ?? null,
+            },
+      );
       return;
     }
 
     const me = meResult.data;
     const role = resolveModule1Role(me);
-    const identity = `${me.user_id}`;
-    const prevIdentity = readSessionIdentity();
-    if (prevIdentity !== identity) {
-      if (prevIdentity !== null) {
-        clearControlStateOnAuthChange();
-      }
-      writeSessionIdentity(identity);
+    if (rememberIdentity(me.user_id) && !isMock) {
       void hydrateControlStateFromApi(accessToken);
     }
 
-    if (me.must_change_password === true) {
-      setState({
-        status: "must_change_password",
-        me,
-        accessToken,
-        email: me.email,
-        username: me.username ?? null,
-        role,
-        error: null,
-      });
-      return;
-    }
-
-    if (requireAdmin && !me.is_admin) {
-      setState({
-        status: "forbidden_admin",
-        me,
-        accessToken,
-        email: me.email,
-        username: me.username ?? null,
-        role,
-        error: "Administrator access is required.",
-      });
-      routerRef.current.replace("/access-denied?reason=admin_required");
-      return;
-    }
-
-    if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(role)) {
-      setState({
-        status: "forbidden_role",
-        me,
-        accessToken,
-        email: me.email,
-        username: me.username ?? null,
-        role,
-        error: "Your role does not have access to this page.",
-      });
-      routerRef.current.replace("/access-denied?reason=role_forbidden");
-      return;
-    }
-
-    setState({
+    const verified: RequireSessionState = {
       status: "authenticated",
       me,
       accessToken,
@@ -403,8 +225,43 @@ export function useRequireSession(
       username: me.username ?? null,
       role,
       error: null,
-    });
+      referenceCode: null,
+    };
+
+    if (me.must_change_password === true) {
+      setState({ ...verified, status: "must_change_password" });
+      return;
+    }
+
+    const allowed = allowedKey ? allowedKey.split(",") : [];
+    const isAdminRequired = requireAdmin && role !== "admin";
+    if (isAdminRequired || (allowed.length > 0 && !allowed.includes(role))) {
+      setState({
+        ...verified,
+        status: isAdminRequired ? "forbidden_admin" : "forbidden_role",
+        error: isAdminRequired
+          ? "Administrator access is required."
+          : "Your role does not have access to this page.",
+      });
+      const reference = meResult.referenceCode
+        ? `&ref=${encodeURIComponent(meResult.referenceCode)}`
+        : "";
+      routerRef.current.replace(
+        `/access-denied?reason=${isAdminRequired ? "admin_required" : "role_forbidden"}${reference}`,
+      );
+      return;
+    }
+
+    setState(verified);
   }, [requireAdmin, allowedKey]);
+
+  // Next keeps pages alive after navigating away. If someone else has signed in
+  // since, drop the previous person's page before it is painted again.
+  const shownUserId = state.me?.user_id;
+  useLayoutEffect(() => {
+    if (!shownUserId || shownUserId === readSessionIdentity()) return;
+    queueMicrotask(() => setState(INITIAL_STATE));
+  }, [shownUserId]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -432,16 +289,8 @@ export function useRequireSession(
       }
       if (!session) {
         clearControlStateOnAuthChange();
-        setState({
-          status: "unauthenticated",
-          me: null,
-          accessToken: null,
-          email: null,
-          username: null,
-          role: null,
-          error: null,
-        });
-        routerRef.current.replace("/login");
+        setState({ ...INITIAL_STATE, status: "unauthenticated" });
+        routerRef.current.replace(buildLoginPath());
         return;
       }
       void verifySession();
@@ -461,6 +310,7 @@ export function useRequireSession(
     username: state.username,
     role: state.role,
     error: state.error,
+    referenceCode: state.referenceCode,
     refresh: verifySession,
   };
 }

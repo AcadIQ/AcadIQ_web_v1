@@ -25,10 +25,14 @@ import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import { SkeletonCard } from "@/components/ui/SkeletonCard";
 import {
   createSubmission,
+  getSubmissionVersion,
   listSubmissions,
   SubmissionsApiError,
   updateSubmissionStatus,
 } from "@/lib/api/submissions";
+import { toRequestFailure, type RequestFailure } from "@/lib/api/request";
+import { useAuthErrorHandler } from "@/lib/session/useAuthErrorHandler";
+import { useSessionDraft } from "@/lib/session/useSessionDraft";
 import { getSupabaseAccessToken } from "@/lib/supabase/client";
 import type { SubmissionRecord, SubmissionStatus } from "@/types/institutional";
 
@@ -145,6 +149,38 @@ function triggerCsvDownload(csvContent: string): void {
   URL.revokeObjectURL(url);
 }
 
+/** Shape shared by our error helpers, from anything a submissions call can throw. */
+function describeThrown(err: unknown) {
+  return err instanceof SubmissionsApiError
+    ? {
+        status: err.status,
+        errorCode: err.code,
+        error: err.message,
+        referenceCode: err.referenceCode,
+      }
+    : { error: err instanceof Error ? err.message : undefined };
+}
+
+type SubmissionDraft = {
+  framework: string;
+  elementCode: string;
+  metricLabel: string;
+  value: string;
+  unit: string;
+  reportingPeriod: string;
+  evidenceNote: string;
+};
+
+const EMPTY_SUBMISSION: SubmissionDraft = {
+  framework: "NAAC",
+  elementCode: "",
+  metricLabel: "",
+  value: "",
+  unit: "",
+  reportingPeriod: "2025-26",
+  evidenceNote: "",
+};
+
 export interface SubmissionPermissions {
   canWrite: boolean;
   canVerify: boolean;
@@ -214,16 +250,27 @@ export function DataSubmissionPanel({
       ? controlledFrameworkFilter
       : internalFrameworkFilter;
 
-  const [framework, setFramework] = useState("NAAC");
-  const [elementCode, setElementCode] = useState("");
-  const [metricLabel, setMetricLabel] = useState("");
-  const [value, setValue] = useState("");
-  const [unit, setUnit] = useState("");
-  const [reportingPeriod, setReportingPeriod] = useState("2025-26");
-  const [evidenceNote, setEvidenceNote] = useState("");
+  // Kept per person in this tab, so an ended session does not lose typed work.
+  const { draft, setDraft, clearDraftKey } = useSessionDraft<SubmissionDraft>(
+    permissions.currentUserId,
+    "data_submission",
+    EMPTY_SUBMISSION,
+  );
+  const {
+    framework,
+    elementCode,
+    metricLabel,
+    value,
+    unit,
+    reportingPeriod,
+    evidenceNote,
+  } = draft;
+  const editDraft = (change: Partial<SubmissionDraft>) =>
+    setDraft((prev) => ({ ...prev, ...change }));
+  const handleAuthError = useAuthErrorHandler();
 
   const [submitting, setSubmitting] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<RequestFailure | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [flaggingId, setFlaggingId] = useState<string | null>(null);
@@ -400,9 +447,10 @@ export function DataSubmissionPanel({
       !value.trim() ||
       !reportingPeriod.trim()
     ) {
-      setActionError(
-        "Complete Framework, Element Code, Metric Label, Value, and Reporting Period.",
-      );
+      setActionError({
+        message:
+          "Complete Framework, Element Code, Metric Label, Value, and Reporting Period.",
+      });
       return;
     }
 
@@ -428,11 +476,11 @@ export function DataSubmissionPanel({
         setInternalTotal((prev) => prev + 1);
       }
 
-      setElementCode("");
-      setMetricLabel("");
-      setValue("");
-      setUnit("");
-      setEvidenceNote("");
+      clearDraftKey("elementCode");
+      clearDraftKey("metricLabel");
+      clearDraftKey("value");
+      clearDraftKey("unit");
+      clearDraftKey("evidenceNote");
       setStatusMessage(
         targetStatus === "draft"
           ? `Saved "${created.metric_label}" (${created.element_code}) as draft.`
@@ -443,10 +491,13 @@ export function DataSubmissionPanel({
         await onDataChanged();
       }
     } catch (err) {
+      const failure = describeThrown(err);
+      if (handleAuthError(failure)) return;
       setActionError(
-        err instanceof Error
-          ? err.message
-          : "Unable to record institutional data submission.",
+        toRequestFailure(
+          failure,
+          "Unable to record institutional data submission.",
+        ),
       );
     } finally {
       setSubmitting(false);
@@ -466,7 +517,7 @@ export function DataSubmissionPanel({
       const token = await getSupabaseAccessToken();
       const updated = await updateSubmissionStatus(
         item.id,
-        { status: "verified" },
+        { status: "verified", seen_at: getSubmissionVersion(item) },
         token,
       );
       if (!isControlled) {
@@ -481,17 +532,19 @@ export function DataSubmissionPanel({
         await onDataChanged();
       }
     } catch (err) {
-      if (err instanceof SubmissionsApiError && err.status === 403) {
-        setActionError(
-          `Verification blocked (403): ${err.message}`,
-        );
-      } else {
-        setActionError(
-          err instanceof Error
-            ? err.message
-            : "Unable to verify institutional submission.",
-        );
-      }
+      const failure = describeThrown(err);
+      if (handleAuthError(failure)) return;
+      const shown = toRequestFailure(
+        failure,
+        "Unable to verify institutional submission.",
+      );
+      setActionError(
+        failure.status === 403
+          ? { ...shown, message: `Verification blocked (403): ${shown.message}` }
+          : shown,
+      );
+      // Someone saved a newer value: show it, so it can be checked first.
+      if (failure.errorCode === "value_changed") void handleRefreshClick();
     } finally {
       setUpdatingId(null);
     }
@@ -503,9 +556,10 @@ export function DataSubmissionPanel({
 
     const note = reviewNoteDraft.trim();
     if (!note) {
-      setActionError(
-        "Provide a review note explaining why this submission needs review.",
-      );
+      setActionError({
+        message:
+          "Provide a review note explaining why this submission needs review.",
+      });
       return;
     }
 
@@ -531,10 +585,10 @@ export function DataSubmissionPanel({
         await onDataChanged();
       }
     } catch (err) {
+      const failure = describeThrown(err);
+      if (handleAuthError(failure)) return;
       setActionError(
-        err instanceof Error
-          ? err.message
-          : "Unable to update submission status.",
+        toRequestFailure(failure, "Unable to update submission status."),
       );
     } finally {
       setUpdatingId(null);
@@ -637,7 +691,7 @@ export function DataSubmissionPanel({
 
               {actionError && (
                 <ErrorBanner
-                  message={actionError}
+                  {...actionError}
                   className="py-2.5 text-xs"
                 />
               )}
@@ -666,7 +720,7 @@ export function DataSubmissionPanel({
                   <select
                     id="submission-framework"
                     value={framework}
-                    onChange={(e) => setFramework(e.target.value)}
+                    onChange={(e) => editDraft({ framework: e.target.value })}
                     disabled={submitting}
                     className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                   >
@@ -692,7 +746,7 @@ export function DataSubmissionPanel({
                     disabled={submitting}
                     placeholder="NAAC-2.4.2"
                     value={elementCode}
-                    onChange={(e) => setElementCode(e.target.value)}
+                    onChange={(e) => editDraft({ elementCode: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-mono text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                   />
                 </div>
@@ -712,7 +766,7 @@ export function DataSubmissionPanel({
                   disabled={submitting}
                   placeholder="Full-Time Faculty with Doctoral Degree"
                   value={metricLabel}
-                  onChange={(e) => setMetricLabel(e.target.value)}
+                  onChange={(e) => editDraft({ metricLabel: e.target.value })}
                   className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                 />
               </div>
@@ -732,7 +786,7 @@ export function DataSubmissionPanel({
                     disabled={submitting}
                     placeholder="412"
                     value={value}
-                    onChange={(e) => setValue(e.target.value)}
+                    onChange={(e) => editDraft({ value: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-mono text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                   />
                 </div>
@@ -750,7 +804,7 @@ export function DataSubmissionPanel({
                     disabled={submitting}
                     placeholder="faculty"
                     value={unit}
-                    onChange={(e) => setUnit(e.target.value)}
+                    onChange={(e) => editDraft({ unit: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                   />
                 </div>
@@ -769,7 +823,7 @@ export function DataSubmissionPanel({
                     disabled={submitting}
                     placeholder="2025-26"
                     value={reportingPeriod}
-                    onChange={(e) => setReportingPeriod(e.target.value)}
+                    onChange={(e) => editDraft({ reportingPeriod: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-mono text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                   />
                 </div>
@@ -788,7 +842,7 @@ export function DataSubmissionPanel({
                   disabled={submitting}
                   placeholder="Reference HRMS extract, audited ledger, or signed appointment PDFs"
                   value={evidenceNote}
-                  onChange={(e) => setEvidenceNote(e.target.value)}
+                  onChange={(e) => editDraft({ evidenceNote: e.target.value })}
                   className="mt-1 w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#0F172A] placeholder:text-[#64748B] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                 />
               </div>
@@ -820,7 +874,7 @@ export function DataSubmissionPanel({
         {/* Live Submitted Records List + Filters */}
         <div className="xl:col-span-7 flex flex-col gap-3">
           {!permissions.canWrite && actionError && (
-            <ErrorBanner message={actionError} className="py-2.5 text-xs" />
+            <ErrorBanner {...actionError} className="py-2.5 text-xs" />
           )}
 
           {!permissions.canWrite && statusMessage && (

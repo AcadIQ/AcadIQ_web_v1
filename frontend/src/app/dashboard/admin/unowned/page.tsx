@@ -1,100 +1,79 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
+import { ItemCell } from "@/components/dashboard/UserActivityTables";
 import { Module1AdminNav } from "@/components/dashboard/admin/Module1AdminNav";
 import { AlertMessage } from "@/components/ui/AlertMessage";
 import { DataTable, type DataTableColumn } from "@/components/ui/DataTable";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import {
   assignOwnershipModule1,
   listOwnershipItemsModule1,
   type OwnershipItemRecord,
 } from "@/lib/api/module1";
-import type { AdminUserRecord } from "@/lib/api/users";
-import { useRequireSession } from "@/lib/session/useRequireSession";
+import { toRequestFailure, type RequestFailure } from "@/lib/api/request";
+import { institutionToday } from "@/lib/institutionDate";
+import { getRoleLabel, isAssignableRole } from "@/lib/roles";
+import { useApiResource } from "@/lib/session/useApiResource";
+import { useAuthErrorHandler } from "@/lib/session/useAuthErrorHandler";
 
-export default function UnownedItemsPage() {
-  const session = useRequireSession({ requireAdmin: true });
-  const [items, setItems] = useState<OwnershipItemRecord[]>([]);
-  const [users, setUsers] = useState<AdminUserRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+function UnownedItemsContent() {
+  const loadUnowned = useCallback(
+    () => listOwnershipItemsModule1({ unownedOnly: true }),
+    [],
+  );
+  const matrix = useApiResource(loadUnowned, "Unable to load items with no owner.");
+  const handleAuthError = useAuthErrorHandler();
+  const [actionError, setActionError] = useState<RequestFailure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-
-  const loadData = useCallback(async () => {
-    if (session.status !== "authenticated") return;
-    setLoading(true);
-    setError(null);
-    const res = await listOwnershipItemsModule1();
-    setLoading(false);
-    if (!res.ok || !res.data) {
-      setError(res.error ?? "Unable to load unowned items.");
-      return;
-    }
-    setItems(res.data.items.filter((i) => !i.owner_id));
-    setUsers(res.data.users.filter((u) => u.active));
-  }, [session.status]);
-
-  useEffect(() => {
-    if (session.status !== "authenticated") return;
-    let cancelled = false;
-    void listOwnershipItemsModule1().then((res) => {
-      if (cancelled) return;
-      setLoading(false);
-      if (!res.ok || !res.data) {
-        setError(res.error ?? "Unable to load unowned items.");
-        return;
-      }
-      setItems(res.data.items.filter((i) => !i.owner_id));
-      setUsers(res.data.users.filter((u) => u.active));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [session.status]);
+  const [busyItemId, setBusyItemId] = useState<string | null>(null);
+  const people = (matrix.data?.users ?? []).filter(
+    (u) => u.active && isAssignableRole(u.role),
+  );
 
   const handleQuickAssign = async (
     item: OwnershipItemRecord,
-    ownerId: string
+    ownerId: string,
   ) => {
-    if (!ownerId) return;
-    setError(null);
+    setActionError(null);
     setNotice(null);
-    const today = new Date().toISOString().slice(0, 10);
+    setBusyItemId(item.id);
     const res = await assignOwnershipModule1({
       itemIds: [item.id],
       ownerId,
-      deputyId: null,
-      startDate: today,
+      // Sending no deputy would end the deputy the item already has.
+      deputyId: item.deputy_id === ownerId ? null : item.deputy_id,
+      startDate: institutionToday(),
       endDate: "",
     });
-    if (!res.ok) {
-      setError(res.error ?? "Unable to assign owner.");
-      return;
+    if (handleAuthError(res)) return;
+    if (res.ok) {
+      setNotice(`Assigned owner for "${item.title}".`);
+      await matrix.reload();
+    } else {
+      setActionError(toRequestFailure(res, "Unable to assign owner."));
     }
-    setNotice(`Assigned owner for "${item.title}".`);
-    await loadData();
+    setBusyItemId(null);
   };
 
   const columns: DataTableColumn<OwnershipItemRecord>[] = [
     {
       key: "item",
       header: "Unowned Item",
-      render: (row) => (
-        <div>
-          <div className="font-medium text-[#0F172A]">{row.title}</div>
-          <div className="text-xs text-[#64748B]">
-            {row.code} · {row.framework}
-          </div>
-        </div>
-      ),
+      render: (row) => <ItemCell item={row} />,
     },
     {
       key: "value",
       header: "Current Value",
       render: (row) => (
-        <span className="font-mono text-xs">{row.value_text}</span>
+        <span className="font-mono text-xs">{row.value_text || "—"}</span>
       ),
+    },
+    {
+      key: "deputy",
+      header: "Deputy",
+      render: (row) => row.deputy_name ?? "—",
     },
     {
       key: "assign",
@@ -103,16 +82,17 @@ export default function UnownedItemsPage() {
       render: (row) => (
         <select
           aria-label={`Assign owner for ${row.title}`}
-          defaultValue=""
+          value=""
+          disabled={busyItemId !== null}
           onChange={(e) => void handleQuickAssign(row, e.target.value)}
-          className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
+          className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A] disabled:opacity-50"
         >
           <option value="" disabled>
             Select owner...
           </option>
-          {users.map((u) => (
+          {people.map((u) => (
             <option key={u.id} value={u.id}>
-              {u.full_name} ({u.role})
+              {u.full_name} ({getRoleLabel(u.role)})
             </option>
           ))}
         </select>
@@ -120,6 +100,29 @@ export default function UnownedItemsPage() {
     },
   ];
 
+  return (
+    <div className="space-y-4">
+      {matrix.failure && (
+        <ErrorBanner {...matrix.failure} onRetry={() => void matrix.reload()} />
+      )}
+      {actionError && <AlertMessage tone="error" {...actionError} />}
+      {notice && <AlertMessage tone="success" message={notice} />}
+
+      {(matrix.data || matrix.loading) && (
+        <DataTable
+          caption="Unowned items"
+          columns={columns}
+          rows={matrix.data?.items ?? []}
+          rowKey={(row) => row.id}
+          loading={matrix.loading}
+          emptyMessage="Every item has an owner."
+        />
+      )}
+    </div>
+  );
+}
+
+export default function UnownedItemsPage() {
   return (
     <DashboardShell
       activeModuleId={0}
@@ -129,20 +132,7 @@ export default function UnownedItemsPage() {
       requireAdmin
     >
       <Module1AdminNav active="unowned" />
-
-      <div className="space-y-4">
-        {error && <AlertMessage tone="error" message={error} />}
-        {notice && <AlertMessage tone="success" message={notice} />}
-
-        <DataTable
-          caption="Unowned items"
-          columns={columns}
-          rows={items}
-          rowKey={(row) => row.id}
-          loading={loading}
-          emptyMessage="There are no unowned items in this college."
-        />
-      </div>
+      <UnownedItemsContent />
     </DashboardShell>
   );
 }

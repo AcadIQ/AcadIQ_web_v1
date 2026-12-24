@@ -1,11 +1,17 @@
 "use client";
 
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Eye, Lock, LogIn, LogOut, Menu, SlidersHorizontal, UserCheck } from "lucide-react";
-import { ChangePasswordView } from "@/components/auth/ChangePasswordView";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
+import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import {
   DEFAULT_INSTITUTION_NAME,
   useAcadIQControlState,
@@ -13,15 +19,18 @@ import {
 } from "@/lib/admin/controlStore";
 import { isUsingMockBackend, signOutModule1 } from "@/lib/api/module1";
 import { devSwitchMockUser } from "@/lib/mock/module1MockServer";
+import { DashboardSessionContext } from "@/lib/session/sessionContext";
+import { buildLoginPath } from "@/lib/session/sessionRedirect";
 import {
   useRequireSession,
   type Module1Role,
 } from "@/lib/session/useRequireSession";
+import { clearAllDraftsForUser } from "@/lib/session/useSessionDraft";
 
 export interface DashboardShellProps {
   activeModuleId: number;
   moduleEyebrow: string;
-  title: string;
+  title: string | ((role: Module1Role) => string);
   subtitle: string;
   institutionName?: string;
   briefLabel?: string;
@@ -43,7 +52,7 @@ const DEV_SWITCH_ACCOUNTS: { label: string; email: string }[] = [
 export function DashboardShell({
   activeModuleId,
   moduleEyebrow,
-  title,
+  title: titleProp,
   subtitle,
   institutionName = DEFAULT_INSTITUTION_NAME,
   briefLabel = "Confidential working brief",
@@ -54,6 +63,10 @@ export function DashboardShell({
 }: DashboardShellProps) {
   const router = useRouter();
   const session = useRequireSession({ requireAdmin, allowedRoles });
+  const title =
+    typeof titleProp === "function"
+      ? titleProp(session.role ?? "viewer")
+      : titleProp;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [adminNoticeDismissed, setAdminNoticeDismissed] = useState(false);
   const adminRequiredNotice = useSyncExternalStore(
@@ -109,6 +122,18 @@ export function DashboardShell({
   const authEmail = session.email;
   const activeRole = session.role;
 
+  // The new-password popup lives on the sign-in page.
+  const mustChangePassword = session.status === "must_change_password";
+  useEffect(() => {
+    if (mustChangePassword) router.replace(buildLoginPath());
+  }, [mustChangePassword, router]);
+
+  const handleSignOut = async () => {
+    clearAllDraftsForUser(me?.user_id);
+    await signOutModule1();
+    router.replace("/login");
+  };
+
   if (session.status === "loading") {
     return (
       <div
@@ -121,20 +146,17 @@ export function DashboardShell({
     );
   }
 
-  if (
-    session.status === "must_change_password" &&
-    session.accessToken &&
-    session.email
-  ) {
+  if (session.status === "error") {
     return (
-      <ChangePasswordView
-        accessToken={session.accessToken}
-        email={session.email}
-        username={session.username}
-        onSuccess={() => {
-          void session.refresh();
-        }}
-      />
+      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] px-4">
+        <ErrorBanner
+          title="We could not check your session"
+          message={session.error ?? "Please try again."}
+          referenceCode={session.referenceCode ?? undefined}
+          onRetry={() => void session.refresh()}
+          className="w-full max-w-lg"
+        />
+      </div>
     );
   }
 
@@ -163,6 +185,7 @@ export function DashboardShell({
         activeModuleId={activeModuleId}
         institutionName={effectiveInstitutionName}
         briefLabel={briefLabel}
+        showAdminLink={activeRole === "admin"}
         mobileOpen={mobileOpen}
         onCloseMobile={() => setMobileOpen(false)}
       />
@@ -299,10 +322,7 @@ export function DashboardShell({
 
                 <button
                   type="button"
-                  onClick={async () => {
-                    await signOutModule1();
-                    router.replace("/login");
-                  }}
+                  onClick={() => void handleSignOut()}
                   aria-label="Sign out"
                   className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-[#64748B] hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
                 >
@@ -402,7 +422,9 @@ export function DashboardShell({
               </div>
             </section>
           ) : (
-            children
+            <DashboardSessionContext.Provider value={session}>
+              <Fragment key={me?.user_id}>{children}</Fragment>
+            </DashboardSessionContext.Provider>
           )}
         </main>
 

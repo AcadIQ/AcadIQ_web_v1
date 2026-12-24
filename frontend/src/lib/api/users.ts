@@ -1,4 +1,9 @@
 import { buildAuthHeaders, getApiBaseUrl } from "@/lib/api/overview";
+import {
+  NETWORK_ERROR_MESSAGE,
+  parseErrorDetails,
+  readReferenceCode,
+} from "@/lib/api/request";
 
 export type AppRole = "admin" | "owner" | "reviewer" | "viewer" | "guest";
 
@@ -43,6 +48,14 @@ export interface ListAdminUsersResponse {
   next_cursor?: string;
 }
 
+export type UserStatusFilter = "active" | "disabled" | "pending";
+
+export interface ListUsersFilters {
+  query?: string;
+  role?: AppRole;
+  status?: UserStatusFilter;
+}
+
 export interface UpdateAdminUserInput {
   full_name?: string;
   role?: AppRole;
@@ -63,39 +76,11 @@ export interface UsersApiResult<T> {
   data?: T;
   errorCode?: string;
   error?: string;
+  /** Value of the X-Request-Id response header. */
+  referenceCode?: string;
 }
 
 const ADMIN_USERS_BASE_PATH = "/api/v1/admin/users";
-
-async function parseUsersApiError(
-  response: Response,
-): Promise<{ errorCode?: string; error: string }> {
-  try {
-    const body = (await response.json()) as {
-      error?: unknown;
-      message?: unknown;
-    };
-    const errorCode =
-      typeof body.error === "string" && body.error.trim()
-        ? body.error.trim()
-        : undefined;
-    const message =
-      typeof body.message === "string" && body.message.trim()
-        ? body.message.trim()
-        : undefined;
-    return {
-      errorCode,
-      error:
-        message ??
-        errorCode ??
-        (response.statusText || `HTTP ${response.status}`),
-    };
-  } catch {
-    return {
-      error: response.statusText || `HTTP ${response.status}`,
-    };
-  }
-}
 
 /**
  * Lists tenant users for the Apex Admin console via GET /api/v1/admin/users.
@@ -104,6 +89,7 @@ export async function listAdminUsers(
   accessToken: string,
   limit?: number,
   cursor?: string,
+  filters: ListUsersFilters = {},
 ): Promise<UsersApiResult<ListAdminUsersResponse>> {
   const baseUrl = getApiBaseUrl();
   if (!baseUrl) {
@@ -121,6 +107,16 @@ export async function listAdminUsers(
   if (trimmedCursor) {
     params.set("cursor", trimmedCursor);
   }
+  const searchText = filters.query?.trim();
+  if (searchText) {
+    params.set("q", searchText);
+  }
+  if (filters.role) {
+    params.set("role", filters.role);
+  }
+  if (filters.status) {
+    params.set("status", filters.status);
+  }
   const query = params.toString();
   const endpoint = `${baseUrl}${ADMIN_USERS_BASE_PATH}${query ? `?${query}` : ""}`;
 
@@ -132,12 +128,13 @@ export async function listAdminUsers(
     });
 
     if (!response.ok) {
-      const parsed = await parseUsersApiError(response);
+      const parsed = await parseErrorDetails(response);
       return {
         ok: false,
         status: response.status,
         errorCode: parsed.errorCode,
         error: parsed.error,
+        referenceCode: parsed.referenceCode,
       };
     }
 
@@ -152,10 +149,11 @@ export async function listAdminUsers(
           : {}),
       },
     };
-  } catch (err) {
+  } catch {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : "Network error",
+      errorCode: "network_error",
+      error: NETWORK_ERROR_MESSAGE,
     };
   }
 }
@@ -196,12 +194,13 @@ export async function createAdminUser(
     });
 
     if (!response.ok) {
-      const parsed = await parseUsersApiError(response);
+      const parsed = await parseErrorDetails(response);
       return {
         ok: false,
         status: response.status,
         errorCode: parsed.errorCode,
         error: parsed.error,
+        referenceCode: parsed.referenceCode,
       };
     }
 
@@ -210,11 +209,13 @@ export async function createAdminUser(
       ok: true,
       status: response.status,
       data,
+      referenceCode: readReferenceCode(response),
     };
-  } catch (err) {
+  } catch {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : "Network error",
+      errorCode: "network_error",
+      error: NETWORK_ERROR_MESSAGE,
     };
   }
 }
@@ -258,12 +259,13 @@ export async function updateAdminUser(
     );
 
     if (!response.ok) {
-      const parsed = await parseUsersApiError(response);
+      const parsed = await parseErrorDetails(response);
       return {
         ok: false,
         status: response.status,
         errorCode: parsed.errorCode,
         error: parsed.error,
+        referenceCode: parsed.referenceCode,
       };
     }
 
@@ -272,11 +274,13 @@ export async function updateAdminUser(
       ok: true,
       status: response.status,
       data,
+      referenceCode: readReferenceCode(response),
     };
-  } catch (err) {
+  } catch {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : "Network error",
+      errorCode: "network_error",
+      error: NETWORK_ERROR_MESSAGE,
     };
   }
 }
@@ -308,12 +312,13 @@ export async function resendAdminUserInvite(
     );
 
     if (!response.ok) {
-      const parsed = await parseUsersApiError(response);
+      const parsed = await parseErrorDetails(response);
       return {
         ok: false,
         status: response.status,
         errorCode: parsed.errorCode,
         error: parsed.error,
+        referenceCode: parsed.referenceCode,
       };
     }
 
@@ -322,11 +327,13 @@ export async function resendAdminUserInvite(
       ok: true,
       status: response.status,
       data,
+      referenceCode: readReferenceCode(response),
     };
-  } catch (err) {
+  } catch {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : "Network error",
+      errorCode: "network_error",
+      error: NETWORK_ERROR_MESSAGE,
     };
   }
 }

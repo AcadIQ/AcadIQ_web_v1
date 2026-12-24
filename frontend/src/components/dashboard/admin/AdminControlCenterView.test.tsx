@@ -17,6 +17,10 @@ import {
 import * as supabaseClient from "@/lib/supabase/client";
 import * as authApi from "@/lib/api/auth";
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+}));
+
 vi.mock("next/link", () => ({
   default: ({
     href,

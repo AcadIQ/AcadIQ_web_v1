@@ -26,7 +26,13 @@ import {
 } from "@/lib/api/module1";
 import { getApiBaseUrl } from "@/lib/api/overview";
 import { getMockSession } from "@/lib/mock/module1MockServer";
-import { getRoleHomePath, type Module1Role } from "@/lib/session/useRequireSession";
+import { getDisplayReference } from "@/lib/api/request";
+import {
+  getRoleHomePath,
+  resolvePostLoginPath,
+  type Module1Role,
+} from "@/lib/session/sessionRedirect";
+import { resolveModule1Role } from "@/lib/session/useRequireSession";
 import {
   getSupabaseAccessToken,
   getSupabaseClient,
@@ -65,6 +71,10 @@ const ERROR_MESSAGES: Record<
     "Unable to reach the authentication server. Check your connection and try again.",
 };
 
+function readNextPath(): string | null {
+  return new URLSearchParams(window.location.search).get("next");
+}
+
 function formatLockoutCountdown(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds));
   if (clamped >= 60) {
@@ -85,6 +95,7 @@ export function AuthPortalView() {
 
   const [uiState, setUiState] = useState<LoginUiState>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorReference, setErrorReference] = useState<string | undefined>();
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [countdownSeconds, setCountdownSeconds] = useState<number>(0);
 
@@ -118,8 +129,23 @@ export function AuthPortalView() {
         setErrorMessage(ERROR_MESSAGES.account_inactive);
       } else if (notice === "password_updated") {
         setStatusMessage("Password updated, please sign in");
+      } else if (reason === "session_ended") {
+        setStatusMessage(
+          "Your session ended. Sign in again to carry on. Your unsaved work is kept in this tab.",
+        );
       }
     });
+
+    // Next keeps this page alive after sign-in. Start clean the next time.
+    return () => {
+      setPassword("");
+      setShowPassword(false);
+      setPendingPasswordChange(null);
+      setActiveMe(null);
+      setErrorMessage(null);
+      setStatusMessage(null);
+      setUiState((prev) => (prev === "too_many_attempts" ? prev : "idle"));
+    };
   }, []);
 
   // Live 1-second countdown during too_many_attempts lockout.
@@ -192,6 +218,16 @@ export function AuthPortalView() {
         return;
       }
 
+      if (res.errorCode === "password_change_required") {
+        setPendingPasswordChange({
+          accessToken: token,
+          email: activeEmail,
+          username: null,
+          tempPassword: null,
+        });
+        return;
+      }
+
       if (!res.ok || !res.data) {
         if (
           res.status === 401 ||
@@ -245,6 +281,7 @@ export function AuthPortalView() {
     }
 
     setErrorMessage(null);
+    setErrorReference(undefined);
     setStatusMessage(null);
 
     const trimmedIdentifier = identifier.trim();
@@ -304,6 +341,7 @@ export function AuthPortalView() {
       }
 
       setUiState("network_error");
+      setErrorReference(getDisplayReference(res));
       setErrorMessage(res.error || ERROR_MESSAGES.network_error);
       return;
     }
@@ -338,7 +376,7 @@ export function AuthPortalView() {
       void hydrateControlStateFromApi(loginData.access_token);
     }
     const role = (loginData.user.role as Module1Role) ?? "viewer";
-    router.push(getRoleHomePath(role));
+    router.push(resolvePostLoginPath(role, readNextPath()));
     router.refresh();
   };
 
@@ -352,33 +390,15 @@ export function AuthPortalView() {
     setStatusMessage("Signed out of institutional session.");
   };
 
-  if (pendingPasswordChange) {
-    return (
-      <ChangePasswordView
-        accessToken={pendingPasswordChange.accessToken}
-        email={pendingPasswordChange.email}
-        username={pendingPasswordChange.username}
-        tempPassword={pendingPasswordChange.tempPassword}
-        onFallbackToSignIn={(message) => {
-          setPendingPasswordChange(null);
-          setActiveMe(null);
-          setPassword("");
-          setUiState("idle");
-          setErrorMessage(null);
-          setStatusMessage(message);
-          setTurnstileResetKey((prev) => prev + 1);
-        }}
-        onSignedOut={() => {
-          setPendingPasswordChange(null);
-          setActiveMe(null);
-          setPassword("");
-          setUiState("idle");
-          setErrorMessage(null);
-          setStatusMessage("Signed out of institutional session.");
-        }}
-      />
-    );
-  }
+  const returnToSignIn = (message: string) => {
+    setPendingPasswordChange(null);
+    setActiveMe(null);
+    setPassword("");
+    setUiState("idle");
+    setErrorMessage(null);
+    setStatusMessage(message);
+    setTurnstileResetKey((prev) => prev + 1);
+  };
 
   const isLockedOut = uiState === "too_many_attempts" && countdownSeconds > 0;
   const isSubmitting = uiState === "submitting";
@@ -387,7 +407,11 @@ export function AuthPortalView() {
     : errorMessage;
 
   return (
-    <div className="relative min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] antialiased overflow-x-hidden">
+    <>
+    <div
+      inert={pendingPasswordChange !== null}
+      className="relative min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] antialiased overflow-x-hidden"
+    >
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 overflow-hidden"
@@ -472,7 +496,14 @@ export function AuthPortalView() {
                     className="mt-0.5 h-4 w-4 shrink-0"
                     aria-hidden="true"
                   />
-                  <span>{displayedError}</span>
+                  <span>
+                    {displayedError}
+                    {errorReference && (
+                      <span className="mt-0.5 block font-mono text-[11px] opacity-80">
+                        Reference: {errorReference}
+                      </span>
+                    )}
+                  </span>
                 </div>
               )}
 
@@ -490,7 +521,7 @@ export function AuthPortalView() {
                 </div>
               )}
 
-              {!authLoading && activeEmail ? (
+              {!authLoading && activeEmail && !pendingPasswordChange ? (
                 <div className="space-y-4">
                   <div className="rounded-xl border border-[#E2E8F0] border-l-[3px] border-l-[#154CB3] bg-[#F8FAFC] pl-4 pr-3.5 py-3.5 space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
@@ -516,7 +547,11 @@ export function AuthPortalView() {
 
                   <div className="flex flex-col gap-2.5">
                     <Link
-                      href="/dashboard"
+                      href={
+                        activeMe && !activeMe.is_admin
+                          ? getRoleHomePath(resolveModule1Role(activeMe))
+                          : "/dashboard"
+                      }
                       className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.22)] transition-all hover:bg-[#154CB3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
                     >
                       Continue to Dashboard
@@ -607,27 +642,21 @@ export function AuthPortalView() {
                     </div>
                   </div>
 
-                  <TurnstileWidget
-                    onTokenChange={setTurnstileToken}
-                    resetKey={turnstileResetKey}
-                  />
-
-                  {isUsingMockBackend() && (
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <Link
-                        href="/auth/forgot-password"
-                        className="font-medium text-[#154CB3] hover:text-[#011F7B] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] rounded"
-                      >
-                        Forgot password?
-                      </Link>
-                      <Link
-                        href="/auth/magic-link"
-                        className="font-medium text-[#154CB3] hover:text-[#011F7B] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] rounded"
-                      >
-                        Use one-time link
-                      </Link>
-                    </div>
+                  {!pendingPasswordChange && (
+                    <TurnstileWidget
+                      onTokenChange={setTurnstileToken}
+                      resetKey={turnstileResetKey}
+                    />
                   )}
+
+                  <div className="text-xs">
+                    <Link
+                      href="/auth/forgot-password"
+                      className="font-medium text-[#154CB3] hover:text-[#011F7B] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] rounded"
+                    >
+                      Forgot password?
+                    </Link>
+                  </div>
 
                   <button
                     type="submit"
@@ -651,6 +680,23 @@ export function AuthPortalView() {
         </div>
       </main>
     </div>
+    {pendingPasswordChange && (
+      <ChangePasswordView
+        accessToken={pendingPasswordChange.accessToken}
+        email={pendingPasswordChange.email}
+        username={pendingPasswordChange.username}
+        tempPassword={pendingPasswordChange.tempPassword}
+        onSuccess={(role) => {
+          router.push(resolvePostLoginPath(role, readNextPath()));
+          router.refresh();
+        }}
+        onFallbackToSignIn={returnToSignIn}
+        onSignedOut={() =>
+          returnToSignIn("Signed out of institutional session.")
+        }
+      />
+    )}
+    </>
   );
 }
 

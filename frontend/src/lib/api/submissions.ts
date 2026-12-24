@@ -1,4 +1,5 @@
 import { buildAuthHeaders, getApiBaseUrl } from "@/lib/api/overview";
+import { readReferenceCode } from "@/lib/api/request";
 import type { SubmissionRecord, SubmissionStatus } from "@/types/institutional";
 
 export type { SubmissionRecord, SubmissionStatus };
@@ -8,12 +9,18 @@ const SUBMISSIONS_ENDPOINT_PATH = "/api/v1/submissions";
 export class SubmissionsApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** Support code from the X-Request-Id response header. */
+  readonly referenceCode?: string;
 
-  constructor(message: string, options: { status: number; code: string }) {
+  constructor(
+    message: string,
+    options: { status: number; code: string; referenceCode?: string },
+  ) {
     super(message);
     this.name = "SubmissionsApiError";
     this.status = options.status;
     this.code = options.code;
+    this.referenceCode = options.referenceCode;
   }
 }
 
@@ -51,6 +58,16 @@ export interface CreateSubmissionInput {
 export interface UpdateSubmissionStatusInput {
   status: "verified" | "needs_review" | "rejected" | "submitted";
   review_note?: string;
+  /** Required to verify: the record's version, from `getSubmissionVersion`. */
+  seen_at?: string;
+}
+
+/**
+ * The timestamp that names the version on screen, exactly as received. Never
+ * pass it through Date: that drops microseconds and the server would refuse it.
+ */
+export function getSubmissionVersion(record: SubmissionRecord): string {
+  return record.updated_at || record.created_at;
 }
 
 function normalizeStatus(raw: unknown): SubmissionStatus {
@@ -170,7 +187,7 @@ function mapSubmissionRecord(raw: unknown): SubmissionRecord | null {
 
 async function parseSubmissionError(
   response: Response,
-): Promise<{ code: string; message: string }> {
+): Promise<{ code: string; message: string; referenceCode?: string }> {
   let code = `http_${response.status}`;
   let message = response.statusText || `HTTP ${response.status}`;
 
@@ -191,7 +208,7 @@ async function parseSubmissionError(
     // Ignore malformed JSON error payloads.
   }
 
-  return { code, message };
+  return { code, message, referenceCode: readReferenceCode(response) };
 }
 
 function isAbortError(err: unknown): boolean {
@@ -267,6 +284,7 @@ export async function listSubmissions(
       throw new SubmissionsApiError(details.message, {
         status: response.status,
         code: details.code,
+        referenceCode: details.referenceCode,
       });
     }
 
@@ -365,6 +383,7 @@ export async function createSubmission(
       throw new SubmissionsApiError(details.message, {
         status: response.status,
         code: details.code,
+        referenceCode: details.referenceCode,
       });
     }
 
@@ -421,11 +440,15 @@ export async function updateSubmissionStatus(
   const body: {
     status: UpdateSubmissionStatusInput["status"];
     review_note?: string;
+    seen_at?: string;
   } = {
     status: input.status,
   };
   if (input.review_note !== undefined) {
     body.review_note = input.review_note.trim();
+  }
+  if (input.seen_at !== undefined) {
+    body.seen_at = input.seen_at;
   }
 
   try {
@@ -445,6 +468,7 @@ export async function updateSubmissionStatus(
       throw new SubmissionsApiError(details.message, {
         status: response.status,
         code: details.code,
+        referenceCode: details.referenceCode,
       });
     }
 

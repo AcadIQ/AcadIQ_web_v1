@@ -19,7 +19,12 @@ import {
   signInModule1,
   signOutModule1,
 } from "@/lib/api/module1";
-import { getRoleHomePath, type Module1Role } from "@/lib/session/useRequireSession";
+import { useFocusTrap } from "@/components/ui/useFocusTrap";
+import { formatPasswordReason, isPasswordTooLong } from "@/lib/passwordReasons";
+import {
+  getRoleHomePath,
+  type Module1Role,
+} from "@/lib/session/sessionRedirect";
 import { getSupabaseClient } from "@/lib/supabase/client";
 
 export interface ChangePasswordViewProps {
@@ -27,7 +32,8 @@ export interface ChangePasswordViewProps {
   email: string;
   username?: string | null;
   tempPassword?: string | null;
-  onSuccess?: () => void;
+  /** Called once the person is signed in again with the new password. */
+  onSuccess?: (role: Module1Role) => void;
   onFallbackToSignIn?: (message: string) => void;
   onSignedOut?: () => void;
 }
@@ -50,23 +56,6 @@ const COMMON_PASSWORDS = new Set([
   "christ123456",
   "university12",
 ]);
-
-const REASON_LABELS: Record<string, string> = {
-  min_length_12: "Password must be at least 12 characters long.",
-  max_length_128: "Password must be 128 characters or fewer.",
-  invalid_control_chars: "Password cannot contain control characters.",
-  contains_email_local_part:
-    "Password must not contain your email address or local part.",
-  contains_username: "Password must not contain your username.",
-  common_password:
-    "Password is too common. Choose a less predictable passphrase.",
-  must_differ_from_current:
-    "New password must differ from your temporary password.",
-};
-
-function formatReason(code: string): string {
-  return REASON_LABELS[code] ?? code;
-}
 
 function hasControlChars(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -95,7 +84,7 @@ function evaluatePasswordPolicy(
 ): PolicyChecklist {
   const minLengthAndValidChars =
     newPassword.length >= 12 &&
-    newPassword.length <= 128 &&
+    !isPasswordTooLong(newPassword) &&
     !hasControlChars(newPassword);
 
   const normalized = newPassword.trim().toLowerCase();
@@ -191,6 +180,10 @@ function evaluateStrength(
   };
 }
 
+/**
+ * Popup that makes someone with a temporary password choose their own. It
+ * cannot be dismissed: the only other way out is to sign out.
+ */
 export function ChangePasswordView({
   accessToken,
   email,
@@ -213,6 +206,13 @@ export function ChangePasswordView({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const alertRef = useRef<HTMLDivElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const newPasswordRef = useRef<HTMLInputElement | null>(null);
+  useFocusTrap(dialogRef, true);
+
+  useEffect(() => {
+    newPasswordRef.current?.focus();
+  }, []);
 
   const checklist = useMemo(
     () =>
@@ -326,10 +326,10 @@ export function ChangePasswordView({
         }
         setNewPassword("");
         setConfirmPassword("");
+        const role = (relogin.data.user.role as Module1Role) ?? "viewer";
         if (onSuccess) {
-          onSuccess();
+          onSuccess(role);
         } else {
-          const role = (relogin.data.user.role as Module1Role) ?? "viewer";
           router.push(getRoleHomePath(role));
           router.refresh();
         }
@@ -358,49 +358,21 @@ export function ChangePasswordView({
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] antialiased overflow-x-hidden">
+    <div className="fixed inset-0 z-50 overflow-y-auto">
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden"
-      >
-        <div className="absolute -top-32 left-1/2 h-[420px] w-[680px] -translate-x-1/2 rounded-full bg-[#154CB3]/[0.05] blur-3xl" />
-        <div className="absolute bottom-0 right-1/4 h-[320px] w-[420px] rounded-full bg-[#FFBA09]/[0.06] blur-3xl" />
-      </div>
-
-      {/* Minimal Header: Brand + Sign Out Only */}
-      <header className="sticky top-0 z-20 bg-[#011F7B]/95 backdrop-blur-md text-white border-b border-white/15 px-4 sm:px-6 py-3.5">
-        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <span
-              aria-hidden="true"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FFBA09] text-sm font-bold tracking-tight text-[#011F7B] shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.85)]"
-            >
-              II
-            </span>
-            <span className="flex flex-col">
-              <span className="text-sm font-bold tracking-tight text-white leading-tight">
-                AcadIQ
-              </span>
-              <span className="text-[11px] font-mono font-semibold uppercase tracking-[0.08em] text-[#FFBA09]">
-                Institutional Intelligence
-              </span>
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
-          >
-            <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-            Sign out
-          </button>
-        </div>
-      </header>
-
-      <main className="relative z-10 flex-1 flex items-center justify-center px-4 sm:px-6 py-12">
-        <div className="w-full max-w-lg">
-          <div className="rounded-2xl bg-white/90 backdrop-blur-md border border-[#E2E8F0] shadow-[0_8px_28px_rgba(1,31,123,0.06)] overflow-hidden">
+        className="fixed inset-0 bg-[#011F7B]/25 backdrop-blur-sm"
+      />
+      <div className="relative flex min-h-full items-center justify-center p-4 sm:p-6">
+        <div
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="change-password-title"
+          aria-describedby="change-password-desc"
+          className="w-full max-w-lg text-[#0F172A] antialiased"
+        >
+          <div className="rounded-2xl bg-white border border-[#E2E8F0] shadow-[0_18px_48px_rgba(1,31,123,0.16)] overflow-hidden">
             <div
               className="h-[3px] w-full bg-gradient-to-r from-[#011F7B] via-[#154CB3] to-[#FFBA09]"
               aria-hidden="true"
@@ -415,10 +387,16 @@ export function ChangePasswordView({
                   <KeyRound className="h-4 w-4" />
                 </span>
                 <div>
-                  <h1 className="text-lg font-bold tracking-tight text-[#0F172A]">
+                  <h2
+                    id="change-password-title"
+                    className="text-lg font-bold tracking-tight text-[#0F172A]"
+                  >
                     Set your new password
-                  </h1>
-                  <p className="text-xs text-[#64748B] mt-1">
+                  </h2>
+                  <p
+                    id="change-password-desc"
+                    className="text-xs text-[#64748B] mt-1"
+                  >
                     Signed in as{" "}
                     <span className="font-semibold text-[#0F172A]">{email}</span>
                     . Replace your temporary password to continue to AcadIQ.
@@ -447,7 +425,7 @@ export function ChangePasswordView({
                     <ul className="list-disc pl-6 space-y-0.5 font-medium">
                       {reasons.map((code) => (
                         <li key={code} data-reason={code}>
-                          {formatReason(code)}
+                          {formatPasswordReason(code)}
                         </li>
                       ))}
                     </ul>
@@ -483,6 +461,7 @@ export function ChangePasswordView({
                   </label>
                   <div className="relative mt-1.5">
                     <input
+                      ref={newPasswordRef}
                       id="new-password"
                       type={showNewPassword ? "text" : "password"}
                       autoComplete="new-password"
@@ -590,7 +569,7 @@ export function ChangePasswordView({
                   <ul className="space-y-1.5 text-xs">
                     <ChecklistRow
                       passed={checklist.minLengthAndValidChars}
-                      label="At least 12 characters (up to 128, no control characters)"
+                      label="At least 12 characters (up to 72, no control characters)"
                     />
                     <ChecklistRow
                       passed={checklist.notCommonPassword}
@@ -623,11 +602,20 @@ export function ChangePasswordView({
                 >
                   {submitting ? "Updating password..." : "Update password"}
                 </button>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  disabled={submitting}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-semibold text-[#64748B] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  Sign out
+                </button>
               </form>
             </div>
           </div>
         </div>
-      </main>
+      </div>
     </div>
   );
 }

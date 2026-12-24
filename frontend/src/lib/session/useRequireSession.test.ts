@@ -262,4 +262,43 @@ describe("useRequireSession", () => {
       "new-user-jwt",
     );
   });
+
+  it("keeps the person signed in and offers a retry when the server fails", async () => {
+    mockGetSupabaseSession.mockResolvedValue({
+      access_token: "jwt",
+      user: { id: "u-1", email: "a@example.edu" },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ error: "internal", message: "Try later." }), {
+        status: 500,
+        headers: { "X-Request-Id": "req-9" },
+      }),
+    );
+    const { result } = renderHook(() => useRequireSession());
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current.referenceCode).toBe("req-9");
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockSignOutSupabaseSession).not.toHaveBeenCalled();
+  });
+
+  it("remembers the page when sending someone to sign in", async () => {
+    window.history.replaceState(null, "", "/profile");
+    mockGetSupabaseSession.mockResolvedValueOnce(null);
+    renderHook(() => useRequireSession());
+    await waitFor(() =>
+      expect(mockReplace).toHaveBeenCalledWith("/login?next=%2Fprofile"),
+    );
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("does not check the session again when allowedRoles is a new array each render", async () => {
+    mockGetSupabaseSession.mockResolvedValue(null);
+    const { rerender } = renderHook(() =>
+      useRequireSession({ allowedRoles: ["admin", "owner"] }),
+    );
+    await waitFor(() => expect(mockReplace).toHaveBeenCalled());
+    rerender();
+    rerender();
+    expect(mockGetSupabaseSession).toHaveBeenCalledTimes(1);
+  });
 });

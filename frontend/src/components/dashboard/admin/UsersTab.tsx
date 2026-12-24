@@ -1,6 +1,15 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -21,6 +30,7 @@ import {
   UserX,
   X,
 } from "lucide-react";
+import { Module1AdminNav } from "@/components/dashboard/admin/Module1AdminNav";
 import { Card } from "@/components/ui/Card";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { PLATFORMS_MODULES } from "@/data/modulesRegistry";
@@ -43,28 +53,41 @@ import {
   type AdminUserRecord,
   type AppRole,
   type InviteStatus,
+  type ListUsersFilters,
+  type UserStatusFilter,
 } from "@/lib/api/users";
-import { getMockSession } from "@/lib/mock/module1MockServer";
-import { getSupabaseAccessToken } from "@/lib/supabase/client";
-
-async function getActiveAccessToken(): Promise<string | null> {
-  if (isUsingMockBackend()) {
-    return getMockSession()?.token ?? null;
-  }
-  return getSupabaseAccessToken();
-}
+import { getDisplayReference } from "@/lib/api/request";
+import {
+  ALL_ROLE_OPTIONS,
+  ASSIGNABLE_ROLE_OPTIONS,
+  DEFAULT_ASSIGNABLE_ROLE,
+  getRoleLabel,
+  isAssignableRole,
+} from "@/lib/roles";
+import { DashboardSessionContext } from "@/lib/session/sessionContext";
+import { useAuthErrorHandler } from "@/lib/session/useAuthErrorHandler";
 
 export interface UsersTabProps {
   currentUserId?: string;
 }
 
-const ROLE_OPTIONS: { value: AppRole; label: string }[] = [
-  { value: "admin", label: "Admin" },
-  { value: "owner", label: "Owner" },
-  { value: "reviewer", label: "Reviewer" },
-  { value: "viewer", label: "Viewer" },
-  { value: "guest", label: "Guest" },
-];
+/** Admin and Owner, plus the older role a user still has, which cannot be picked again. */
+function RoleSelectOptions({ current }: { current?: AppRole }) {
+  return (
+    <>
+      {current && !isAssignableRole(current) && (
+        <option value={current} disabled>
+          {getRoleLabel(current)}
+        </option>
+      )}
+      {ASSIGNABLE_ROLE_OPTIONS.map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {opt.label}
+        </option>
+      ))}
+    </>
+  );
+}
 
 const INVITE_STATUS_STYLE: Record<
   InviteStatus,
@@ -95,6 +118,8 @@ const INVITE_STATUS_STYLE: Record<
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_PATTERN = /^[a-z0-9_.-]{3,32}$/;
 const DEFAULT_PAGE_LIMIT = 50;
+const FILTER_DELAY_MS = 300;
+const MAX_BULK_USERS = 100;
 
 interface InviteFormErrors {
   fullName?: string;
@@ -124,16 +149,20 @@ function formatDateLabel(value: string | null, emptyLabel: string): string {
 }
 
 function formatUsersApiError(
-  result: { status?: number; errorCode?: string; error?: string },
+  result: {
+    status?: number;
+    errorCode?: string;
+    error?: string;
+    referenceCode?: string;
+  },
   fallback: string,
 ): string {
-  if (result.status === 409 || result.errorCode === "conflict") {
-    if (result.error && result.error !== "conflict") {
-      return result.error;
-    }
-    return "Cannot complete change: at least one active admin must remain in the tenant.";
-  }
-  return result.error || fallback;
+  const isBareConflict = result.status === 409 && result.error === "conflict";
+  const message = isBareConflict
+    ? "Cannot complete change: at least one active admin must remain in the tenant."
+    : result.error || fallback;
+  const reference = getDisplayReference(result);
+  return reference ? `${message} Reference: ${reference}` : message;
 }
 
 function mergeUniqueUsers(
@@ -158,6 +187,9 @@ function mergeUniqueUsers(
 export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps) {
   const apiBaseUrl = getApiBaseUrl();
   const hasDirectoryBackend = Boolean(apiBaseUrl) || isUsingMockBackend();
+  const session = useContext(DashboardSessionContext);
+  const selfId = currentUserId ?? session?.me?.user_id;
+  const handleAuthError = useAuthErrorHandler();
 
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
@@ -171,10 +203,17 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
 
   const [busyUserIds, setBusyUserIds] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState("");
-  const [roleFilter, setRoleFilter] = useState<string>("all");
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
+  const [roleFilter, setRoleFilter] = useState<AppRole | "all">("all");
+  const [statusFilter, setStatusFilter] = useState<
+    UserStatusFilter | "all"
+  >("all");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [bulkRole, setBulkRole] = useState<AppRole>("viewer");
+  const [bulkRole, setBulkRole] = useState<AppRole>(DEFAULT_ASSIGNABLE_ROLE);
+  const [pendingBulk, setPendingBulk] = useState<{
+    patch: { active?: boolean; role?: AppRole };
+    question: string;
+  } | null>(null);
+  const [isBulkSaving, setIsBulkSaving] = useState(false);
   const [pendingRoleChange, setPendingRoleChange] = useState<{
     user: AdminUserRecord;
     nextRole: AppRole;
@@ -185,10 +224,8 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
-  const [role, setRole] = useState<AppRole>("viewer");
-  const [previousNonAdminRole, setPreviousNonAdminRole] =
-    useState<AppRole>("viewer");
-  const [makeAdmin, setMakeAdmin] = useState(false);
+  const [role, setRole] = useState<AppRole>(DEFAULT_ASSIGNABLE_ROLE);
+  const makeAdmin = role === "admin";
   const [inviteErrors, setInviteErrors] = useState<InviteFormErrors>({});
   const [isInviting, setIsInviting] = useState(false);
 
@@ -209,114 +246,95 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     });
   }, []);
 
-  useEffect(() => {
-    if (!hasDirectoryBackend) {
-      return;
-    }
-
-    let cancelled = false;
-    void (async () => {
-      const token = await getActiveAccessToken();
-      if (cancelled) {
-        return;
-      }
-      if (!token) {
-        setLoadError(
-          "Sign in with an active Apex Admin session to manage tenant users.",
-        );
-        setIsLoading(false);
-        return;
-      }
-
-      const result = await listUsersModule1(DEFAULT_PAGE_LIMIT);
-      if (cancelled) {
-        return;
-      }
-
-      if (!result.ok || !result.data) {
-        setLoadError(
-          formatUsersApiError(result, "Unable to load tenant user directory."),
-        );
-        setIsLoading(false);
-        return;
-      }
-
-      setUsers(result.data.items);
-      setNextCursor(result.data.next_cursor);
-      setLoadError(null);
-      setIsLoading(false);
-    })();
-
-    return () => {
-      cancelled = true;
+  const trimmedQuery = searchQuery.trim();
+  const filters = useMemo<ListUsersFilters | undefined>(() => {
+    const next: ListUsersFilters = {
+      ...(trimmedQuery ? { query: trimmedQuery } : {}),
+      ...(roleFilter !== "all" ? { role: roleFilter } : {}),
+      ...(statusFilter !== "all" ? { status: statusFilter } : {}),
     };
-  }, [hasDirectoryBackend]);
+    return Object.keys(next).length > 0 ? next : undefined;
+  }, [trimmedQuery, roleFilter, statusFilter]);
 
-  const handleRefresh = useCallback(async () => {
-    if (!hasDirectoryBackend) {
-      return;
-    }
+  /** Goes up with every new list request, so replies to older ones are ignored. */
+  const listRunRef = useRef(0);
+  const hasRequestedRef = useRef(false);
+
+  const loadUsers = useCallback(async () => {
+    const run = ++listRunRef.current;
     setIsLoading(true);
     setLoadError(null);
 
-    const token = await getActiveAccessToken();
-    if (!token) {
-      setLoadError(
-        "Sign in with an active Apex Admin session to manage tenant users.",
-      );
-      setIsLoading(false);
+    const result = await listUsersModule1(
+      DEFAULT_PAGE_LIMIT,
+      undefined,
+      filters,
+    );
+    if (run !== listRunRef.current || handleAuthError(result)) {
       return;
     }
-
-    const result = await listUsersModule1(DEFAULT_PAGE_LIMIT);
+    setIsLoading(false);
     if (!result.ok || !result.data) {
       setLoadError(
         formatUsersApiError(result, "Unable to load tenant user directory."),
       );
-      setIsLoading(false);
       return;
     }
-
     setUsers(result.data.items);
     setNextCursor(result.data.next_cursor);
-    setIsLoading(false);
-  }, [hasDirectoryBackend]);
+  }, [filters, handleAuthError]);
+
+  useEffect(() => {
+    if (!hasDirectoryBackend) {
+      return;
+    }
+    // Load at once when the page opens, then wait for typing to pause.
+    const timer = window.setTimeout(
+      () => {
+        hasRequestedRef.current = true;
+        void loadUsers();
+      },
+      hasRequestedRef.current ? FILTER_DELAY_MS : 0,
+    );
+    return () => {
+      window.clearTimeout(timer);
+      listRunRef.current += 1;
+    };
+  }, [hasDirectoryBackend, loadUsers]);
 
   const handleLoadMore = useCallback(async () => {
     if (!nextCursor || isLoadingMore) {
       return;
     }
+    const run = listRunRef.current;
     setIsLoadingMore(true);
     setActionError(null);
 
-    const token = await getActiveAccessToken();
-    if (!token) {
-      setActionError("Missing session token. Please sign in again.");
-      setIsLoadingMore(false);
+    const result = await listUsersModule1(
+      DEFAULT_PAGE_LIMIT,
+      nextCursor,
+      filters,
+    );
+    setIsLoadingMore(false);
+    if (run !== listRunRef.current || handleAuthError(result)) {
       return;
     }
-
-    const result = await listUsersModule1(DEFAULT_PAGE_LIMIT, nextCursor);
     if (!result.ok || !result.data) {
       setActionError(
         formatUsersApiError(result, "Failed to load additional users."),
       );
-      setIsLoadingMore(false);
       return;
     }
 
     setUsers((prev) => mergeUniqueUsers(prev, result.data?.items ?? []));
     setNextCursor(result.data.next_cursor);
-    setIsLoadingMore(false);
-  }, [nextCursor, isLoadingMore]);
+  }, [nextCursor, isLoadingMore, filters, handleAuthError]);
 
   const resetInviteForm = useCallback(() => {
     setFullName("");
     setEmail("");
     setUsername("");
-    setRole("viewer");
-    setPreviousNonAdminRole("viewer");
-    setMakeAdmin(false);
+    setRole(DEFAULT_ASSIGNABLE_ROLE);
     setInviteErrors({});
   }, []);
 
@@ -367,30 +385,6 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     closeInviteDialog,
   ]);
 
-  const handleRoleSelectInModal = (nextRole: AppRole) => {
-    setRole(nextRole);
-    if (nextRole === "admin") {
-      setMakeAdmin(true);
-    } else {
-      setPreviousNonAdminRole(nextRole);
-      setMakeAdmin(false);
-    }
-  };
-
-  const handleMakeAdminToggle = (checked: boolean) => {
-    setMakeAdmin(checked);
-    if (checked) {
-      if (role !== "admin") {
-        setPreviousNonAdminRole(role);
-      }
-      setRole("admin");
-    } else {
-      setRole(
-        previousNonAdminRole === "admin" ? "viewer" : previousNonAdminRole,
-      );
-    }
-  };
-
   const validateInviteForm = (): InviteFormErrors => {
     const errors: InviteFormErrors = {};
     const trimmedName = fullName.trim();
@@ -422,23 +416,15 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     setInviteErrors({});
     setActionError(null);
 
-    const token = await getActiveAccessToken();
-    if (!token) {
-      setInviteErrors({
-        form: "Missing session token. Please sign in again.",
-      });
-      setIsInviting(false);
-      return;
-    }
 
-    const effectiveRole: AppRole = makeAdmin ? "admin" : role;
     const result = await createUserModule1({
       full_name: fullName.trim(),
       email: email.trim(),
       ...(username.trim() ? { username: username.trim() } : {}),
-      role: effectiveRole,
-      is_admin: effectiveRole === "admin",
+      role,
+      is_admin: makeAdmin,
     });
+    if (handleAuthError(result)) return;
 
     if (!result.ok || !result.data) {
       setInviteErrors({
@@ -479,14 +465,9 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       setActionError(null);
       setUserBusy(targetUser.id, true);
 
-      const token = await getActiveAccessToken();
-      if (!token) {
-        setActionError("Missing session token. Please sign in again.");
-        setUserBusy(targetUser.id, false);
-        return;
-      }
 
       const result = await resendInviteModule1(targetUser.id);
+      if (handleAuthError(result)) return;
       if (!result.ok || !result.data) {
         setActionError(
           formatUsersApiError(result, "Unable to resend user invitation."),
@@ -525,7 +506,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
 
       setUserBusy(targetUser.id, false);
     },
-    [setUserBusy],
+    [setUserBusy, handleAuthError],
   );
 
   const executeRoleChange = useCallback(
@@ -537,16 +518,11 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       setStatusMessage(null);
       setUserBusy(targetUser.id, true);
 
-      const token = await getActiveAccessToken();
-      if (!token) {
-        setActionError("Missing session token. Please sign in again.");
-        setUserBusy(targetUser.id, false);
-        return;
-      }
 
       const result = await updateUserModule1(targetUser.id, {
         role: nextRole,
       });
+      if (handleAuthError(result)) return;
       if (!result.ok || !result.data) {
         setActionError(
           formatUsersApiError(result, "Unable to update user role."),
@@ -560,11 +536,11 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
         prev.map((row) => (row.id === targetUser.id ? updatedUser : row)),
       );
       setStatusMessage(
-        `Updated role for ${updatedUser.full_name} to ${updatedUser.role}.`,
+        `Updated role for ${updatedUser.full_name} to ${getRoleLabel(updatedUser.role)}.`,
       );
       setUserBusy(targetUser.id, false);
     },
-    [setUserBusy],
+    [setUserBusy, handleAuthError],
   );
 
   const handleRoleChange = useCallback(
@@ -575,39 +551,28 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     [],
   );
 
-  const handleBulkAction = async (patch: { active?: boolean; role?: AppRole }) => {
-    if (selectedIds.length === 0) return;
+  const selectableUsers = users
+    .filter((u) => u.id !== selfId)
+    .slice(0, MAX_BULK_USERS);
+  const isSelectionTooBig = selectedIds.length > MAX_BULK_USERS;
+
+  const handleConfirmBulk = async () => {
+    if (!pendingBulk) return;
     setActionError(null);
     setStatusMessage(null);
-    const token = await getActiveAccessToken();
-    if (!token) {
-      setActionError("Missing session token. Please sign in again.");
-      return;
-    }
-    const res = await bulkUpdateUsersModule1(selectedIds, patch);
+    setIsBulkSaving(true);
+    const res = await bulkUpdateUsersModule1(selectedIds, pendingBulk.patch);
+    if (handleAuthError(res)) return;
+    setIsBulkSaving(false);
+    setPendingBulk(null);
     if (!res.ok || !res.data) {
-      setActionError(res.error ?? "Bulk user update failed.");
+      setActionError(formatUsersApiError(res, "Bulk user update failed."));
       return;
     }
     setSelectedIds([]);
     setStatusMessage(`Updated ${res.data.updatedCount} user(s).`);
-    await handleRefresh();
+    await loadUsers();
   };
-
-  const filteredUsers = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return users.filter((u) => {
-      if (roleFilter !== "all" && u.role !== roleFilter) return false;
-      if (statusFilter === "active" && !u.active) return false;
-      if (statusFilter === "inactive" && u.active) return false;
-      if (!q) return true;
-      return (
-        u.full_name.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        (u.username ?? "").toLowerCase().includes(q)
-      );
-    });
-  }, [users, searchQuery, roleFilter, statusFilter]);
 
   const handleConfirmToggleActive = async () => {
     if (!confirmTarget) {
@@ -621,18 +586,11 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     setStatusMessage(null);
     setUserBusy(targetUser.id, true);
 
-    const token = await getActiveAccessToken();
-    if (!token) {
-      setActionError("Missing session token. Please sign in again.");
-      setIsConfirmingToggle(false);
-      setUserBusy(targetUser.id, false);
-      setConfirmTarget(null);
-      return;
-    }
 
     const result = await updateUserModule1(targetUser.id, {
       active: nextActive,
     });
+    if (handleAuthError(result)) return;
 
     if (!result.ok || !result.data) {
       setActionError(
@@ -665,48 +623,14 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
 
   return (
     <div className="space-y-4">
-      <nav
-        aria-label="Identity and ownership administration"
-        className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8F0] bg-white p-2"
-      >
-        <Link
-          href="/dashboard/admin"
-          className="rounded-lg bg-[#011F7B] px-3 py-1.5 text-xs font-semibold text-white"
-        >
-          Users &amp; Invites
-        </Link>
-        <Link
-          href="/dashboard/admin/ownership"
-          className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
-        >
-          Ownership Matrix
-        </Link>
-        <Link
-          href="/dashboard/admin/handover"
-          className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
-        >
-          Hand-Over
-        </Link>
-        <Link
-          href="/dashboard/admin/unowned"
-          className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
-        >
-          Unowned Items
-        </Link>
-        <Link
-          href="/dashboard/admin/guests"
-          className="rounded-lg px-3 py-1.5 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
-        >
-          Guest Access
-        </Link>
-      </nav>
+      <Module1AdminNav active="users" />
 
       <ConfirmDialog
         open={Boolean(pendingRoleChange)}
         title="Confirm role change"
         description={
           pendingRoleChange
-            ? `Change ${pendingRoleChange.user.full_name}'s role from ${pendingRoleChange.user.role} to ${pendingRoleChange.nextRole}?`
+            ? `Change ${pendingRoleChange.user.full_name}'s role from ${getRoleLabel(pendingRoleChange.user.role)} to ${getRoleLabel(pendingRoleChange.nextRole)}?`
             : ""
         }
         confirmLabel="Confirm role change"
@@ -718,6 +642,16 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
             void executeRoleChange(user, nextRole);
           }
         }}
+      />
+      <ConfirmDialog
+        open={pendingBulk !== null}
+        title="Change selected users?"
+        description={pendingBulk?.question ?? ""}
+        confirmLabel="Apply change"
+        tone={pendingBulk?.patch.active === false ? "danger" : "primary"}
+        busy={isBulkSaving}
+        onCancel={() => setPendingBulk(null)}
+        onConfirm={() => void handleConfirmBulk()}
       />
       {statusMessage && (
         <div
@@ -812,7 +746,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => void handleRefresh()}
+              onClick={() => void loadUsers()}
               disabled={isLoading}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-xs font-semibold text-[#0F172A] transition-colors hover:border-[#154CB3]/40 hover:text-[#011F7B] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
             >
@@ -837,7 +771,116 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
           </div>
         </div>
 
-        {isLoading ? (
+          <div className="px-5 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC]/60 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
+                <input
+                  type="search"
+                  aria-label="Search users"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSelectedIds([]);
+                  }}
+                  placeholder="Search name, email, username..."
+                  className="rounded-lg border border-[#E2E8F0] bg-white pl-8 pr-3 py-1.5 text-xs text-[#0F172A] focus:border-[#154CB3] focus:outline-none"
+                />
+              </div>
+              <select
+                aria-label="Filter by role"
+                value={roleFilter}
+                onChange={(e) => {
+                  setRoleFilter(e.target.value as AppRole | "all");
+                  setSelectedIds([]);
+                }}
+                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
+              >
+                <option value="all">All roles</option>
+                {ALL_ROLE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Filter by status"
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as UserStatusFilter | "all");
+                  setSelectedIds([]);
+                }}
+                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
+              >
+                <option value="all">All statuses</option>
+                <option value="active">Active only</option>
+                <option value="disabled">Disabled only</option>
+                <option value="pending">Waiting for first sign-in</option>
+              </select>
+            </div>
+
+            {selectedIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-[#011F7B]">
+                  {selectedIds.length} selected
+                  {isSelectionTooBig && ` (choose up to ${MAX_BULK_USERS})`}
+                </span>
+                <button
+                  type="button"
+                  disabled={isSelectionTooBig}
+                  onClick={() =>
+                    setPendingBulk({
+                      patch: { active: true },
+                      question: `Enable ${selectedIds.length} user(s)? They will be able to sign in.`,
+                    })
+                  }
+                  className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
+                >
+                  Enable selected
+                </button>
+                <button
+                  type="button"
+                  disabled={isSelectionTooBig}
+                  onClick={() =>
+                    setPendingBulk({
+                      patch: { active: false },
+                      question: `Disable ${selectedIds.length} user(s)? They will be signed out and cannot sign in.`,
+                    })
+                  }
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                >
+                  Disable selected
+                </button>
+                <select
+                  aria-label="Bulk role"
+                  value={bulkRole}
+                  onChange={(e) => setBulkRole(e.target.value as AppRole)}
+                  className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-xs text-[#0F172A]"
+                >
+                  <RoleSelectOptions />
+                </select>
+                <button
+                  type="button"
+                  disabled={isSelectionTooBig}
+                  onClick={() =>
+                    setPendingBulk({
+                      patch: { role: bulkRole },
+                      question: `Change the role of ${selectedIds.length} user(s) to ${getRoleLabel(bulkRole)}?`,
+                    })
+                  }
+                  className="rounded-lg bg-[#011F7B] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#154CB3]"
+                >
+                  Apply role
+                </button>
+              </div>
+            )}
+          </div>
+
+        <p role="status" className="sr-only">
+          {isLoading ? "Loading users" : `${users.length} users shown`}
+        </p>
+
+        {isLoading && users.length === 0 ? (
           <div className="px-5 py-10 flex items-center justify-center gap-2.5 text-sm text-[#64748B]">
             <Loader2 className="h-4 w-4 animate-spin text-[#154CB3]" aria-hidden="true" />
             <span>Loading tenant users...</span>
@@ -849,7 +892,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
             </p>
             <button
               type="button"
-              onClick={() => void handleRefresh()}
+              onClick={() => void loadUsers()}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-1.5 text-xs font-semibold text-[#011F7B] hover:border-[#154CB3]"
             >
               Retry
@@ -858,96 +901,18 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
         ) : users.length === 0 ? (
           <div className="px-5 py-10 text-center space-y-2">
             <p className="text-sm font-medium text-[#0F172A]">
-              No users provisioned yet.
+              {filters
+                ? "No users match these filters."
+                : "No users provisioned yet."}
             </p>
-            <p className="text-xs text-[#64748B]">
-              Use Invite user to onboard institutional faculty, reviewers, or administrators.
-            </p>
+            {!filters && (
+              <p className="text-xs text-[#64748B]">
+                Use Invite user to add administrators and owners.
+              </p>
+            )}
           </div>
         ) : (
           <>
-          <div className="px-5 py-3 border-b border-[#E2E8F0] bg-[#F8FAFC]/60 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#64748B]" aria-hidden="true" />
-                <input
-                  type="search"
-                  aria-label="Search users"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search name, email, username..."
-                  className="rounded-lg border border-[#E2E8F0] bg-white pl-8 pr-3 py-1.5 text-xs text-[#0F172A] focus:border-[#154CB3] focus:outline-none"
-                />
-              </div>
-              <select
-                aria-label="Filter by role"
-                value={roleFilter}
-                onChange={(e) => setRoleFilter(e.target.value)}
-                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
-              >
-                <option value="all">All roles</option>
-                {ROLE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Filter by status"
-                value={statusFilter}
-                onChange={(e) =>
-                  setStatusFilter(e.target.value as "all" | "active" | "inactive")
-                }
-                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
-              >
-                <option value="all">All statuses</option>
-                <option value="active">Active only</option>
-                <option value="inactive">Disabled only</option>
-              </select>
-            </div>
-
-            {selectedIds.length > 0 && isUsingMockBackend() && (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-[#011F7B]">
-                  {selectedIds.length} selected
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void handleBulkAction({ active: true })}
-                  className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-[#0F172A] hover:bg-[#F8FAFC]"
-                >
-                  Enable selected
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleBulkAction({ active: false })}
-                  className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-                >
-                  Disable selected
-                </button>
-                <select
-                  aria-label="Bulk role"
-                  value={bulkRole}
-                  onChange={(e) => setBulkRole(e.target.value as AppRole)}
-                  className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-xs text-[#0F172A]"
-                >
-                  {ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => void handleBulkAction({ role: bulkRole })}
-                  className="rounded-lg bg-[#011F7B] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#154CB3]"
-                >
-                  Apply role
-                </button>
-              </div>
-            )}
-          </div>
-
           <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-[#E2E8F0] text-left text-xs">
                 <thead className="bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-[0.05em] text-[#64748B]">
@@ -957,12 +922,12 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                         type="checkbox"
                         aria-label="Select all visible users"
                         checked={
-                          filteredUsers.length > 0 &&
-                          filteredUsers.every((u) => selectedIds.includes(u.id))
+                          selectableUsers.length > 0 &&
+                          selectableUsers.every((u) => selectedIds.includes(u.id))
                         }
                         onChange={(e) => {
                           if (e.target.checked) {
-                            setSelectedIds(filteredUsers.map((u) => u.id));
+                            setSelectedIds(selectableUsers.map((u) => u.id));
                           } else {
                             setSelectedIds([]);
                           }
@@ -1002,8 +967,8 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8F0] bg-[#FFFFFF]">
-                  {filteredUsers.map((user) => {
-                    const isSelf = Boolean(currentUserId && user.id === currentUserId);
+                  {users.map((user) => {
+                    const isSelf = Boolean(selfId && user.id === selfId);
                     const isRowBusy = Boolean(busyUserIds[user.id]);
                     const inviteBadge = INVITE_STATUS_STYLE[user.invite_status];
                     const canResend =
@@ -1018,6 +983,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                             type="checkbox"
                             aria-label={`Select ${user.full_name}`}
                             checked={selectedIds.includes(user.id)}
+                            disabled={isSelf}
                             onChange={(e) => {
                               setSelectedIds((prev) =>
                                 e.target.checked
@@ -1066,11 +1032,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                             }
                             className="rounded-md border border-[#E2E8F0] bg-[#FFFFFF] px-2 py-1 text-xs font-medium text-[#0F172A] focus:border-[#154CB3] focus:outline-none disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
                           >
-                            {ROLE_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
+                            <RoleSelectOptions current={user.role} />
                           </select>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
@@ -1338,15 +1300,11 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                   value={role}
                   disabled={makeAdmin}
                   onChange={(event) =>
-                    handleRoleSelectInModal(event.target.value as AppRole)
+                    setRole(event.target.value as AppRole)
                   }
                   className="mt-1.5 w-full rounded-lg border border-[#E2E8F0] bg-[#FFFFFF] px-3 py-2 text-sm text-[#0F172A] focus:border-[#154CB3] focus:outline-none disabled:cursor-not-allowed disabled:bg-[#F8FAFC] disabled:text-[#64748B]"
                 >
-                  {ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
+                  <RoleSelectOptions />
                 </select>
               </div>
 
@@ -1359,7 +1317,9 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                   type="checkbox"
                   checked={makeAdmin}
                   onChange={(event) =>
-                    handleMakeAdminToggle(event.target.checked)
+                    setRole(
+                      event.target.checked ? "admin" : DEFAULT_ASSIGNABLE_ROLE,
+                    )
                   }
                   className="h-4 w-4 rounded border-[#E2E8F0] text-[#011F7B] focus:ring-[#154CB3]"
                 />
@@ -1549,7 +1509,9 @@ const LocalAccessDirectory = memo(function LocalAccessDirectory() {
   const [provFullName, setProvFullName] = useState("");
   const [provEmail, setProvEmail] = useState("");
   const [provDepartment, setProvDepartment] = useState("");
-  const [provRole, setProvRole] = useState<ManagedUserRole>("viewer");
+  const [provRole, setProvRole] = useState<ManagedUserRole>(
+    DEFAULT_ASSIGNABLE_ROLE,
+  );
   const [provPreset, setProvPreset] = useState<ModulePresetKey>("core_domain");
   const [provErrors, setProvErrors] = useState<LocalProvisionErrors>({});
 
@@ -1590,7 +1552,7 @@ const LocalAccessDirectory = memo(function LocalAccessDirectory() {
     setProvFullName("");
     setProvEmail("");
     setProvDepartment("");
-    setProvRole("viewer");
+    setProvRole(DEFAULT_ASSIGNABLE_ROLE);
     setProvPreset("core_domain");
     setProvErrors({});
   }, []);
@@ -1996,7 +1958,7 @@ const LocalAccessDirectory = memo(function LocalAccessDirectory() {
             >
               All Roles
             </button>
-            {ROLE_OPTIONS.map((opt) => {
+            {ALL_ROLE_OPTIONS.map((opt) => {
               const isSelected = roleFilter === opt.value;
               return (
                 <button
@@ -2091,11 +2053,7 @@ const LocalAccessDirectory = memo(function LocalAccessDirectory() {
                           }
                           className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] focus:border-[#154CB3] focus:outline-none"
                         >
-                          {ROLE_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value}>
-                              {opt.label}
-                            </option>
-                          ))}
+                          <RoleSelectOptions current={user.role} />
                         </select>
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
@@ -2352,7 +2310,7 @@ const LocalAccessDirectory = memo(function LocalAccessDirectory() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8F0] bg-white/80">
-              {ROLE_OPTIONS.map((opt) => {
+              {ALL_ROLE_OPTIONS.map((opt) => {
                 const policy = accessPolicies[opt.value];
                 return (
                   <tr key={opt.value} className="hover:bg-[#F8FAFC]/80">
@@ -2557,11 +2515,7 @@ const LocalAccessDirectory = memo(function LocalAccessDirectory() {
                     }
                     className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-sm text-[#0F172A] focus:border-[#154CB3] focus:outline-none"
                   >
-                    {ROLE_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
+                    <RoleSelectOptions />
                   </select>
                 </div>
               </div>

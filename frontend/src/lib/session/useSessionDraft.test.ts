@@ -54,4 +54,61 @@ describe("useSessionDraft", () => {
     expect(afterClear.current.restoredFromDraft).toBe(false);
     expect(afterClear.current.draft.itemValue).toBe("");
   });
+
+  it("clears one entry and keeps the others", async () => {
+    const initial: Record<string, string> = {};
+    const open = () =>
+      renderHook(() => useSessionDraft("user-1", "items", initial));
+    const { result } = open();
+    await act(async () => {});
+    act(() => result.current.setDraft({ a: "1", b: "2" }));
+    act(() => result.current.clearDraftKey("a"));
+    expect(result.current.draft).toEqual({ b: "2" });
+
+    const { result: again } = open();
+    await waitFor(() => expect(again.current.draft).toEqual({ b: "2" }));
+
+    act(() => again.current.clearDraftKey("b"));
+    expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it("never exposes one user's draft while switching to another", async () => {
+    const seen: unknown[] = [];
+    const initial = { note: "" };
+    const { result, rerender } = renderHook(
+      ({ userId }: { userId: string }) => {
+        const session = useSessionDraft(userId, "items", initial);
+        if (userId === "user-2") seen.push(session.draft.note);
+        return session;
+      },
+      { initialProps: { userId: "user-1" } },
+    );
+    await act(async () => {});
+    act(() => result.current.setDraft({ note: "private" }));
+    expect(result.current.draft.note).toBe("private");
+    rerender({ userId: "user-2" });
+    await act(async () => {});
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen).not.toContain("private");
+  });
+
+  it("keeps text typed before the user is known, but not after a sign-out", async () => {
+    const initial = { note: "" };
+    const { result, rerender } = renderHook(
+      ({ userId }: { userId: string | null }) =>
+        useSessionDraft(userId, "items", initial),
+      { initialProps: { userId: null as string | null } },
+    );
+    await act(async () => {});
+    act(() => result.current.setDraft({ note: "early" }));
+    rerender({ userId: "user-1" });
+    await act(async () => {});
+    expect(result.current.draft.note).toBe("early");
+
+    rerender({ userId: null });
+    await act(async () => {});
+    rerender({ userId: "user-2" });
+    await act(async () => {});
+    expect(result.current.draft.note).toBe("");
+  });
 });

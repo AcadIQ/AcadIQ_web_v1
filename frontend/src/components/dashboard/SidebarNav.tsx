@@ -9,12 +9,15 @@ import {
   useAcadIQControlState,
   type ManagedUserRecord,
 } from "@/lib/admin/controlStore";
+import { clearAllDraftsForUser } from "@/lib/session/useSessionDraft";
 import { useSupabaseAuthStatus } from "@/lib/supabase/client";
 
 export interface SidebarNavProps {
   activeModuleId: number;
   institutionName?: string;
   briefLabel?: string;
+  /** Hide the Control Center link from people who cannot open it. */
+  showAdminLink?: boolean;
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
 }
@@ -27,6 +30,7 @@ interface SidebarContentProps {
   authEmail: string | null;
   authConfigured: boolean;
   previewUser: ManagedUserRecord | null;
+  showAdminLink: boolean;
   onSignOut: () => void;
   showCloseButton?: boolean;
   onCloseMobile?: () => void;
@@ -40,6 +44,7 @@ function SidebarContent({
   authEmail,
   authConfigured,
   previewUser,
+  showAdminLink,
   onSignOut,
   showCloseButton = false,
   onCloseMobile,
@@ -151,7 +156,7 @@ function SidebarContent({
         <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/70">
           ADMINISTRATION
         </div>
-        {(!previewUser || previewUser.role === "admin") && (
+        {showAdminLink && (!previewUser || previewUser.role === "admin") && (
           <Link
             href="/dashboard/admin"
             onClick={onCloseMobile}
@@ -236,13 +241,19 @@ export function SidebarNav({
   activeModuleId,
   institutionName = "AcadIQ University",
   briefLabel = "Confidential working brief",
+  showAdminLink = true,
   mobileOpen = false,
   onCloseMobile,
 }: SidebarNavProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { email: authEmail, configured: authConfigured, signOut } =
-    useSupabaseAuthStatus();
+  const {
+    user,
+    email: authEmail,
+    configured: authConfigured,
+    signOut,
+  } = useSupabaseAuthStatus();
+  const userId = user?.id;
   const { state: controlState } = useAcadIQControlState();
   const previewUser = controlState.activePreviewUserId
     ? controlState.managedUsers.find(
@@ -251,11 +262,12 @@ export function SidebarNav({
     : null;
 
   const handleSignOut = useCallback(async () => {
+    clearAllDraftsForUser(userId);
     await signOut();
     onCloseMobile?.();
     router.push("/");
     router.refresh();
-  }, [signOut, onCloseMobile, router]);
+  }, [signOut, onCloseMobile, router, userId]);
 
   useEffect(() => {
     if (!mobileOpen || !onCloseMobile) {
@@ -289,6 +301,7 @@ export function SidebarNav({
           authEmail={authEmail}
           authConfigured={authConfigured}
           previewUser={previewUser}
+          showAdminLink={showAdminLink}
           onSignOut={handleSignOut}
         />
       </aside>
@@ -316,6 +329,7 @@ export function SidebarNav({
               authEmail={authEmail}
               authConfigured={authConfigured}
               previewUser={previewUser}
+              showAdminLink={showAdminLink}
               onSignOut={handleSignOut}
               showCloseButton
               onCloseMobile={onCloseMobile}

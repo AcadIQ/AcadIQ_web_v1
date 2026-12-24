@@ -1,4 +1,10 @@
 import { buildAuthHeaders, getApiBaseUrl } from "@/lib/api/overview";
+import {
+  apiRequest,
+  parseErrorDetails,
+  readReferenceCode,
+  type ApiResult,
+} from "@/lib/api/request";
 
 export type AppRole = "admin" | "owner" | "reviewer" | "viewer" | "guest" | string;
 
@@ -22,6 +28,8 @@ export interface AuthApiResult<T> {
   data?: T;
   error?: string;
   errorCode?: string;
+  /** Value of the X-Request-Id response header. */
+  referenceCode?: string;
   retryAfterSeconds?: number;
   reasons?: string[];
 }
@@ -49,70 +57,6 @@ export interface LoginResponse {
   token_type: string;
   must_change_password: boolean;
   user: LoginUserDTO;
-}
-
-interface ParsedErrorDetails {
-  error: string;
-  errorCode?: string;
-  retryAfterSeconds?: number;
-  reasons?: string[];
-}
-
-async function parseErrorDetails(response: Response): Promise<ParsedErrorDetails> {
-  let errorCode: string | undefined;
-  let message: string | undefined;
-  let retryAfterSeconds: number | undefined;
-  let reasons: string[] | undefined;
-
-  try {
-    const body = (await response.json()) as {
-      error?: unknown;
-      message?: unknown;
-      retry_after_seconds?: unknown;
-      reasons?: unknown;
-    };
-    if (typeof body.error === "string" && body.error.trim()) {
-      errorCode = body.error.trim();
-    }
-    if (typeof body.message === "string" && body.message.trim()) {
-      message = body.message.trim();
-    }
-    if (
-      typeof body.retry_after_seconds === "number" &&
-      Number.isFinite(body.retry_after_seconds) &&
-      body.retry_after_seconds >= 0
-    ) {
-      retryAfterSeconds = Math.ceil(body.retry_after_seconds);
-    }
-    if (Array.isArray(body.reasons)) {
-      const validReasons = body.reasons.filter(
-        (reason): reason is string =>
-          typeof reason === "string" && reason.trim().length > 0,
-      );
-      if (validReasons.length > 0) {
-        reasons = validReasons;
-      }
-    }
-  } catch {
-    // Ignore non-JSON error responses.
-  }
-
-  if (retryAfterSeconds === undefined) {
-    const retryAfterHeader = response.headers.get("Retry-After");
-    if (retryAfterHeader) {
-      const parsedHeader = Number(retryAfterHeader);
-      if (Number.isFinite(parsedHeader) && parsedHeader >= 0) {
-        retryAfterSeconds = Math.ceil(parsedHeader);
-      }
-    }
-  }
-
-  return {
-    error: message ?? errorCode ?? (response.statusText || `HTTP ${response.status}`),
-    errorCode,
-    retryAfterSeconds,
-    reasons,
-  };
 }
 
 /**
@@ -156,6 +100,7 @@ export async function loginWithApi(
         status: response.status,
         error: details.error,
         errorCode: details.errorCode,
+        referenceCode: details.referenceCode,
         retryAfterSeconds: details.retryAfterSeconds,
         reasons: details.reasons,
       };
@@ -166,6 +111,7 @@ export async function loginWithApi(
       ok: true,
       status: response.status,
       data,
+      referenceCode: readReferenceCode(response),
     };
   } catch (err) {
     return {
@@ -206,6 +152,7 @@ export async function fetchAuthMe(
         status: response.status,
         error: details.error,
         errorCode: details.errorCode,
+        referenceCode: details.referenceCode,
         retryAfterSeconds: details.retryAfterSeconds,
         reasons: details.reasons,
       };
@@ -216,6 +163,7 @@ export async function fetchAuthMe(
       ok: true,
       status: response.status,
       data,
+      referenceCode: readReferenceCode(response),
     };
   } catch (err) {
     return {
@@ -258,6 +206,7 @@ export async function changePasswordWithApi(
         status: response.status,
         error: details.error,
         errorCode: details.errorCode,
+        referenceCode: details.referenceCode,
         retryAfterSeconds: details.retryAfterSeconds,
         reasons: details.reasons,
       };
@@ -274,4 +223,30 @@ export async function changePasswordWithApi(
       error: err instanceof Error ? err.message : "Network error",
     };
   }
+}
+
+/**
+ * Asks for a reset link via POST /api/v1/auth/forgot-password. The reply is the
+ * same whether or not the account exists.
+ */
+export function forgotPasswordWithApi(
+  email: string,
+  turnstileToken?: string | null,
+): Promise<ApiResult<void>> {
+  const token = turnstileToken?.trim();
+  return apiRequest("/api/v1/auth/forgot-password", {
+    method: "POST",
+    body: { email, ...(token ? { turnstile_token: token } : {}) },
+  });
+}
+
+/** Sets a new password from an emailed link via POST /api/v1/auth/reset-password. */
+export function resetPasswordWithApi(
+  token: string,
+  newPassword: string,
+): Promise<ApiResult<void>> {
+  return apiRequest("/api/v1/auth/reset-password", {
+    method: "POST",
+    body: { token, new_password: newPassword },
+  });
 }

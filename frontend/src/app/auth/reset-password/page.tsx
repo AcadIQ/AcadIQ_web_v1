@@ -6,51 +6,66 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, KeyRound } from "lucide-react";
 import { AlertMessage } from "@/components/ui/AlertMessage";
 import { FormField } from "@/components/ui/FormField";
-import { isUsingMockBackend, resetPasswordWithToken } from "@/lib/api/module1";
+import { resetPasswordWithToken } from "@/lib/api/module1";
+import { toRequestFailure, type RequestFailure } from "@/lib/api/request";
+import { formatPasswordReason } from "@/lib/passwordReasons";
 
 export default function ResetPasswordPage() {
   const router = useRouter();
-  const mockEnabled = isUsingMockBackend();
-  const [token, setToken] = useState("");
+  /** The token is only ever held here. `undefined` means not read yet, `null` no usable link. */
+  const [token, setToken] = useState<string | null | undefined>(undefined);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<RequestFailure | null>(null);
+  const [reasons, setReasons] = useState<string[]>([]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    queueMicrotask(() => {
-      const params = new URLSearchParams(window.location.search);
-      const t = params.get("token");
-      if (t) setToken(t);
-    });
+    let cancelled = false;
+    const readToken = () => {
+      if (cancelled) return;
+      const { hash, pathname, search } = window.location;
+      const found = new URLSearchParams(hash.slice(1)).get("token")?.trim();
+      // Clearing the address must not clear a token that was already read.
+      setToken((prev) => found || prev || null);
+      // Keep the token out of the address bar, history and screenshots.
+      if (hash) window.history.replaceState(null, "", `${pathname}${search}`);
+    };
+    queueMicrotask(readToken);
+    // Opening a newer link in the same tab changes only the part after #.
+    window.addEventListener("hashchange", readToken);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("hashchange", readToken);
+      setToken(undefined);
+      setNewPassword("");
+      setConfirmPassword("");
+    };
   }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!token.trim()) {
-      setError("Reset token is required.");
-      return;
-    }
+    setReasons([]);
+    if (!token) return;
     if (newPassword.length < 12) {
-      setError("Password must be at least 12 characters long.");
+      setError({ message: "Password must be at least 12 characters long." });
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError("Passwords do not match.");
+      setError({ message: "Passwords do not match." });
       return;
     }
     setSubmitting(true);
-    try {
-      const res = await resetPasswordWithToken(token.trim(), newPassword);
-      if (!res.ok) {
-        setError(res.error ?? "Unable to reset password.");
-        return;
-      }
+    const res = await resetPasswordWithToken(token, newPassword);
+    setSubmitting(false);
+    if (res.ok) {
       router.replace("/login?notice=password_updated");
-    } finally {
-      setSubmitting(false);
+    } else if (res.errorCode === "invalid_reset_token") {
+      setToken(null);
+    } else {
+      setReasons(res.reasons ?? []);
+      setError(toRequestFailure(res, "Unable to reset password."));
     }
   };
 
@@ -80,26 +95,30 @@ export default function ResetPasswordPage() {
                 Set a new password
               </h1>
               <p className="text-xs text-[#64748B] mt-1">
-                {mockEnabled
-                  ? "Enter a new password of at least 12 characters."
-                  : "Password reset is not enabled on this backend."}
+                Choose a new password of at least 12 characters.
               </p>
             </div>
 
-            {error && <AlertMessage tone="error" message={error} />}
+            {error && <AlertMessage tone="error" {...error} />}
+            {reasons.length > 0 && (
+              <ul
+                aria-label="What to change"
+                className="list-disc space-y-0.5 pl-5 text-xs font-medium text-red-800"
+              >
+                {reasons.map((code) => (
+                  <li key={code}>{formatPasswordReason(code)}</li>
+                ))}
+              </ul>
+            )}
+            {token === null && (
+              <AlertMessage
+                tone="error"
+                message="This reset link is not valid or has expired. Ask for a new one."
+              />
+            )}
 
-            {mockEnabled ? (
+            {token !== null ? (
               <form onSubmit={handleSubmit} className="space-y-4">
-                <FormField id="reset-token" label="Reset Token" required>
-                  <input
-                    id="reset-token"
-                    type="text"
-                    required
-                    value={token}
-                    onChange={(e) => setToken(e.target.value)}
-                    className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-mono text-[#0F172A]"
-                  />
-                </FormField>
                 <FormField
                   id="reset-new-password"
                   label="New Password (12+ chars)"
@@ -108,6 +127,8 @@ export default function ResetPasswordPage() {
                   <input
                     id="reset-new-password"
                     type="password"
+                    autoComplete="new-password"
+                    disabled={submitting}
                     required
                     minLength={12}
                     value={newPassword}
@@ -123,6 +144,8 @@ export default function ResetPasswordPage() {
                   <input
                     id="reset-confirm-password"
                     type="password"
+                    autoComplete="new-password"
+                    disabled={submitting}
                     required
                     minLength={12}
                     value={confirmPassword}
@@ -132,19 +155,19 @@ export default function ResetPasswordPage() {
                 </FormField>
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || !token}
                   className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#154CB3] disabled:opacity-50"
                 >
                   <KeyRound className="h-4 w-4 text-[#FFBA09]" aria-hidden="true" />
-                  Save new password
+                  {submitting ? "Saving..." : "Save new password"}
                 </button>
               </form>
             ) : (
               <Link
-                href="/login"
+                href="/auth/forgot-password"
                 className="inline-flex items-center justify-center w-full rounded-xl bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#154CB3]"
               >
-                Return to Sign In
+                Ask for a new link
               </Link>
             )}
           </div>
