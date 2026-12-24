@@ -134,7 +134,7 @@ Configure the following in the Supabase Dashboard before staging or production u
 
 ## 5. Automated Database Contract & RLS Tests
 
-Run the local PostgreSQL contract test suite ([`db/tests/run_tests.ps1`](./tests/run_tests.ps1)), which uses two throwaway databases and drops them afterwards. The first applies everything from scratch (0001 with the reset on, 0002 with sample data on, then each file again). The second imitates the live project: only 0001 plus data, then 0003, 0002 and 0004, all run by a role that is not a superuser, with a check that no existing row changed. `06_module1_concurrency.sql` uses the `dblink` extension for two real sessions:
+Run the local PostgreSQL contract test suite ([`db/tests/run_tests.ps1`](./tests/run_tests.ps1)), which uses three throwaway databases and drops them afterwards. The first applies everything from scratch (0001 with the reset on, 0002 with sample data on, then each file again). The second imitates the live project: only 0001 plus data, then 0003, 0002 and 0004, all run by a role that is not a superuser, with a check that no existing row changed. The third is the same live state with `module1_run_in_supabase.sql` sent as one query, the way the SQL Editor does it. `06_module1_concurrency.sql` uses the `dblink` extension for two real sessions:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File db\tests\run_tests.ps1
@@ -181,7 +181,9 @@ Applied **after** `db/0001_module1_supabase.sql` (`docs/module1-overview/CONTRAC
 ## 7. Access and Ownership (`0003`, `0004`)
 
 ### Applying them to the live project (only 0001 applied so far)
-In the Supabase SQL Editor, one file per query, in this order: `0003`, `0002`, `0004` (or `0002`, `0003`, `0004`). Each of 0003 and 0004 is one transaction and safe to run again. They delete no data. Apply 0003 before deploying the backend that uses it.
+Paste the whole of [`db/module1_run_in_supabase.sql`](./module1_run_in_supabase.sql) into one SQL Editor query and run it. It is 0002, 0003 and 0004 as a single transaction, so it applies completely or not at all, and it is safe to run again. The result row shows the number of active admins. The file is generated: after changing 0002, 0003 or 0004, run `db/build_supabase_file.ps1` (the tests fail if it is out of date).
+
+To apply the files separately instead, use one file per query, in this order: `0003`, `0002`, `0004` (or `0002`, `0003`, `0004`). Each of 0003 and 0004 is one transaction and safe to run again. They delete no data. Apply 0003 before deploying the backend that uses it.
 
 Running an older file again:
 - **0001** puts back its own audit function, indexes and column grants, so run 0003 again right after it.

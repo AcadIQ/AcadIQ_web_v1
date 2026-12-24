@@ -1,8 +1,9 @@
 #Requires -Version 5.1
-# Runs db/0001..0004 and their contract tests in two throwaway databases:
+# Runs db/0001..0004 and their contract tests in three throwaway databases:
 #   full  0001 (reset on), 0001, 0002 (sample data on), 0002, 0003 x2, 0004 x2, 0002 again
 #   live  0001 only + data (the live project), then 0003 x2, 0001 + 0003 again, 0002 x2, 0004 x2,
 #         0002 again; every migration here runs as a role that is NOT a superuser, as on Supabase
+#   paste 0001 + data, then db/module1_run_in_supabase.sql as one query, twice
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -15,12 +16,14 @@ $M4 = Join-Path $DbDir '0004_module1_ownership.sql'
 
 $PgUser = if ($env:PGUSER) { $env:PGUSER } else { 'postgres' }
 $PgHost = if ($env:PGHOST) { $env:PGHOST } else { 'localhost' }
+$Combined = Join-Path $DbDir 'module1_run_in_supabase.sql'
 $PgPort = if ($env:PGPORT) { $env:PGPORT } else { '5432' }
 if ($PgHost -notin @('localhost', '127.0.0.1', '::1')) {
     throw "These tests only run against a local PostgreSQL, not '$PgHost'"
 }
 $FullDb = "acadiq_db_tests_$PID"
 $LiveDb = "acadiq_db_tests_${PID}_live"
+$PasteDb = "acadiq_db_tests_${PID}_paste"
 $Deployer = "acadiq_db_tests_${PID}_deployer"
 
 $PsqlDefault = 'C:\Program Files\PostgreSQL\18\bin\psql.exe'
@@ -58,6 +61,19 @@ function Invoke-Migration {
     Invoke-Psql -Database $Database -Arguments $arguments -Label "${Database}: $(Split-Path -Leaf $Path) $Note"
 }
 
+# 0001 plus data, owned by the deployer: the state of the live project.
+function New-LiveState {
+    param([string]$Database)
+    Invoke-Psql -Database postgres -Arguments @('-c', "CREATE DATABASE $Database OWNER $Deployer")
+    Invoke-Test $Database '01_stub_auth.sql'
+    Invoke-Psql -Database $Database -Arguments @('-c', "GRANT SELECT, REFERENCES ON auth.users TO $Deployer")
+    Invoke-Migration $Database $M1 -AsDeployer
+    Invoke-Psql -Database $Database -Arguments @(
+        '-c', "ALTER DEFAULT PRIVILEGES FOR ROLE $Deployer IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated",
+        '-c', "ALTER DEFAULT PRIVILEGES FOR ROLE $Deployer IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated")
+    Invoke-Test $Database 'live_state_seed.sql'
+}
+
 # Writes a copy of a migration with a flag turned on. Fails if the file does not ship with it off.
 function New-FlaggedCopy {
     param([string]$Path, [string]$Flag, [string]$Target)
@@ -70,6 +86,7 @@ function New-FlaggedCopy {
 }
 $M1Reset = Join-Path ([System.IO.Path]::GetTempPath()) "acadiq_0001_reset_$PID.sql"
 $M2Sample = Join-Path ([System.IO.Path]::GetTempPath()) "acadiq_0002_sample_$PID.sql"
+$FreshCombined = Join-Path ([System.IO.Path]::GetTempPath()) "acadiq_combined_$PID.sql"
 $Timer = [System.Diagnostics.Stopwatch]::StartNew()
 
 try {
@@ -79,6 +96,11 @@ try {
         if ([System.IO.File]::ReadAllText($path) -match '(?m)^\s*\\') {
             throw "psql meta-command in $path"
         }
+    }
+
+    & (Join-Path $DbDir 'build_supabase_file.ps1') -OutFile $FreshCombined
+    if ([System.IO.File]::ReadAllText($FreshCombined) -cne [System.IO.File]::ReadAllText($Combined).Replace("`r`n", "`n")) {
+        throw 'db/module1_run_in_supabase.sql is out of date: run db/build_supabase_file.ps1'
     }
 
     # --- full -----------------------------------------------------------------
@@ -102,15 +124,8 @@ try {
     # The deployer has what "postgres" has on Supabase, minus BYPASSRLS. Supabase also grants
     # every new table and function in public to the browser roles by default.
     Invoke-Psql -Database postgres -Arguments @(
-        '-c', "CREATE ROLE $Deployer NOLOGIN NOSUPERUSER CREATEROLE NOBYPASSRLS",
-        '-c', "CREATE DATABASE $LiveDb OWNER $Deployer")
-    Invoke-Test $LiveDb '01_stub_auth.sql'
-    Invoke-Psql -Database $LiveDb -Arguments @('-c', "GRANT SELECT, REFERENCES ON auth.users TO $Deployer")
-    Invoke-Migration $LiveDb $M1 -AsDeployer
-    Invoke-Psql -Database $LiveDb -Arguments @(
-        '-c', "ALTER DEFAULT PRIVILEGES FOR ROLE $Deployer IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated",
-        '-c', "ALTER DEFAULT PRIVILEGES FOR ROLE $Deployer IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated")
-    Invoke-Test $LiveDb 'live_state_seed.sql'
+        '-c', "CREATE ROLE $Deployer NOLOGIN NOSUPERUSER CREATEROLE NOBYPASSRLS")
+    New-LiveState $LiveDb
     Invoke-Migration $LiveDb $M3 '(only 0001 is there)' -AsDeployer
     Invoke-Migration $LiveDb $M3 '(again)' -AsDeployer
     Invoke-Test $LiveDb 'live_state_check.sql'
@@ -131,15 +146,25 @@ try {
     Invoke-Test $LiveDb '05_module1_ownership.sql'
     Invoke-Test $LiveDb '06_module1_concurrency.sql'
 
+    # --- paste ----------------------------------------------------------------
+    New-LiveState $PasteDb
+    Invoke-Psql -Database $PasteDb -Label "${PasteDb}: 07_single_paste.sql" -Arguments @(
+        '-v', "FILE=$($Combined.Replace('\', '/'))", '-v', "DEPLOYER=$Deployer", '-f', (Join-Path $ScriptDir '07_single_paste.sql'))
+    Invoke-Test $PasteDb 'live_state_check.sql'
+    Invoke-Test $PasteDb '04_module1_access.sql'
+    Invoke-Test $PasteDb '05_module1_ownership.sql'
+    Invoke-Test $PasteDb '06_module1_concurrency.sql'
+
     Write-Host ("ALL DB CONTRACT TESTS PASSED ({0:n1} s)." -f $Timer.Elapsed.TotalSeconds)
 }
 finally {
-    Remove-Item -Force $M1Reset, $M2Sample -ErrorAction SilentlyContinue
+    Remove-Item -Force $M1Reset, $M2Sample, $FreshCombined -ErrorAction SilentlyContinue
     # NOTICEs go to stderr, which Windows PowerShell would turn into an error here.
     $ErrorActionPreference = 'Continue'
     & $PsqlExe -h $PgHost -p $PgPort -U $PgUser -d postgres -X -q `
         -c "SET client_min_messages = error" `
         -c "DROP DATABASE IF EXISTS $FullDb WITH (FORCE)" `
         -c "DROP DATABASE IF EXISTS $LiveDb WITH (FORCE)" `
+        -c "DROP DATABASE IF EXISTS $PasteDb WITH (FORCE)" `
         -c "DROP ROLE IF EXISTS $Deployer"
 }
