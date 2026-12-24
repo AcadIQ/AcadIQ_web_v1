@@ -2,7 +2,8 @@
 
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
-import { AlertCircle, Eye, Lock, LogIn, Menu, SlidersHorizontal, UserCheck } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { AlertCircle, Eye, Lock, LogIn, LogOut, Menu, SlidersHorizontal, UserCheck } from "lucide-react";
 import { ChangePasswordView } from "@/components/auth/ChangePasswordView";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
 import {
@@ -10,8 +11,12 @@ import {
   useAcadIQControlState,
   useDashboardShellMeta,
 } from "@/lib/admin/controlStore";
-import { useRequireSession } from "@/lib/session/useRequireSession";
-import { useSupabaseAuthStatus } from "@/lib/supabase/client";
+import { isUsingMockBackend, signOutModule1 } from "@/lib/api/module1";
+import { devSwitchMockUser } from "@/lib/mock/module1MockServer";
+import {
+  useRequireSession,
+  type Module1Role,
+} from "@/lib/session/useRequireSession";
 
 export interface DashboardShellProps {
   activeModuleId: number;
@@ -22,8 +27,18 @@ export interface DashboardShellProps {
   briefLabel?: string;
   dataLayerStatus?: string;
   requireAdmin?: boolean;
+  allowedRoles?: Module1Role[];
   children?: ReactNode;
 }
+
+const DEV_SWITCH_ACCOUNTS: { label: string; email: string }[] = [
+  { label: "Admin (College A)", email: "admin-a@christ.edu" },
+  { label: "Owner (College A)", email: "owner-a@christ.edu" },
+  { label: "Reviewer (College A)", email: "reviewer-a@christ.edu" },
+  { label: "Viewer (College A)", email: "viewer-a@christ.edu" },
+  { label: "Guest (College A)", email: "guest-a@audit.org" },
+  { label: "Admin (College B)", email: "admin-b@xaviers.edu" },
+];
 
 export function DashboardShell({
   activeModuleId,
@@ -33,9 +48,12 @@ export function DashboardShell({
   institutionName = DEFAULT_INSTITUTION_NAME,
   briefLabel = "Confidential working brief",
   dataLayerStatus = "Live Data Layer",
-  requireAdmin,
+  requireAdmin = false,
+  allowedRoles,
   children,
 }: DashboardShellProps) {
+  const router = useRouter();
+  const session = useRequireSession({ requireAdmin, allowedRoles });
   const [mobileOpen, setMobileOpen] = useState(false);
   const [adminNoticeDismissed, setAdminNoticeDismissed] = useState(false);
   const adminRequiredNotice = useSyncExternalStore(
@@ -52,17 +70,7 @@ export function DashboardShell({
     () => false,
   );
 
-  const {
-    status: sessionStatus,
-    me,
-    accessToken,
-    email: sessionEmail,
-    username: sessionUsername,
-    refresh: refreshSession,
-  } = useRequireSession({
-    requireAdmin: requireAdmin ?? activeModuleId <= 0,
-  });
-
+  const me = session.me;
   const preferredInstitutionName =
     me?.institution_name?.trim() ||
     institutionName.trim() ||
@@ -98,9 +106,10 @@ export function DashboardShell({
       },
     );
   };
-  const { email: authEmail } = useSupabaseAuthStatus();
+  const authEmail = session.email;
+  const activeRole = session.role;
 
-  if (sessionStatus === "loading") {
+  if (session.status === "loading") {
     return (
       <div
         role="status"
@@ -112,28 +121,36 @@ export function DashboardShell({
     );
   }
 
-  if (sessionStatus === "must_change_password") {
+  if (
+    session.status === "must_change_password" &&
+    session.accessToken &&
+    session.email
+  ) {
     return (
       <ChangePasswordView
-        accessToken={accessToken ?? ""}
-        email={sessionEmail ?? ""}
-        username={sessionUsername}
+        accessToken={session.accessToken}
+        email={session.email}
+        username={session.username}
         onSuccess={() => {
-          void refreshSession();
+          void session.refresh();
         }}
       />
     );
   }
 
-  if (sessionStatus === "unauthenticated" || sessionStatus === "forbidden_admin") {
-    return null;
+  if (session.status !== "authenticated") {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] text-sm text-[#64748B]">
+        Redirecting...
+      </div>
+    );
   }
 
   const code =
     activeModuleId <= 0
       ? "AD"
       : String(activeModuleId).padStart(2, "0");
-  const displayEmail = sessionEmail ?? authEmail;
+  const displayEmail = authEmail;
   const activeRoleLabel = previewUser
     ? previewUser.role
     : me?.is_admin
@@ -228,7 +245,7 @@ export function DashboardShell({
                 )}
 
                 {activeModuleId > 0 &&
-                  (!me || me.is_admin) &&
+                  activeRole === "admin" &&
                   (!previewUser || previewUser.role === "admin") && (
                     <Link
                       href="/dashboard/admin"
@@ -239,8 +256,32 @@ export function DashboardShell({
                     </Link>
                   )}
 
+                {process.env.NODE_ENV !== "production" && isUsingMockBackend() && (
+                  <label className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#0F172A]">
+                    <span className="text-[#64748B]">Dev Role:</span>
+                    <select
+                      aria-label="Dev role switcher"
+                      value={authEmail ?? ""}
+                      onChange={(e) => {
+                        const targetEmail = e.target.value;
+                        if (targetEmail) {
+                          devSwitchMockUser(targetEmail);
+                          void session.refresh();
+                        }
+                      }}
+                      className="bg-transparent font-semibold text-[#011F7B] focus:outline-none"
+                    >
+                      {DEV_SWITCH_ACCOUNTS.map((acc) => (
+                        <option key={acc.email} value={acc.email}>
+                          {acc.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
                 <Link
-                  href="/login"
+                  href="/profile"
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#154CB3]/25 bg-white px-3 py-1 text-xs font-semibold text-[#154CB3] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
                 >
                   {displayEmail ? (
@@ -255,6 +296,19 @@ export function DashboardShell({
                     </>
                   )}
                 </Link>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await signOutModule1();
+                    router.replace("/login");
+                  }}
+                  aria-label="Sign out"
+                  className="inline-flex items-center gap-1 rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-semibold text-[#64748B] hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                >
+                  <LogOut className="h-3 w-3" aria-hidden="true" />
+                  Sign Out
+                </button>
               </div>
 
               <div className="space-y-0.5">

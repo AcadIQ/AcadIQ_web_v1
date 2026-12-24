@@ -17,12 +17,16 @@ import {
 import { ChangePasswordView } from "@/components/auth/ChangePasswordView";
 import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
 import { hydrateControlStateFromApi } from "@/lib/admin/controlStore";
+import { type AuthMeResponse } from "@/lib/api/auth";
 import {
-  fetchAuthMe,
-  loginWithApi,
-  type AuthMeResponse,
-} from "@/lib/api/auth";
+  getMeModule1,
+  isUsingMockBackend,
+  signInModule1,
+  signOutModule1,
+} from "@/lib/api/module1";
 import { getApiBaseUrl } from "@/lib/api/overview";
+import { getMockSession } from "@/lib/mock/module1MockServer";
+import { getRoleHomePath, type Module1Role } from "@/lib/session/useRequireSession";
 import {
   getSupabaseAccessToken,
   getSupabaseClient,
@@ -139,9 +143,41 @@ export function AuthPortalView() {
     };
   }, [uiState, countdownSeconds]);
 
-  // Verify existing Supabase session against /api/v1/auth/me when navigating to /login.
+  // Verify existing session against /api/v1/auth/me (real backend or mock).
   useEffect(() => {
-    if (!activeEmail || !getApiBaseUrl() || pendingPasswordChange) {
+    if (pendingPasswordChange) {
+      return;
+    }
+
+    if (isUsingMockBackend()) {
+      const mockSession = getMockSession();
+      if (!mockSession?.token) return;
+      let cancelled = false;
+      void (async () => {
+        const res = await getMeModule1(mockSession.token);
+        if (cancelled) return;
+        if (!res.ok || !res.data) {
+          await signOutModule1();
+          setActiveMe(null);
+          return;
+        }
+        if (res.data.must_change_password) {
+          setPendingPasswordChange({
+            accessToken: mockSession.token,
+            email: res.data.email,
+            username: res.data.username ?? null,
+            tempPassword: null,
+          });
+          return;
+        }
+        setActiveMe(res.data);
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (!activeEmail || !getApiBaseUrl()) {
       return;
     }
 
@@ -151,7 +187,7 @@ export function AuthPortalView() {
       if (!token || cancelled) {
         return;
       }
-      const res = await fetchAuthMe(token);
+      const res = await getMeModule1(token);
       if (cancelled) {
         return;
       }
@@ -220,7 +256,7 @@ export function AuthPortalView() {
 
     setUiState("submitting");
 
-    const res = await loginWithApi({
+    const res = await signInModule1({
       identifier: trimmedIdentifier,
       password,
       turnstileToken,
@@ -273,12 +309,14 @@ export function AuthPortalView() {
     }
 
     const loginData = res.data;
-    const client = getSupabaseClient();
-    if (client) {
-      await client.auth.setSession({
-        access_token: loginData.access_token,
-        refresh_token: loginData.refresh_token,
-      });
+    if (!isUsingMockBackend()) {
+      const client = getSupabaseClient();
+      if (client) {
+        await client.auth.setSession({
+          access_token: loginData.access_token,
+          refresh_token: loginData.refresh_token,
+        });
+      }
     }
 
     if (loginData.must_change_password) {
@@ -296,8 +334,11 @@ export function AuthPortalView() {
 
     setPassword("");
     setUiState("idle");
-    void hydrateControlStateFromApi(loginData.access_token);
-    router.push("/dashboard");
+    if (!isUsingMockBackend()) {
+      void hydrateControlStateFromApi(loginData.access_token);
+    }
+    const role = (loginData.user.role as Module1Role) ?? "viewer";
+    router.push(getRoleHomePath(role));
     router.refresh();
   };
 
@@ -305,7 +346,7 @@ export function AuthPortalView() {
     setErrorMessage(null);
     setStatusMessage(null);
     setUiState("idle");
-    await signOut();
+    await signOutModule1();
     setActiveMe(null);
     setPendingPasswordChange(null);
     setStatusMessage("Signed out of institutional session.");
@@ -570,6 +611,23 @@ export function AuthPortalView() {
                     onTokenChange={setTurnstileToken}
                     resetKey={turnstileResetKey}
                   />
+
+                  {isUsingMockBackend() && (
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <Link
+                        href="/auth/forgot-password"
+                        className="font-medium text-[#154CB3] hover:text-[#011F7B] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] rounded"
+                      >
+                        Forgot password?
+                      </Link>
+                      <Link
+                        href="/auth/magic-link"
+                        className="font-medium text-[#154CB3] hover:text-[#011F7B] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] rounded"
+                      >
+                        Use one-time link
+                      </Link>
+                    </div>
+                  )}
 
                   <button
                     type="submit"

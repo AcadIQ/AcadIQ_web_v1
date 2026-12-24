@@ -488,11 +488,14 @@ describe("UsersTab", () => {
       "Role for Normal Viewer",
     ) as HTMLSelectElement;
     fireEvent.change(viewerRoleSelect, { target: { value: "reviewer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm role change" }));
 
     await waitFor(() => {
-      expect(updateSpy).toHaveBeenCalledWith("jwt-admin", "user-viewer-1", {
-        role: "reviewer",
-      });
+      expect(updateSpy).toHaveBeenCalledWith(
+        "jwt-admin",
+        "user-viewer-1",
+        expect.objectContaining({ role: "reviewer" }),
+      );
       expect(viewerRoleSelect.value).toBe("reviewer");
     });
 
@@ -500,6 +503,7 @@ describe("UsersTab", () => {
       "Role for Only Admin",
     ) as HTMLSelectElement;
     fireEvent.change(adminRoleSelect, { target: { value: "viewer" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm role change" }));
 
     const errorAlert = await screen.findByRole("alert");
     expect(errorAlert).toHaveTextContent("cannot demote the last active admin");

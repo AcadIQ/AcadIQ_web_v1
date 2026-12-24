@@ -15,6 +15,7 @@ export default function AdminControlCenterPage() {
       moduleEyebrow="ADMINISTRATION"
       title="Platform Control Center"
       subtitle="Manage institutional cycle settings, executive KPIs, framework readiness, observations, module rollouts, domain owners, and 5-level validation gates."
+      requireAdmin
     >
       <AdminControlCenterView />
     </DashboardShell>

@@ -148,7 +148,7 @@ describe("useRequireSession", () => {
     await waitFor(() => {
       expect(result.current.status).toBe("forbidden_admin");
     });
-    expect(mockReplace).toHaveBeenCalledWith("/dashboard?notice=admin_required");
+    expect(mockReplace).toHaveBeenCalledWith("/access-denied?reason=admin_required");
   });
 
   it("signs out and redirects to /login on 401 from /api/v1/auth/me", async () => {

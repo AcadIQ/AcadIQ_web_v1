@@ -13,8 +13,14 @@ import {
 } from "lucide-react";
 import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
 import { hydrateControlStateFromApi } from "@/lib/admin/controlStore";
-import { changePasswordWithApi, loginWithApi } from "@/lib/api/auth";
-import { getSupabaseClient, signOutSupabaseSession } from "@/lib/supabase/client";
+import {
+  changePasswordModule1,
+  isUsingMockBackend,
+  signInModule1,
+  signOutModule1,
+} from "@/lib/api/module1";
+import { getRoleHomePath, type Module1Role } from "@/lib/session/useRequireSession";
+import { getSupabaseClient } from "@/lib/supabase/client";
 
 export interface ChangePasswordViewProps {
   accessToken: string;
@@ -232,7 +238,7 @@ export function ChangePasswordView({
   }, [errorMessage, reasons]);
 
   const handleSignOut = async () => {
-    await signOutSupabaseSession();
+    await signOutModule1();
     if (onSignedOut) {
       onSignedOut();
     } else {
@@ -258,7 +264,7 @@ export function ChangePasswordView({
 
     setSubmitting(true);
     try {
-      const result = await changePasswordWithApi(accessToken, newPassword);
+      const result = await changePasswordModule1(accessToken, newPassword);
 
       if (!result.ok) {
         if (result.errorCode === "weak_password" || result.status === 400) {
@@ -277,7 +283,7 @@ export function ChangePasswordView({
           result.errorCode === "temp_password_expired" ||
           result.errorCode === "account_inactive"
         ) {
-          await signOutSupabaseSession();
+          await signOutModule1();
           const msg =
             result.errorCode === "temp_password_expired"
               ? "Your temporary password has expired. Ask your administrator to resend the invite."
@@ -299,29 +305,32 @@ export function ChangePasswordView({
       }
 
       // 204 No Content: clear local session and perform automatic re-login with the new password.
-      await signOutSupabaseSession();
+      await signOutModule1();
 
-      const relogin = await loginWithApi({
+      const relogin = await signInModule1({
         identifier: email,
         password: newPassword,
         turnstileToken,
       });
 
       if (relogin.ok && relogin.data) {
-        const client = getSupabaseClient();
-        if (client) {
-          await client.auth.setSession({
-            access_token: relogin.data.access_token,
-            refresh_token: relogin.data.refresh_token,
-          });
+        if (!isUsingMockBackend()) {
+          const client = getSupabaseClient();
+          if (client) {
+            await client.auth.setSession({
+              access_token: relogin.data.access_token,
+              refresh_token: relogin.data.refresh_token,
+            });
+          }
+          await hydrateControlStateFromApi(relogin.data.access_token);
         }
-        await hydrateControlStateFromApi(relogin.data.access_token);
         setNewPassword("");
         setConfirmPassword("");
         if (onSuccess) {
           onSuccess();
         } else {
-          router.push("/dashboard");
+          const role = (relogin.data.user.role as Module1Role) ?? "viewer";
+          router.push(getRoleHomePath(role));
           router.refresh();
         }
         return;

@@ -751,6 +751,7 @@ describe("DashboardShell", () => {
       accessToken: "jwt-1",
       email: "user@acadiq.edu",
       username: "user",
+      role: "admin",
       error: null,
       refresh: vi.fn().mockResolvedValue(undefined),
     });
@@ -796,6 +797,7 @@ describe("DashboardShell", () => {
       accessToken: "jwt-rev",
       email: "reviewer@gri.edu",
       username: "reviewer",
+      role: "viewer",
       error: null,
       refresh: vi.fn().mockResolvedValue(undefined),
     });
@@ -835,6 +837,7 @@ describe("DashboardShell", () => {
       accessToken: null,
       email: null,
       username: null,
+      role: null,
       error: null,
       refresh: vi.fn().mockResolvedValue(undefined),
     });
