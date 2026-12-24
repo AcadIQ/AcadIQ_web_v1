@@ -137,15 +137,19 @@ type ValidatedSubmission struct {
 type UpdateStatusRequest struct {
 	Status     string `json:"status"`
 	ReviewNote string `json:"review_note,omitempty"`
+	// SeenAt is the updated_at of the entry being judged; required to verify.
+	SeenAt *time.Time `json:"seen_at,omitempty"`
 }
 
 // UpdateStatusInput holds validated parameters for transitioning a submission's workflow status.
+// ActorID and ActorRole come from the token and serve in-memory repositories only.
 type UpdateStatusInput struct {
 	ID         string
 	ActorID    string
 	ActorRole  string
 	Status     string
 	ReviewNote string
+	SeenAt     *time.Time
 }
 
 // IsValidFrameworkCode checks whether code is a canonical AcadIQ reporting framework.
@@ -215,7 +219,7 @@ func DecodeAndValidateCreateRequest(raw []byte) (ValidatedSubmission, error) {
 	}
 
 	metricLabel := strings.TrimSpace(req.MetricLabel)
-	if len(metricLabel) == 0 || len(metricLabel) > 200 || hasControlChars(metricLabel) {
+	if len(metricLabel) == 0 || utf8.RuneCountInString(metricLabel) > 200 || hasControlChars(metricLabel) {
 		return ValidatedSubmission{}, errors.New("metric_label must be 1-200 printable characters")
 	}
 
@@ -224,7 +228,7 @@ func DecodeAndValidateCreateRequest(raw []byte) (ValidatedSubmission, error) {
 		rawMetricValue = string(req.Value)
 	}
 	metricValue := strings.TrimSpace(rawMetricValue)
-	if len(metricValue) == 0 || len(metricValue) > 120 || hasControlChars(metricValue) {
+	if len(metricValue) == 0 || utf8.RuneCountInString(metricValue) > 120 || hasControlChars(metricValue) {
 		return ValidatedSubmission{}, errors.New("metric_value must be 1-120 printable characters")
 	}
 
@@ -234,7 +238,7 @@ func DecodeAndValidateCreateRequest(raw []byte) (ValidatedSubmission, error) {
 	}
 
 	unit := strings.TrimSpace(req.Unit)
-	if len(unit) > 40 || hasControlChars(unit) {
+	if utf8.RuneCountInString(unit) > 40 || hasControlChars(unit) {
 		return ValidatedSubmission{}, errors.New("unit must be <= 40 printable characters")
 	}
 
@@ -243,7 +247,7 @@ func DecodeAndValidateCreateRequest(raw []byte) (ValidatedSubmission, error) {
 		rawNote = req.Notes
 	}
 	evidenceNote := strings.TrimSpace(rawNote)
-	if len(evidenceNote) > 2000 || strings.ContainsRune(evidenceNote, '\x00') {
+	if utf8.RuneCountInString(evidenceNote) > 2000 || strings.ContainsRune(evidenceNote, '\x00') {
 		return ValidatedSubmission{}, errors.New("evidence_note must be <= 2000 valid characters")
 	}
 
@@ -298,9 +302,14 @@ func DecodeAndValidateStatusUpdateRequest(raw []byte) (UpdateStatusInput, error)
 		return UpdateStatusInput{}, errors.New("review_note is required when status is needs_review or rejected")
 	}
 
+	if status == "verified" && req.SeenAt == nil {
+		return UpdateStatusInput{}, errors.New("seen_at is required when status is verified: send the updated_at of the entry")
+	}
+
 	return UpdateStatusInput{
 		Status:     status,
 		ReviewNote: reviewNote,
+		SeenAt:     req.SeenAt,
 	}, nil
 }
 

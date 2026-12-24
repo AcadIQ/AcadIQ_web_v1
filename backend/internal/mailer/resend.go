@@ -20,10 +20,11 @@ const (
 	// DefaultResendEndpoint is the canonical Resend transactional email API endpoint.
 	DefaultResendEndpoint = "https://api.resend.com/emails"
 
-	inviteEmailSubject  = "Your AcadIQ access is ready"
-	resendHTTPTimeout   = 5 * time.Second
-	maxResendBodyBytes  = 64 * 1024
-	inviteExpiryTimeFmt = "2006-01-02 15:04 UTC"
+	inviteEmailSubject = "Your AcadIQ access is ready"
+	resetEmailSubject  = "Reset your AcadIQ password"
+	resendHTTPTimeout  = 5 * time.Second
+	maxResendBodyBytes = 64 * 1024
+	expiryTimeFmt      = "2006-01-02 15:04 UTC"
 )
 
 var (
@@ -41,9 +42,9 @@ var (
     <li><strong>Login URL:</strong> <a href="{{.LoginURL}}">{{.LoginURL}}</a></li>
     <li><strong>Email:</strong> {{.ToEmail}}</li>
   </ul>
-  <p><strong>Temporary password:</strong></p>
+  <p><strong>One-time password:</strong></p>
   <pre style="background: #f3f4f6; padding: 12px 16px; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 14px;"><code>{{.TempPassword}}</code></pre>
-  <p>This temporary password is valid for 24 hours (expires <strong>{{.ExpiresAtUTC}}</strong>).</p>
+  <p>This one-time password is valid for 24 hours (expires <strong>{{.ExpiresAtUTC}}</strong>).</p>
   <p>You will be asked to create a new password at first sign-in.</p>
   <p style="color: #4b5563; font-size: 13px;">If you did not expect this email, ignore it and contact your administrator.</p>
 </body>
@@ -57,12 +58,40 @@ Your AcadIQ account for {{.InstitutionName}} is ready.
 Sign in using the details below:
 - Login URL: {{.LoginURL}}
 - Email: {{.ToEmail}}
-- Temporary password: {{.TempPassword}}
+- One-time password: {{.TempPassword}}
 
-This temporary password is valid for 24 hours (expires {{.ExpiresAtUTC}}).
+This one-time password is valid for 24 hours (expires {{.ExpiresAtUTC}}).
 You will be asked to create a new password at first sign-in.
 
 If you did not expect this email, ignore it and contact your administrator.
+`))
+
+	resetHTMLTemplate = template.Must(template.New("reset_html").Parse(`<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Reset your AcadIQ password</title>
+</head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #111827; line-height: 1.5; max-width: 600px; margin: 0 auto; padding: 24px;">
+  <p>{{if .FullName}}Hello {{.FullName}},{{else}}Hello,{{end}}</p>
+  <p>We received a request to reset the password of your AcadIQ account{{if .InstitutionName}} for <strong>{{.InstitutionName}}</strong>{{end}}.</p>
+  <p><a href="{{.ResetURL}}">Choose a new password</a></p>
+  <p>The link works once and expires at <strong>{{.ExpiresAtUTC}}</strong>.</p>
+  <p style="color: #4b5563; font-size: 13px;">If you did not ask for this, ignore this email. Your password stays the same.</p>
+</body>
+</html>
+`))
+
+	resetTextTemplate = texttemplate.Must(texttemplate.New("reset_text").Parse(`{{if .FullName}}Hello {{.FullName}},{{else}}Hello,{{end}}
+
+We received a request to reset the password of your AcadIQ account{{if .InstitutionName}} for {{.InstitutionName}}{{end}}.
+
+Choose a new password:
+{{.ResetURL}}
+
+The link works once and expires at {{.ExpiresAtUTC}}.
+
+If you did not ask for this, ignore this email. Your password stays the same.
 `))
 )
 
@@ -99,7 +128,7 @@ type ResendOptions struct {
 	HTTPClient *http.Client
 }
 
-// ResendMailer delivers invite emails via the Resend HTTP API with zero retries and bounded timeouts.
+// ResendMailer delivers account emails via the Resend HTTP API with zero retries and bounded timeouts.
 type ResendMailer struct {
 	apiKey     string
 	fromEmail  string
@@ -144,6 +173,13 @@ type inviteTemplateData struct {
 	ExpiresAtUTC    string
 }
 
+type resetTemplateData struct {
+	FullName        string
+	InstitutionName string
+	ResetURL        string
+	ExpiresAtUTC    string
+}
+
 type resendEmailRequest struct {
 	From    string   `json:"from"`
 	To      []string `json:"to"`
@@ -172,28 +208,61 @@ func (m *ResendMailer) SendInvite(ctx context.Context, msg InviteEmail) error {
 	}
 
 	data := inviteTemplateData{
-		FullName:        strings.TrimSpace(msg.FullName),
-		InstitutionName: strings.TrimSpace(msg.InstitutionName),
+		FullName:        singleLine(msg.FullName),
+		InstitutionName: singleLine(msg.InstitutionName),
 		LoginURL:        loginURL,
 		ToEmail:         toEmail,
 		TempPassword:    msg.TempPassword,
-		ExpiresAtUTC:    msg.ExpiresAt.UTC().Format(inviteExpiryTimeFmt),
+		ExpiresAtUTC:    msg.ExpiresAt.UTC().Format(expiryTimeFmt),
 	}
 
+	return m.deliver(ctx, toEmail, inviteEmailSubject, IdempotencyKey(userID, msg.InviteSeq), inviteHTMLTemplate, inviteTextTemplate, data)
+}
+
+// SendPasswordReset sends a password reset email via Resend without retries.
+func (m *ResendMailer) SendPasswordReset(ctx context.Context, msg PasswordResetEmail) error {
+	if m == nil || m.apiKey == "" || m.fromEmail == "" {
+		return fmt.Errorf("%w: mailer not configured", ErrMailerUnavailable)
+	}
+
+	toEmail := strings.TrimSpace(msg.ToEmail)
+	resetURL := strings.TrimSpace(msg.ResetURL)
+	idempotencyKey := strings.TrimSpace(msg.IdempotencyKey)
+	if toEmail == "" || resetURL == "" || idempotencyKey == "" || msg.ExpiresAt.IsZero() {
+		return fmt.Errorf("%w: missing required password reset fields", ErrMailerUnavailable)
+	}
+	if hasControlChars(m.fromEmail) || hasControlChars(toEmail) || hasControlChars(idempotencyKey) {
+		return fmt.Errorf("%w: invalid control characters in password reset fields", ErrMailerUnavailable)
+	}
+	if !isValidHTTPURL(resetURL) {
+		return fmt.Errorf("%w: invalid reset URL", ErrMailerUnavailable)
+	}
+
+	return m.deliver(ctx, toEmail, resetEmailSubject, idempotencyKey, resetHTMLTemplate, resetTextTemplate, resetTemplateData{
+		FullName:        singleLine(msg.FullName),
+		InstitutionName: singleLine(msg.InstitutionName),
+		ResetURL:        resetURL,
+		ExpiresAtUTC:    msg.ExpiresAt.UTC().Format(expiryTimeFmt),
+	})
+}
+
+// deliver renders both bodies and posts one email with a bounded timeout. Its errors never
+// contain message content, API keys or upstream response text.
+func (m *ResendMailer) deliver(ctx context.Context, toEmail, subject, idempotencyKey string, htmlTmpl *template.Template, textTmpl *texttemplate.Template, data any) error {
 	var htmlBuf bytes.Buffer
-	if err := inviteHTMLTemplate.Execute(&htmlBuf, data); err != nil {
+	if err := htmlTmpl.Execute(&htmlBuf, data); err != nil {
 		return fmt.Errorf("%w: render html template", ErrEmailDeliveryFailed)
 	}
 
 	var textBuf bytes.Buffer
-	if err := inviteTextTemplate.Execute(&textBuf, data); err != nil {
+	if err := textTmpl.Execute(&textBuf, data); err != nil {
 		return fmt.Errorf("%w: render text template", ErrEmailDeliveryFailed)
 	}
 
 	payload, err := json.Marshal(resendEmailRequest{
 		From:    m.fromEmail,
 		To:      []string{toEmail},
-		Subject: inviteEmailSubject,
+		Subject: subject,
 		HTML:    htmlBuf.String(),
 		Text:    textBuf.String(),
 	})
@@ -217,7 +286,7 @@ func (m *ResendMailer) SendInvite(ctx context.Context, msg InviteEmail) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+m.apiKey)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", IdempotencyKey(userID, msg.InviteSeq))
+	req.Header.Set("Idempotency-Key", idempotencyKey)
 
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
@@ -261,6 +330,11 @@ func isValidHTTPURL(raw string) bool {
 		return false
 	}
 	return (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
+}
+
+// singleLine collapses all whitespace so that a name cannot add lines to the plain-text body.
+func singleLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func hasControlChars(s string) bool {

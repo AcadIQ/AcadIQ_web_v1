@@ -17,16 +17,42 @@ import (
 const (
 	defaultListLimit = 50
 	maxListLimit     = 200
+
+	defaultSignInLimit = 20
+	maxSignInLimit     = 100
+
+	// userColumns is the select list read by scanUserRecord.
+	userColumns = `
+		id::text,
+		full_name,
+		username,
+		email,
+		role::text,
+		active,
+		must_change_password,
+		temp_password_expires_at,
+		invite_status,
+		invite_seq,
+		last_login_at,
+		created_at,
+		updated_at`
 )
+
+// likeEscaper escapes the LIKE wildcards so that a search term only matches literally.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // Repository persists and queries user accounts in public.users.
 type Repository interface {
 	CheckUserAvailable(ctx context.Context, actorID, email string, username *string) error
 	CreateUser(ctx context.Context, actorID string, input CreateUserInput) (UserRecord, error)
 	UpdateInviteStatus(ctx context.Context, actorID, userID string, inviteSeq int, status string) error
-	ListUsers(ctx context.Context, actorID string, limit int, cursor string) (ListUsersResponse, error)
+	ListUsers(ctx context.Context, actorID string, filter ListUsersFilter) (ListUsersResponse, error)
 	UpdateUser(ctx context.Context, actorID, userID string, patch UpdateUserPatch) (UserRecord, error)
+	// BulkUpdateUsers applies one role and/or active patch to every id, or to none of them.
+	BulkUpdateUsers(ctx context.Context, actorID string, ids []string, patch UpdateUserPatch) ([]UserRecord, error)
 	GetUser(ctx context.Context, actorID, userID string) (UserRecord, error)
+	// ListRecentSignIns returns the newest sign-in attempts of userID. Only that user and admins see any.
+	ListRecentSignIns(ctx context.Context, actorID, userID string, limit int) ([]SignInEvent, error)
 	PrepareResendInvite(ctx context.Context, actorID, userID string, expiresAt time.Time, onLocked func(context.Context) error) (UserRecord, error)
 }
 
@@ -204,12 +230,14 @@ func (r *PGRepository) UpdateInviteStatus(ctx context.Context, actorID, userID s
 	})
 }
 
-// ListUsers returns a keyset-paginated page of users ordered by created_at DESC, id DESC.
-func (r *PGRepository) ListUsers(ctx context.Context, actorID string, limit int, cursor string) (ListUsersResponse, error) {
+// ListUsers returns a keyset-paginated page of the users matching filter, ordered by
+// created_at DESC, id DESC.
+func (r *PGRepository) ListUsers(ctx context.Context, actorID string, filter ListUsersFilter) (ListUsersResponse, error) {
 	if r == nil || r.runner == nil {
 		return ListUsersResponse{}, db.ErrPoolUnavailable
 	}
 
+	limit := filter.Limit
 	if limit <= 0 {
 		limit = defaultListLimit
 	}
@@ -217,81 +245,19 @@ func (r *PGRepository) ListUsers(ctx context.Context, actorID string, limit int,
 		limit = maxListLimit
 	}
 
-	var hasCursor bool
-	var cursorTime time.Time
-	var cursorID string
-	if cursor != "" {
-		var err error
-		cursorTime, cursorID, err = decodeCursor(cursor)
-		if err != nil {
-			return ListUsersResponse{}, err
-		}
-		hasCursor = true
+	query, args, err := buildListUsersQuery(filter, limit)
+	if err != nil {
+		return ListUsersResponse{}, err
 	}
 
 	items := make([]UserRecord, 0, limit)
-	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
-		var (
-			rows pgx.Rows
-			err  error
-		)
-		if hasCursor {
-			const query = `
-				SELECT
-					id::text,
-					full_name,
-					username,
-					email,
-					role::text,
-					active,
-					must_change_password,
-					temp_password_expires_at,
-					invite_status,
-					invite_seq,
-					last_login_at,
-					created_at,
-					updated_at
-				FROM public.users
-				WHERE (created_at, id) < ($1::timestamptz, $2::uuid)
-				ORDER BY created_at DESC, id DESC
-				LIMIT $3
-			`
-			rows, err = tx.Query(ctx, query, cursorTime, cursorID, limit+1)
-		} else {
-			const query = `
-				SELECT
-					id::text,
-					full_name,
-					username,
-					email,
-					role::text,
-					active,
-					must_change_password,
-					temp_password_expires_at,
-					invite_status,
-					invite_seq,
-					last_login_at,
-					created_at,
-					updated_at
-				FROM public.users
-				ORDER BY created_at DESC, id DESC
-				LIMIT $1
-			`
-			rows, err = tx.Query(ctx, query, limit+1)
-		}
+	err = r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, query, args...)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-
-		for rows.Next() {
-			var u UserRecord
-			if err := scanUserRecord(rows, &u); err != nil {
-				return err
-			}
-			items = append(items, u)
-		}
-		return rows.Err()
+		items, err = collectUserRecords(rows, items)
+		return err
 	})
 	if err != nil {
 		return ListUsersResponse{}, err
@@ -310,12 +276,74 @@ func (r *PGRepository) ListUsers(ctx context.Context, actorID string, limit int,
 	}, nil
 }
 
-// UpdateUser applies partial updates to a user; PG triggers guard invariants and log audits.
-func (r *PGRepository) UpdateUser(ctx context.Context, actorID, userID string, patch UpdateUserPatch) (UserRecord, error) {
-	if r == nil || r.runner == nil {
-		return UserRecord{}, db.ErrPoolUnavailable
+// buildListUsersQuery fetches one row more than limit, which tells whether a next page exists.
+// Every caller-supplied value is a bind parameter.
+func buildListUsersQuery(filter ListUsersFilter, limit int) (string, []any, error) {
+	filter, err := normalizeListFilter(filter)
+	if err != nil {
+		return "", nil, err
 	}
 
+	var conditions []string
+	var args []any
+	bind := func(value any) string {
+		args = append(args, value)
+		return fmt.Sprintf("$%d", len(args))
+	}
+
+	if filter.Cursor != "" {
+		cursorTime, cursorID, err := decodeCursor(filter.Cursor)
+		if err != nil {
+			return "", nil, err
+		}
+		conditions = append(conditions, fmt.Sprintf(
+			"(created_at, id) < (%s::timestamptz, %s::uuid)", bind(cursorTime), bind(cursorID)))
+	}
+	if filter.Query != "" {
+		pattern := bind("%" + likeEscaper.Replace(filter.Query) + "%")
+		conditions = append(conditions, fmt.Sprintf(
+			`(full_name ILIKE %[1]s ESCAPE '\' OR email ILIKE %[1]s ESCAPE '\' OR username ILIKE %[1]s ESCAPE '\')`, pattern))
+	}
+	if filter.Role != "" {
+		conditions = append(conditions, fmt.Sprintf("role = %s::public.app_role", bind(filter.Role)))
+	}
+	switch filter.Status {
+	case UserStatusActive:
+		conditions = append(conditions, "active")
+	case UserStatusDisabled:
+		conditions = append(conditions, "NOT active")
+	case UserStatusPending:
+		conditions = append(conditions, "active AND must_change_password")
+	}
+
+	where := ""
+	if len(conditions) > 0 {
+		where = "WHERE " + strings.Join(conditions, " AND ")
+	}
+	query := fmt.Sprintf(`
+		SELECT %s
+		FROM public.users
+		%s
+		ORDER BY created_at DESC, id DESC
+		LIMIT %s
+	`, userColumns, where, bind(limit+1))
+	return query, args, nil
+}
+
+func collectUserRecords(rows pgx.Rows, into []UserRecord) ([]UserRecord, error) {
+	defer rows.Close()
+	for rows.Next() {
+		var u UserRecord
+		if err := scanUserRecord(rows, &u); err != nil {
+			return nil, err
+		}
+		into = append(into, u)
+	}
+	return into, rows.Err()
+}
+
+// buildUserSetClause renders the SET list shared by the single and the bulk update.
+func buildUserSetClause(patch UpdateUserPatch) (string, []any, error) {
 	setClauses := make([]string, 0, 3)
 	args := make([]any, 0, 4)
 	if patch.FullName != nil {
@@ -331,32 +359,44 @@ func (r *PGRepository) UpdateUser(ctx context.Context, actorID, userID string, p
 		setClauses = append(setClauses, fmt.Sprintf("active = $%d", len(args)))
 	}
 	if len(setClauses) == 0 {
-		return UserRecord{}, errors.New("empty update patch")
+		return "", nil, errors.New("empty update patch")
+	}
+	return strings.Join(setClauses, ", "), args, nil
+}
+
+// lockAdminGuard takes the advisory lock that app.guard_last_active_admin takes when an admin is
+// demoted or disabled. Taking it before any row lock gives all such updates one lock order;
+// otherwise two of them can deadlock, each holding a row the other one's trigger needs.
+func lockAdminGuard(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('public.users.admin_guard', 0))")
+	return err
+}
+
+// UpdateUser applies partial updates to a user; PG triggers guard invariants and log audits.
+func (r *PGRepository) UpdateUser(ctx context.Context, actorID, userID string, patch UpdateUserPatch) (UserRecord, error) {
+	if r == nil || r.runner == nil {
+		return UserRecord{}, db.ErrPoolUnavailable
 	}
 
+	setClause, args, err := buildUserSetClause(patch)
+	if err != nil {
+		return UserRecord{}, err
+	}
 	args = append(args, userID)
 	query := fmt.Sprintf(`
 		UPDATE public.users
 		SET %s
 		WHERE id = $%d::uuid
-		RETURNING
-			id::text,
-			full_name,
-			username,
-			email,
-			role::text,
-			active,
-			must_change_password,
-			temp_password_expires_at,
-			invite_status,
-			invite_seq,
-			last_login_at,
-			created_at,
-			updated_at
-	`, strings.Join(setClauses, ", "), len(args))
+		RETURNING %s
+	`, setClause, len(args), userColumns)
 
 	var updated UserRecord
-	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+	err = r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		if patch.Role != nil || patch.Active != nil {
+			if err := lockAdminGuard(ctx, tx); err != nil {
+				return err
+			}
+		}
 		return scanUserRecord(tx.QueryRow(ctx, query, args...), &updated)
 	})
 	if err != nil {
@@ -366,6 +406,143 @@ func (r *PGRepository) UpdateUser(ctx context.Context, actorID, userID string, p
 		return UserRecord{}, err
 	}
 	return updated, nil
+}
+
+// BulkUpdateUsers applies one role and/or active patch to every id in a single transaction and
+// returns the updated records in the order of ids, without duplicates. If an id is unknown
+// (ErrUserNotFound) or a database guard refuses one row, no user is changed.
+func (r *PGRepository) BulkUpdateUsers(ctx context.Context, actorID string, ids []string, patch UpdateUserPatch) ([]UserRecord, error) {
+	if r == nil || r.runner == nil {
+		return nil, db.ErrPoolUnavailable
+	}
+	if patch.FullName != nil {
+		return nil, errors.New("full_name cannot be updated in bulk")
+	}
+	ids, err := normalizeBulkUserIDs(ids)
+	if err != nil {
+		return nil, err
+	}
+	setClause, args, err := buildUserSetClause(patch)
+	if err != nil {
+		return nil, err
+	}
+	args = append(args, ids)
+	updateQuery := fmt.Sprintf(`
+		UPDATE public.users
+		SET %s
+		WHERE id = ANY($%d::uuid[])
+		RETURNING %s
+	`, setClause, len(args), userColumns)
+
+	var rows []UserRecord
+	err = r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		if err := lockAdminGuard(ctx, tx); err != nil {
+			return err
+		}
+		// Lock in id order, so that overlapping bulk updates queue instead of deadlocking.
+		const lockQuery = `
+			SELECT id
+			FROM public.users
+			WHERE id = ANY($1::uuid[])
+			ORDER BY id
+			FOR NO KEY UPDATE
+		`
+		tag, err := tx.Exec(ctx, lockQuery, ids)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != int64(len(ids)) {
+			return ErrUserNotFound
+		}
+
+		updated, err := tx.Query(ctx, updateQuery, args...)
+		if err != nil {
+			return err
+		}
+		rows, err = collectUserRecords(updated, make([]UserRecord, 0, len(ids)))
+		if err != nil {
+			return err
+		}
+		if len(rows) != len(ids) {
+			return ErrUserNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	byID := make(map[string]UserRecord, len(rows))
+	for _, u := range rows {
+		byID[u.ID] = u
+	}
+	ordered := make([]UserRecord, 0, len(ids))
+	for _, id := range ids {
+		ordered = append(ordered, byID[id])
+	}
+	return ordered, nil
+}
+
+// ListRecentSignIns returns the newest sign-in attempts of userID, newest first. A limit of zero or
+// less means defaultSignInLimit. The RLS policy on login_events lets ssdf_app read every row, so the
+// query itself restricts the history to its owner and to active admins; others get an empty list.
+func (r *PGRepository) ListRecentSignIns(ctx context.Context, actorID, userID string, limit int) ([]SignInEvent, error) {
+	if r == nil || r.runner == nil {
+		return nil, db.ErrPoolUnavailable
+	}
+	if limit <= 0 {
+		limit = defaultSignInLimit
+	}
+	if limit > maxSignInLimit {
+		limit = maxSignInLimit
+	}
+
+	events := make([]SignInEvent, 0, limit)
+	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		const query = `
+			SELECT id::text, at, COALESCE(host(ip), ''), result::text
+			FROM public.login_events
+			WHERE user_id = $1::uuid
+			  AND (
+				user_id = (SELECT app.current_user_id())
+				OR (SELECT app.current_is_admin())
+			  )
+			ORDER BY at DESC, id DESC
+			LIMIT $2
+		`
+		rows, err := tx.Query(ctx, query, userID, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var event SignInEvent
+			var result string
+			if err := rows.Scan(&event.ID, &event.At, &event.IP, &result); err != nil {
+				return err
+			}
+			event.Method = SignInMethodPassword
+			event.Result = signInResult(result)
+			events = append(events, event)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return events, nil
+}
+
+// signInResult maps public.login_result to the API vocabulary.
+func signInResult(loginResult string) string {
+	switch loginResult {
+	case "success":
+		return SignInResultSuccess
+	case "locked":
+		return SignInResultDelayed
+	default:
+		return SignInResultFailure
+	}
 }
 
 // GetUser fetches a single user from public.users.
@@ -443,7 +620,9 @@ func (r *PGRepository) PrepareResendInvite(ctx context.Context, actorID, userID 
 			UPDATE public.users
 			SET invite_seq = invite_seq + 1,
 				invite_status = 'pending',
-				temp_password_expires_at = $1
+				temp_password_expires_at = $1,
+				-- Sessions opened with the earlier one-time password end here.
+				sessions_valid_after = date_trunc('second', now())
 			WHERE id = $2::uuid
 			RETURNING
 				id::text,

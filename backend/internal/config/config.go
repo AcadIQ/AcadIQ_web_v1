@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -24,7 +25,9 @@ const (
 	maxTempPasswordTTL        = 720 * time.Hour
 	defaultLoginMaxFailures   = 5
 	maxLoginMaxFailures       = 100
-	defaultLoginLockoutWindow = 15 * time.Minute
+	defaultLoginMaxFailuresIP = 50
+	maxLoginMaxFailuresIP     = 10000
+	defaultLoginLockoutWindow = 10 * time.Minute
 	maxLoginLockoutWindow     = 24 * time.Hour
 )
 
@@ -47,6 +50,8 @@ type Config struct {
 	AppLoginURL            string
 	TempPasswordTTL        time.Duration
 	LoginMaxFailures       int
+	LoginMaxFailuresIP     int
+	AppResetURL            string
 	LoginLockoutWindow     time.Duration
 	DBQueryTimeout         time.Duration
 }
@@ -181,6 +186,15 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		loginMaxFailures = n
 	}
 
+	loginMaxFailuresIP := max(defaultLoginMaxFailuresIP, loginMaxFailures)
+	if raw, ok := lookup("LOGIN_MAX_FAILURES_IP"); ok && strings.TrimSpace(raw) != "" {
+		n, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || n < 1 || n > maxLoginMaxFailuresIP {
+			return Config{}, fmt.Errorf("invalid LOGIN_MAX_FAILURES_IP %q: must be an integer between 1 and %d", raw, maxLoginMaxFailuresIP)
+		}
+		loginMaxFailuresIP = n
+	}
+
 	loginLockoutWindow := defaultLoginLockoutWindow
 	if raw, ok := lookup("LOGIN_LOCKOUT_WINDOW"); ok && strings.TrimSpace(raw) != "" {
 		d, err := time.ParseDuration(strings.TrimSpace(raw))
@@ -217,6 +231,20 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		cleanedLoginURL = defaultAppLoginURL
 	}
 
+	rawResetURL, _ := lookup("APP_RESET_URL")
+	resetURL, err := resolveResetURL(strings.TrimSpace(rawResetURL), cleanedLoginURL)
+	if err != nil {
+		return Config{}, err
+	}
+
+	if env != "development" {
+		for name, link := range map[string]string{"APP_LOGIN_URL": cleanedLoginURL, "APP_RESET_URL": resetURL} {
+			if !strings.HasPrefix(link, "https://") {
+				return Config{}, fmt.Errorf("invalid %s: emailed links must use https when ENV=%s", name, env)
+			}
+		}
+	}
+
 	cleanedInstitutionName := strings.TrimSpace(institutionName)
 	if cleanedInstitutionName == "" {
 		cleanedInstitutionName = defaultInstitutionName
@@ -240,6 +268,8 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		AppLoginURL:            cleanedLoginURL,
 		TempPasswordTTL:        tempPasswordTTL,
 		LoginMaxFailures:       loginMaxFailures,
+		LoginMaxFailuresIP:     loginMaxFailuresIP,
+		AppResetURL:            resetURL,
 		LoginLockoutWindow:     loginLockoutWindow,
 		DBQueryTimeout:         queryTimeout,
 	}, nil
@@ -255,4 +285,21 @@ func parseOrigins(raw string) []string {
 		}
 	}
 	return origins
+}
+
+// resolveResetURL returns the password reset page address. Unless it is set explicitly,
+// it is the reset page on the same site as the login page.
+func resolveResetURL(explicit, loginURL string) (string, error) {
+	if explicit != "" {
+		u, err := url.Parse(explicit)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return "", fmt.Errorf("invalid APP_RESET_URL: must be an absolute http(s) URL")
+		}
+		return explicit, nil
+	}
+	u, err := url.Parse(loginURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("invalid APP_LOGIN_URL: must be an absolute http(s) URL")
+	}
+	return u.Scheme + "://" + u.Host + "/auth/reset-password", nil
 }

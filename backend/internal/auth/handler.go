@@ -9,7 +9,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/httpx"
@@ -18,30 +20,58 @@ import (
 const (
 	maxAuthBodyBytes     int64 = 32 * 1024
 	defaultMaxFailures         = 5
-	defaultLockoutWindow       = 15 * time.Minute
+	defaultMaxFailuresIP       = 50
+	defaultLockoutWindow       = 10 * time.Minute
 	defaultDummyWorkTime       = 150 * time.Millisecond
 )
 
 // HandlerOptions configures the auth HTTP Handler.
 type HandlerOptions struct {
-	Repo          AuthRepository
-	Turnstile     HumanVerifier
-	Provisioner   AuthProvisioner
-	TrustedCIDRs  []*net.IPNet
-	MaxFailures   int
+	Repo         AuthRepository
+	Turnstile    HumanVerifier
+	Provisioner  AuthProvisioner
+	TrustedCIDRs []*net.IPNet
+	// MaxFailures limits failed logins per email within LockoutWindow (default 5).
+	MaxFailures int
+	// MaxFailuresIP limits failed logins, and separately password reset requests, per
+	// client IP within LockoutWindow (default 50, because a campus can share one IP).
+	MaxFailuresIP int
 	LockoutWindow time.Duration
 	DummyWork     func(context.Context)
+
+	// ResetMailer and ResetURL (absolute http(s) URL of the reset page) are both required
+	// for ForgotPassword, which answers 503 without them.
+	ResetMailer ResetMailer
+	ResetURL    string
+	// ResetTTL is the lifetime of a reset link (default 30 minutes).
+	ResetTTL time.Duration
+	// ResetMaxPerHour limits reset links per account (default 3).
+	ResetMaxPerHour int
+	// Logger defaults to slog.Default().
+	Logger *slog.Logger
 }
 
-// Handler serves /api/v1/auth/login and /api/v1/auth/change-password.
+// Handler serves the /api/v1/auth login, change-password, forgot-password and
+// reset-password endpoints.
 type Handler struct {
 	repo          AuthRepository
 	turnstile     HumanVerifier
 	provisioner   AuthProvisioner
 	trustedCIDRs  []*net.IPNet
 	maxFailures   int
+	maxFailuresIP int
 	lockoutWindow time.Duration
 	dummyWork     func(context.Context)
+
+	resetMailer     ResetMailer
+	resetURL        *url.URL
+	resetTTL        time.Duration
+	resetMaxPerHour int
+	resetLimiter    *ipLimiter
+	background      *backgroundTasks
+	logger          *slog.Logger
+
+	inFlight attemptCounter
 }
 
 // LoginRequest is the request body for POST /api/v1/auth/login.
@@ -94,6 +124,10 @@ func NewHandler(opts HandlerOptions) *Handler {
 	if maxFailures <= 0 {
 		maxFailures = defaultMaxFailures
 	}
+	maxFailuresIP := opts.MaxFailuresIP
+	if maxFailuresIP <= 0 {
+		maxFailuresIP = defaultMaxFailuresIP
+	}
 	lockoutWindow := opts.LockoutWindow
 	if lockoutWindow <= 0 {
 		lockoutWindow = defaultLockoutWindow
@@ -102,6 +136,18 @@ func NewHandler(opts HandlerOptions) *Handler {
 	if dummyWork == nil {
 		dummyWork = defaultDummyWork
 	}
+	resetTTL := opts.ResetTTL
+	if resetTTL <= 0 {
+		resetTTL = defaultResetTTL
+	}
+	resetMaxPerHour := opts.ResetMaxPerHour
+	if resetMaxPerHour <= 0 {
+		resetMaxPerHour = defaultResetMaxPerHour
+	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 
 	return &Handler{
 		repo:          opts.Repo,
@@ -109,8 +155,17 @@ func NewHandler(opts HandlerOptions) *Handler {
 		provisioner:   opts.Provisioner,
 		trustedCIDRs:  opts.TrustedCIDRs,
 		maxFailures:   maxFailures,
+		maxFailuresIP: maxFailuresIP,
 		lockoutWindow: lockoutWindow,
 		dummyWork:     dummyWork,
+
+		resetMailer:     opts.ResetMailer,
+		resetURL:        parseResetURL(opts.ResetURL),
+		resetTTL:        resetTTL,
+		resetMaxPerHour: resetMaxPerHour,
+		resetLimiter:    newIPLimiter(maxFailuresIP, lockoutWindow),
+		background:      newBackgroundTasks(logger),
+		logger:          logger,
 	}
 }
 
@@ -122,13 +177,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req LoginRequest
-	if err := decodeStrictJSON(w, r, maxAuthBodyBytes, &req); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds size limit")
-			return
-		}
-		httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+	if !decodeAuthRequest(w, r, &req) {
 		return
 	}
 
@@ -174,17 +223,25 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		userPtr = &account.UserID
 	}
 
+	// Attempts still being checked count as failures, so that many guesses sent at the same
+	// moment cannot all pass the check below before the first one is recorded.
+	others := h.inFlight.enter(attemptEmail)
+	defer h.inFlight.leave(attemptEmail)
+
 	emailFailures, ipFailures, err := h.repo.CountRecentLoginFailures(r.Context(), attemptEmail, clientIP, h.lockoutWindow)
 	if err != nil {
 		httpx.WriteRepoError(w, err)
 		return
 	}
-	if emailFailures >= int64(h.maxFailures) || ipFailures >= int64(h.maxFailures) {
+	if emailFailures+int64(others) >= int64(h.maxFailures) || ipFailures >= int64(h.maxFailuresIP) {
 		if err := h.repo.RecordLoginEvent(r.Context(), userPtr, attemptEmail, clientIP, LoginResultLocked); err != nil {
 			httpx.WriteRepoError(w, err)
 			return
 		}
 		retryAfter := int(h.lockoutWindow.Seconds())
+		if emailFailures < int64(h.maxFailures) && ipFailures < int64(h.maxFailuresIP) {
+			retryAfter = 1 // only waiting for attempts that are still being checked
+		}
 		if retryAfter < 1 {
 			retryAfter = 1
 		}
@@ -295,19 +352,29 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "missing or malformed bearer token")
 		return
 	}
+
+	// RequirePasswordChanged has normally checked this already. Changing a password must
+	// never depend on the route being wired behind it, so check again here.
+	state, ok := gateStateFromContext(r.Context(), claims.UserID)
+	if !ok {
+		var err error
+		if state, err = h.repo.GetGateState(r.Context(), claims.UserID); err != nil {
+			httpx.WriteRepoError(w, err)
+			return
+		}
+	}
+	if denied := checkAccess(claims, state); denied != nil {
+		httpx.WriteError(w, denied.status, denied.code, denied.message)
+		return
+	}
+
 	if h.provisioner == nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "auth provisioner unavailable")
 		return
 	}
 
 	var req ChangePasswordRequest
-	if err := decodeStrictJSON(w, r, maxAuthBodyBytes, &req); err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			httpx.WriteError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds size limit")
-			return
-		}
-		httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+	if !decodeAuthRequest(w, r, &req) {
 		return
 	}
 
@@ -349,26 +416,44 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.provisioner.UpdateUserPassword(r.Context(), claims.UserID, req.NewPassword); err != nil {
-		if errors.Is(err, ErrAuthProvisionerUnavailable) {
+	// Detached from the client connection: a disconnect between the Supabase update and the
+	// commit would otherwise leave a changed password with the old sessions still valid.
+	detached := context.WithoutCancel(r.Context())
+	txCtx, cancel := context.WithTimeout(detached, resetTxTimeout)
+	defer cancel()
+
+	var denied *accessDenial
+	var authErr error
+	err = h.repo.ChangePassword(txCtx, claims.UserID, func(ctx context.Context, current GateState) error {
+		// Checked again under the lock: an invitation may have been resent, or the
+		// account disabled, since this request was let in.
+		if denied = checkAccess(claims, current); denied != nil {
+			return errAccessDenied
+		}
+		authErr = h.provisioner.UpdateUserPassword(ctx, claims.UserID, req.NewPassword)
+		return authErr
+	})
+	if err != nil {
+		switch {
+		case denied != nil:
+			httpx.WriteError(w, denied.status, denied.code, denied.message)
+		case errors.Is(authErr, ErrAuthProvisionerUnavailable):
 			httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "authentication provider unavailable")
-			return
-		}
-		httpx.WriteError(w, http.StatusBadGateway, "upstream_error", "failed to update password in authentication provider")
-		return
-	}
-
-	if err := h.repo.CompletePasswordChange(r.Context(), claims.UserID); err != nil {
-		if errors.Is(err, ErrAccountNotFound) {
+		case authErr != nil:
+			httpx.WriteError(w, http.StatusBadGateway, "upstream_error", "failed to update password in authentication provider")
+		case errors.Is(err, ErrAccountNotFound):
 			httpx.WriteError(w, http.StatusForbidden, "account_inactive", "user account is inactive")
-			return
+		default:
+			h.logger.Error("password change failed", "user_id", claims.UserID, "reason", safeErrorReason(err))
+			httpx.WriteRepoError(w, err)
 		}
-		httpx.WriteRepoError(w, err)
 		return
 	}
 
-	if err := h.provisioner.LogoutOthers(r.Context(), bearerToken, claims.UserID); err != nil {
-		slog.Default().Warn("failed to revoke other sessions after password change", "user_id", claims.UserID)
+	revokeCtx, cancelRevoke := context.WithTimeout(detached, resetRevokeTimeout)
+	defer cancelRevoke()
+	if err := h.provisioner.LogoutOthers(revokeCtx, bearerToken, claims.UserID); err != nil {
+		h.logger.Warn("failed to revoke other sessions after password change", "user_id", claims.UserID)
 	}
 
 	w.WriteHeader(http.StatusNoContent)
@@ -412,4 +497,32 @@ func decodeStrictJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, ds
 		return errors.New("unexpected trailing JSON data")
 	}
 	return nil
+}
+
+var errAccessDenied = errors.New("access denied")
+
+// attemptCounter counts the sign-in attempts being checked right now, per account.
+type attemptCounter struct {
+	mu     sync.Mutex
+	counts map[string]int
+}
+
+// enter adds an attempt and returns how many others were already running.
+func (c *attemptCounter) enter(key string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.counts == nil {
+		c.counts = make(map[string]int)
+	}
+	others := c.counts[key]
+	c.counts[key]++
+	return others
+}
+
+func (c *attemptCounter) leave(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.counts[key]--; c.counts[key] <= 0 {
+		delete(c.counts, key)
+	}
 }

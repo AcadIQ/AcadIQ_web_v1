@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,6 +26,7 @@ import (
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/httpx"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/mailer"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/overview"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/ownership"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/submissions"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/users"
 )
@@ -47,6 +50,8 @@ type Dependencies struct {
 	AdminHandler       *admin.Handler
 	UsersHandler       *users.Handler
 	SubmissionsHandler *submissions.Handler
+	OwnershipHandler   *ownership.Handler
+	DenialRecorder     auth.DenialRecorder
 }
 
 type usersAuthAdminAdapter struct {
@@ -104,6 +109,22 @@ func (a usersMailerAdapter) SendInvite(ctx context.Context, msg users.InviteMess
 	})
 }
 
+type resetMailerAdapter struct {
+	client          mailer.Mailer
+	institutionName string
+}
+
+func (a resetMailerAdapter) SendPasswordReset(ctx context.Context, msg auth.PasswordResetMessage) error {
+	return a.client.SendPasswordReset(ctx, mailer.PasswordResetEmail{
+		ToEmail:         msg.ToEmail,
+		FullName:        msg.FullName,
+		InstitutionName: a.institutionName,
+		ResetURL:        msg.ResetURL,
+		IdempotencyKey:  msg.IdempotencyKey,
+		ExpiresAt:       msg.ExpiresAt,
+	})
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
@@ -117,6 +138,10 @@ func main() {
 	if err := auth.RequireInProduction(cfg.Env, cfg.TurnstileSecretKey); err != nil {
 		logger.Error("production security check failed", "error", err)
 		os.Exit(1)
+	}
+
+	if cfg.Env != "development" && len(cfg.TrustedProxyCIDRs) == 0 {
+		logger.Warn("TRUSTED_PROXY_CIDRS is empty: behind a proxy, all users would share one address and one sign-in limit")
 	}
 
 	var pool *pgxpool.Pool
@@ -135,56 +160,8 @@ func main() {
 	}
 
 	runner := db.NewPoolRunner(pool, cfg.DBQueryTimeout)
-	verifier := auth.NewVerifier(auth.VerifierOptions{
-		JWTSecret:   cfg.SupabaseJWTSecret,
-		JWKSURL:     cfg.SupabaseJWKSURL,
-		SupabaseURL: cfg.SupabaseURL,
-	})
-	permChecker := auth.NewPGPermissionChecker(runner)
-	turnstileVerifier := auth.NewTurnstileVerifierWithOptions(auth.TurnstileOptions{
-		SecretKey: cfg.TurnstileSecretKey,
-		Env:       cfg.Env,
-		Logger:    logger,
-	})
-	authRepo := auth.NewPGRepository(runner)
-	authProvisioner := auth.NewSupabaseAuthProvisioner(cfg.SupabaseURL, cfg.SupabaseServiceRoleKey, cfg.SupabaseAnonKey, nil)
-	resendMailer := mailer.NewResendMailer(cfg.ResendAPIKey, cfg.ResendFromEmail)
-
-	authHandler := auth.NewHandler(auth.HandlerOptions{
-		Repo:          authRepo,
-		Turnstile:     turnstileVerifier,
-		Provisioner:   authProvisioner,
-		TrustedCIDRs:  cfg.TrustedProxyCIDRs,
-		MaxFailures:   cfg.LoginMaxFailures,
-		LockoutWindow: cfg.LoginLockoutWindow,
-	})
-	overviewHandler := overview.NewHandler(overview.NewPGRepository(runner, cfg.InstitutionName))
-	adminHandler := admin.NewHandler(admin.NewPGRepository(runner, cfg.InstitutionName))
-	usersHandler := users.NewHandler(users.HandlerOptions{
-		Repo:            users.NewPGRepository(runner),
-		AuthAdmin:       usersAuthAdminAdapter{provisioner: authProvisioner},
-		Mailer:          usersMailerAdapter{client: resendMailer},
-		InstitutionName: cfg.InstitutionName,
-		LoginURL:        cfg.AppLoginURL,
-		TempPasswordTTL: cfg.TempPasswordTTL,
-		Logger:          logger,
-	})
-	submissionsHandler := submissions.NewHandler(submissions.NewPGRepository(runner))
-
-	router := NewRouter(Dependencies{
-		Logger:             logger,
-		AllowedOrigins:     cfg.AllowedOrigins,
-		TrustedCIDRs:       cfg.TrustedProxyCIDRs,
-		Pinger:             runner,
-		Verifier:           verifier,
-		GateRepo:           authRepo,
-		PermissionChecker:  permChecker,
-		AuthHandler:        authHandler,
-		OverviewHandler:    overviewHandler,
-		AdminHandler:       adminHandler,
-		UsersHandler:       usersHandler,
-		SubmissionsHandler: submissionsHandler,
-	})
+	deps := newDependencies(cfg, runner, mailer.NewResendMailer(cfg.ResendAPIKey, cfg.ResendFromEmail), logger)
+	router := NewRouter(deps)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -224,14 +201,82 @@ func main() {
 		logger.Error("graceful shutdown failed", "error", err)
 		os.Exit(1)
 	}
+	if err := deps.AuthHandler.WaitBackground(shutdownCtx); err != nil {
+		logger.Warn("background work did not finish before shutdown", "error", err)
+	}
 	logger.Info("acadiq server stopped cleanly")
+}
+
+// newDependencies builds every repository and handler from the configuration.
+func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Mailer, logger *slog.Logger) Dependencies {
+	verifier := auth.NewVerifier(auth.VerifierOptions{
+		JWTSecret:   cfg.SupabaseJWTSecret,
+		JWKSURL:     cfg.SupabaseJWKSURL,
+		SupabaseURL: cfg.SupabaseURL,
+	})
+	permChecker := auth.NewPGPermissionChecker(runner)
+	turnstileVerifier := auth.NewTurnstileVerifierWithOptions(auth.TurnstileOptions{
+		SecretKey: cfg.TurnstileSecretKey,
+		Env:       cfg.Env,
+		Logger:    logger,
+	})
+	authRepo := auth.NewPGRepository(runner)
+	authProvisioner := auth.NewSupabaseAuthProvisioner(cfg.SupabaseURL, cfg.SupabaseServiceRoleKey, cfg.SupabaseAnonKey, nil)
+
+	authHandler := auth.NewHandler(auth.HandlerOptions{
+		Repo:          authRepo,
+		Turnstile:     turnstileVerifier,
+		Provisioner:   authProvisioner,
+		TrustedCIDRs:  cfg.TrustedProxyCIDRs,
+		MaxFailures:   cfg.LoginMaxFailures,
+		MaxFailuresIP: cfg.LoginMaxFailuresIP,
+		LockoutWindow: cfg.LoginLockoutWindow,
+		ResetMailer:   resetMailerAdapter{client: mail, institutionName: cfg.InstitutionName},
+		ResetURL:      cfg.AppResetURL,
+		Logger:        logger,
+	})
+	overviewHandler := overview.NewHandler(overview.NewPGRepository(runner, cfg.InstitutionName))
+	adminHandler := admin.NewHandler(admin.NewPGRepository(runner, cfg.InstitutionName))
+	usersRepo := users.NewPGRepository(runner)
+	usersHandler := users.NewHandler(users.HandlerOptions{
+		Repo:            usersRepo,
+		AuthAdmin:       usersAuthAdminAdapter{provisioner: authProvisioner},
+		Mailer:          usersMailerAdapter{client: mail},
+		InstitutionName: cfg.InstitutionName,
+		LoginURL:        cfg.AppLoginURL,
+		TempPasswordTTL: cfg.TempPasswordTTL,
+		Logger:          logger,
+	})
+	submissionsHandler := submissions.NewHandler(submissions.NewPGRepository(runner))
+	ownershipHandler := ownership.NewHandler(ownership.HandlerOptions{
+		Repo:   ownership.NewPGRepository(runner),
+		Users:  usersRepo,
+		Logger: logger,
+	})
+
+	return Dependencies{
+		Logger:             logger,
+		AllowedOrigins:     cfg.AllowedOrigins,
+		TrustedCIDRs:       cfg.TrustedProxyCIDRs,
+		Pinger:             runner,
+		Verifier:           verifier,
+		GateRepo:           authRepo,
+		PermissionChecker:  permChecker,
+		AuthHandler:        authHandler,
+		OverviewHandler:    overviewHandler,
+		AdminHandler:       adminHandler,
+		UsersHandler:       usersHandler,
+		SubmissionsHandler: submissionsHandler,
+		OwnershipHandler:   ownershipHandler,
+		DenialRecorder:     authRepo,
+	}
 }
 
 // NewRouter constructs the chi HTTP router with security, CORS, compression, and RBAC routes.
 func NewRouter(deps Dependencies) http.Handler {
 	r := chi.NewRouter()
 
-	r.Use(middleware.RequestID)
+	r.Use(requestID)
 	r.Use(auth.ClientIPMiddleware(deps.TrustedCIDRs))
 	r.Use(auth.SecurityHeaders())
 	r.Use(requestLogger(deps.Logger))
@@ -244,11 +289,20 @@ func NewRouter(deps Dependencies) http.Handler {
 	r.Route("/api/v1", func(api chi.Router) {
 		if deps.AuthHandler != nil {
 			api.Post("/auth/login", deps.AuthHandler.Login)
+			api.Post("/auth/forgot-password", deps.AuthHandler.ForgotPassword)
+			api.Post("/auth/reset-password", deps.AuthHandler.ResetPassword)
 		}
 
 		api.Group(func(authed chi.Router) {
 			authed.Use(auth.Authenticate(deps.Verifier))
+			if deps.DenialRecorder != nil {
+				authed.Use(auth.RecordDenials(deps.DenialRecorder))
+			}
 			authed.Use(auth.RequirePasswordChanged(deps.GateRepo))
+
+			// Permission checks read the role from the database, never from the token.
+			manageUsers := auth.RequirePermission(deps.PermissionChecker, "manage", "user")
+			manageOwnership := auth.RequirePermission(deps.PermissionChecker, "manage", "ownership")
 
 			authed.Get("/auth/me", deps.AdminHandler.GetMe)
 			if deps.AuthHandler != nil {
@@ -272,46 +326,49 @@ func NewRouter(deps Dependencies) http.Handler {
 				),
 			).Get("/admin/control-state", deps.AdminHandler.GetControlState)
 
-			authed.With(
-				auth.RequireRole("admin"),
-				auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
-			).Put("/admin/control-state", deps.AdminHandler.PutControlState)
+			authed.With(manageUsers).Put("/admin/control-state", deps.AdminHandler.PutControlState)
 
-			authed.With(
-				auth.RequireRole("admin"),
-				auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
-			).Post("/admin/observations", deps.AdminHandler.CreateObservation)
+			authed.With(manageUsers).Post("/admin/observations", deps.AdminHandler.CreateObservation)
 
-			authed.With(
-				auth.RequireRole("admin"),
-				auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
-			).Patch("/admin/observations/{id}", deps.AdminHandler.UpdateObservation)
+			authed.With(manageUsers).Patch("/admin/observations/{id}", deps.AdminHandler.UpdateObservation)
 
-			authed.With(
-				auth.RequireRole("admin"),
-				auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
-			).Delete("/admin/observations/{id}", deps.AdminHandler.DeleteObservation)
+			authed.With(manageUsers).Delete("/admin/observations/{id}", deps.AdminHandler.DeleteObservation)
 
 			if deps.UsersHandler != nil {
-				authed.With(
-					auth.RequireRole("admin"),
-					auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
-				).Get("/admin/users", deps.UsersHandler.ListUsers)
+				authed.With(manageUsers).Get("/admin/users", deps.UsersHandler.ListUsers)
+
+				authed.With(manageUsers).Post("/admin/users", deps.UsersHandler.CreateUser)
+
+				authed.With(manageUsers).Patch("/admin/users/bulk", deps.UsersHandler.BulkUpdateUsers)
+				authed.With(manageUsers).Patch("/admin/users/{id}", deps.UsersHandler.UpdateUser)
+
+				authed.With(manageUsers).Post("/admin/users/{id}/resend-invite", deps.UsersHandler.ResendInvite)
+			}
+
+			if deps.OwnershipHandler != nil {
+				h := deps.OwnershipHandler
+				authed.Get("/profile/me", h.GetProfile)
+				authed.With(manageUsers).Get("/admin/users/{id}", h.GetUserDetail)
+
+				authed.With(manageOwnership).Get("/admin/ownership", h.ListOwnership)
+				authed.With(manageOwnership).Post("/admin/ownership/assign", h.Assign)
+				authed.With(manageOwnership).Post("/admin/ownership/{id}/end", h.End)
+				authed.With(manageOwnership).Post("/admin/handover/preview", h.PreviewHandover)
+				authed.With(manageOwnership).Post("/admin/handover/execute", h.ExecuteHandover)
 
 				authed.With(
-					auth.RequireRole("admin"),
-					auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
-				).Post("/admin/users", deps.UsersHandler.CreateUser)
-
+					auth.RequireAnyPermission(
+						deps.PermissionChecker,
+						auth.Permission{Action: "read", Resource: "record"},
+						auth.Permission{Action: "read", Resource: "snapshot"},
+					),
+				).Get("/workspace/items", h.ListWorkspace)
 				authed.With(
-					auth.RequireRole("admin"),
-					auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
-				).Patch("/admin/users/{id}", deps.UsersHandler.UpdateUser)
-
+					auth.RequirePermission(deps.PermissionChecker, "write", "record"),
+				).Put("/workspace/items/{id}", h.SaveValue)
 				authed.With(
-					auth.RequireRole("admin"),
-					auth.RequirePermission(deps.PermissionChecker, "manage", "user"),
-				).Post("/admin/users/{id}/resend-invite", deps.UsersHandler.ResendInvite)
+					auth.RequirePermission(deps.PermissionChecker, "verify", "record"),
+				).Post("/workspace/items/{id}/verify", h.VerifyValue)
 			}
 
 			if deps.SubmissionsHandler != nil {
@@ -331,6 +388,18 @@ func NewRouter(deps Dependencies) http.Handler {
 	})
 
 	return r
+}
+
+// requestID gives every request a short reference code, returned in X-Request-Id so a
+// person can quote it when asking for help. A code sent by the client is ignored.
+func requestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b [6]byte
+		_, _ = rand.Read(b[:])
+		id := hex.EncodeToString(b[:])
+		w.Header().Set("X-Request-Id", id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), middleware.RequestIDKey, id)))
+	})
 }
 
 func healthzHandler(pinger DBPinger) http.HandlerFunc {
@@ -382,6 +451,7 @@ func corsMiddleware(allowedOrigins []string) func(http.Handler) http.Handler {
 					w.Header().Set("Access-Control-Allow-Origin", origin)
 					w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, POST, PATCH, DELETE, OPTIONS")
 					w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+					w.Header().Set("Access-Control-Expose-Headers", "X-Request-Id, Retry-After")
 					w.Header().Set("Access-Control-Max-Age", "600")
 				}
 			}

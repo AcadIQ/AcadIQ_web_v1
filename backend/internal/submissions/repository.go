@@ -24,6 +24,10 @@ var (
 	ErrSubmissionNotFound = errors.New("submission not found")
 	// ErrInvalidCursor indicates a malformed pagination cursor.
 	ErrInvalidCursor = errors.New("invalid pagination cursor")
+	// ErrActorNotPermitted indicates the actor's stored role does not allow the operation.
+	ErrActorNotPermitted = errors.New("actor role does not permit this operation")
+	// ErrValueChanged means the entry was edited after the reviewer opened it.
+	ErrValueChanged = errors.New("submission changed after it was opened")
 )
 
 // Repository persists and retrieves institutional metric submissions.
@@ -377,6 +381,8 @@ func (r *PGRepository) List(ctx context.Context, userID string, filter ListFilte
 }
 
 // Create inserts a submission into public.submissions and logs submission.created in public.audit_log.
+// An owner needs a current assignment on the element; an element new to the catalogue is added to
+// public.ownership_items when an admin submits it. ownership.AsError explains a refusal.
 func (r *PGRepository) Create(ctx context.Context, userID string, input ValidatedSubmission) (SubmissionRecord, error) {
 	if r == nil || r.runner == nil {
 		return SubmissionRecord{}, db.ErrPoolUnavailable
@@ -434,8 +440,26 @@ func (r *PGRepository) Create(ctx context.Context, userID string, input Validate
 		VALUES ((SELECT app.current_user_id()), 'submission.created', 'submission', $1, $2::jsonb)
 	`
 
+	const addItemQuery = `
+		INSERT INTO public.ownership_items (framework_code, element_code, title, unit)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (framework_code, element_code) DO NOTHING
+	`
+
 	var created SubmissionRecord
 	err := r.runner.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		var role *string
+		if err := tx.QueryRow(ctx, `SELECT app.current_user_role()::text`).Scan(&role); err != nil {
+			return err
+		}
+		if role != nil && *role == "admin" {
+			if _, err := tx.Exec(ctx, addItemQuery, input.FrameworkCode, input.ElementCode, input.MetricLabel, input.Unit); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(ctx, `SELECT app.assert_can_edit_item($1::text, $2::text)`, input.FrameworkCode, input.ElementCode); err != nil {
+			return err
+		}
+
 		if err := scanSubmissionRecord(
 			tx.QueryRow(
 				ctx,
@@ -474,19 +498,19 @@ func (r *PGRepository) Create(ctx context.Context, userID string, input Validate
 }
 
 // UpdateStatus locks the submission row FOR UPDATE, enforces the 4-eyes rule, updates workflow status,
-// and records submission.status_changed in public.audit_log.
+// and records submission.status_changed in public.audit_log. The actor and role come from the
+// database session; input.ActorID and input.ActorRole are ignored because a token may be out of date.
 func (r *PGRepository) UpdateStatus(ctx context.Context, userID string, input UpdateStatusInput) (SubmissionRecord, error) {
 	if r == nil || r.runner == nil {
 		return SubmissionRecord{}, db.ErrPoolUnavailable
 	}
 
-	actorID := strings.TrimSpace(input.ActorID)
-	if actorID == "" {
-		actorID = userID
-	}
-
 	const lockQuery = `
-		SELECT submitted_by::text, status::text
+		SELECT
+			status::text,
+			submitted_by = (SELECT app.current_user_id()),
+			COALESCE((SELECT app.current_user_role())::text, ''),
+			($2::timestamptz IS NULL OR updated_at = $2::timestamptz)
 		FROM public.submissions
 		WHERE id = $1::uuid
 		FOR UPDATE
@@ -498,7 +522,7 @@ func (r *PGRepository) UpdateStatus(ctx context.Context, userID string, input Up
 			SET
 				status      = $2::public.submission_status,
 				review_note = $3,
-				verified_by = CASE WHEN $2::text = 'submitted' THEN NULL::uuid ELSE $4::uuid END,
+				verified_by = CASE WHEN $2::text = 'submitted' THEN NULL::uuid ELSE (SELECT app.current_user_id()) END,
 				verified_at = CASE WHEN $2::text = 'submitted' THEN NULL::timestamptz ELSE now() END
 			WHERE id = $1::uuid
 			RETURNING
@@ -538,22 +562,30 @@ func (r *PGRepository) UpdateStatus(ctx context.Context, userID string, input Up
 	var updated SubmissionRecord
 	err := r.runner.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		var (
-			oldSubmittedBy string
-			oldStatus      string
+			oldStatus string
+			isOwn     bool
+			actorRole string
+			unchanged bool
 		)
-		if err := tx.QueryRow(ctx, lockQuery, input.ID).Scan(&oldSubmittedBy, &oldStatus); err != nil {
+		if err := tx.QueryRow(ctx, lockQuery, input.ID, input.SeenAt).Scan(&oldStatus, &isOwn, &actorRole, &unchanged); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrSubmissionNotFound
 			}
 			return mapSubmissionPGError(err)
 		}
 
-		if input.Status == "verified" && oldSubmittedBy == actorID && !strings.EqualFold(strings.TrimSpace(input.ActorRole), "admin") {
+		if actorRole != "admin" && actorRole != "reviewer" {
+			return ErrActorNotPermitted
+		}
+		if input.Status == "verified" && isOwn && actorRole != "admin" {
 			return ErrSelfVerificationForbidden
+		}
+		if !unchanged {
+			return ErrValueChanged
 		}
 
 		if err := scanSubmissionRecord(
-			tx.QueryRow(ctx, updateQuery, input.ID, input.Status, input.ReviewNote, actorID),
+			tx.QueryRow(ctx, updateQuery, input.ID, input.Status, input.ReviewNote),
 			&updated,
 		); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

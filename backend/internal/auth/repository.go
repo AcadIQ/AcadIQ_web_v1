@@ -14,8 +14,13 @@ import (
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
 )
 
-// ErrAccountNotFound indicates the authenticated user row does not exist in public.users.
-var ErrAccountNotFound = errors.New("account not found")
+var (
+	// ErrAccountNotFound indicates the authenticated user row does not exist in public.users.
+	ErrAccountNotFound = errors.New("account not found")
+	// ErrInvalidResetToken indicates a password reset token that is unknown, used or expired,
+	// or whose user is inactive.
+	ErrInvalidResetToken = errors.New("invalid password reset token")
+)
 
 var usernamePattern = regexp.MustCompile(`^[a-z0-9_.-]{3,32}$`)
 
@@ -39,12 +44,39 @@ type LoginAccount struct {
 	Active   bool
 }
 
-// GateState holds the forced-password-change gate state returned by app.get_gate_state.
+// GateState holds the live account, role and session state returned by app.get_access_state.
 type GateState struct {
 	Exists             bool
 	Active             bool
 	MustChangePassword bool
 	TempExpired        bool
+	// Role is the live public.users role; empty when the source does not supply it.
+	Role string
+	// SessionsValidAfter refuses every token issued before it; nil means no restriction.
+	SessionsValidAfter *time.Time
+}
+
+// PasswordResetRequest describes a reset token to store. Only the token's hash is passed on.
+type PasswordResetRequest struct {
+	Email      string
+	TokenHash  string
+	ClientIP   string
+	TTL        time.Duration
+	MaxPerHour int
+}
+
+// PasswordResetAccount is the recipient of a stored reset token.
+type PasswordResetAccount struct {
+	UserID   string
+	Email    string
+	FullName string
+}
+
+// PasswordResetClaim identifies the user whose reset token was claimed.
+type PasswordResetClaim struct {
+	UserID   string
+	Email    string
+	Username string
 }
 
 // GateRepository retrieves live account and gate state for authenticated users.
@@ -60,12 +92,27 @@ type AuthRepository interface {
 	RecordLoginEvent(ctx context.Context, userID *string, email, clientIP string, result LoginResult) error
 	TouchLastLogin(ctx context.Context, userID string) error
 	GetUserForPasswordChange(ctx context.Context, userID string) (email, username string, err error)
-	CompletePasswordChange(ctx context.Context, userID string) error
+	// ChangePassword locks the account, passes its current state to onLocked and completes
+	// the change, all in one transaction. An error from onLocked changes nothing.
+	ChangePassword(ctx context.Context, userID string, onLocked func(context.Context, GateState) error) error
+	// CreatePasswordReset stores a reset token. It returns false when the account may not
+	// reset its password now (unknown, inactive, still onboarding, or over the hourly limit).
+	CreatePasswordReset(ctx context.Context, req PasswordResetRequest) (PasswordResetAccount, bool, error)
+	// ResetPassword claims the token, runs onClaimed and completes the reset in one
+	// transaction. Any error, including one from onClaimed, rolls the claim back so the
+	// token stays usable. It returns ErrInvalidResetToken when nothing can be claimed.
+	ResetPassword(ctx context.Context, tokenHash string, onClaimed func(context.Context, PasswordResetClaim) error) error
 }
 
-// PGRepository implements AuthRepository and GateRepository using parameterized pgx queries via ssdf_app.
+type txRunner interface {
+	db.TxRunner
+	db.PreAuthTxRunner
+}
+
+// PGRepository implements AuthRepository, GateRepository and DenialRecorder using
+// parameterized pgx queries via ssdf_app.
 type PGRepository struct {
-	runner *db.PoolRunner
+	runner txRunner
 }
 
 // NewPGRepository creates a PostgreSQL-backed AuthRepository.
@@ -171,7 +218,7 @@ func (r *PGRepository) TouchLastLogin(ctx context.Context, userID string) error 
 	})
 }
 
-// GetGateState fetches live user active and password gate flags via app.get_gate_state.
+// GetGateState fetches the live account, role and session state via app.get_access_state.
 func (r *PGRepository) GetGateState(ctx context.Context, userID string) (GateState, error) {
 	if r == nil || r.runner == nil {
 		return GateState{}, db.ErrPoolUnavailable
@@ -182,18 +229,29 @@ func (r *PGRepository) GetGateState(ctx context.Context, userID string) (GateSta
 
 	var state GateState
 	err := r.runner.WithTx(ctx, func(tx pgx.Tx) error {
-		return tx.QueryRow(
-			ctx,
-			`SELECT user_exists, active, must_change_password, temp_expired
-			   FROM app.get_gate_state($1::uuid)`,
-			userID,
-		).Scan(
-			&state.Exists,
-			&state.Active,
-			&state.MustChangePassword,
-			&state.TempExpired,
-		)
+		var err error
+		state, err = queryAccessState(ctx, tx, userID)
+		return err
 	})
+	return state, err
+}
+
+func queryAccessState(ctx context.Context, tx pgx.Tx, userID string) (GateState, error) {
+	var state GateState
+	err := tx.QueryRow(
+		ctx,
+		`SELECT user_exists, active, must_change_password, temp_expired,
+		        COALESCE(role, ''), sessions_valid_after
+		   FROM app.get_access_state($1::uuid)`,
+		userID,
+	).Scan(
+		&state.Exists,
+		&state.Active,
+		&state.MustChangePassword,
+		&state.TempExpired,
+		&state.Role,
+		&state.SessionsValidAfter,
+	)
 	if err != nil {
 		return GateState{}, err
 	}
@@ -224,19 +282,36 @@ func (r *PGRepository) GetUserForPasswordChange(ctx context.Context, userID stri
 	return email, username, nil
 }
 
-// CompletePasswordChange clears the onboarding gate and records user.password_changed in one transaction.
-func (r *PGRepository) CompletePasswordChange(ctx context.Context, userID string) error {
+// ChangePassword holds the account's row lock while onLocked updates Supabase, so that a
+// resent invitation cannot replace the password in between. It then clears the onboarding
+// gate, ends older sessions and records the change.
+func (r *PGRepository) ChangePassword(ctx context.Context, userID string, onLocked func(context.Context, GateState) error) error {
 	if r == nil || r.runner == nil {
 		return db.ErrPoolUnavailable
 	}
+	if onLocked == nil {
+		return errors.New("onLocked callback must not be nil")
+	}
 
 	return r.runner.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM public.users WHERE id = $1::uuid FOR UPDATE`, userID); err != nil {
+			return err
+		}
+		state, err := queryAccessState(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if err := onLocked(ctx, state); err != nil {
+			return err
+		}
+
 		tag, err := tx.Exec(
 			ctx,
 			`UPDATE public.users
 			    SET must_change_password = false,
 			        temp_password_expires_at = NULL,
-			        invite_status = 'accepted'
+			        invite_status = 'accepted',
+			        sessions_valid_after = date_trunc('second', now() - interval '2 seconds')
 			  WHERE id = (SELECT app.current_user_id())`,
 		)
 		if err != nil {
@@ -256,6 +331,97 @@ func (r *PGRepository) CompletePasswordChange(ctx context.Context, userID string
 			     (SELECT app.current_user_id())::text,
 			     '{"source":"self_service_change_password"}'::jsonb
 			 )`,
+		)
+		return err
+	})
+}
+
+// CreatePasswordReset stores a reset token hash via app.create_password_reset.
+func (r *PGRepository) CreatePasswordReset(ctx context.Context, req PasswordResetRequest) (PasswordResetAccount, bool, error) {
+	if r == nil || r.runner == nil {
+		return PasswordResetAccount{}, false, db.ErrPoolUnavailable
+	}
+
+	var ipPtr *string
+	if cleanIP := strings.TrimSpace(req.ClientIP); cleanIP != "" {
+		ipPtr = &cleanIP
+	}
+
+	var out PasswordResetAccount
+	err := r.runner.WithTx(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(
+			ctx,
+			`SELECT user_id::text, email, full_name
+			   FROM app.create_password_reset($1, $2, $3::inet, $4::interval, $5::integer)`,
+			req.Email,
+			req.TokenHash,
+			ipPtr,
+			formatPGInterval(req.TTL),
+			req.MaxPerHour,
+		).Scan(&out.UserID, &out.Email, &out.FullName)
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return PasswordResetAccount{}, false, nil
+		}
+		return PasswordResetAccount{}, false, err
+	}
+	return out, true, nil
+}
+
+// ResetPassword claims a reset token, runs onClaimed while the token row is locked, and
+// completes the reset, all in one transaction.
+func (r *PGRepository) ResetPassword(ctx context.Context, tokenHash string, onClaimed func(context.Context, PasswordResetClaim) error) error {
+	if r == nil || r.runner == nil {
+		return db.ErrPoolUnavailable
+	}
+	if onClaimed == nil {
+		return errors.New("onClaimed callback must not be nil")
+	}
+
+	return r.runner.WithTx(ctx, func(tx pgx.Tx) error {
+		var claim PasswordResetClaim
+		err := tx.QueryRow(
+			ctx,
+			`SELECT user_id::text, email, COALESCE(username, '')
+			   FROM app.claim_password_reset($1)`,
+			tokenHash,
+		).Scan(&claim.UserID, &claim.Email, &claim.Username)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrInvalidResetToken
+			}
+			return err
+		}
+
+		if err := onClaimed(ctx, claim); err != nil {
+			return err
+		}
+
+		_, err = tx.Exec(ctx, `SELECT app.complete_password_reset($1::uuid)`, claim.UserID)
+		return err
+	})
+}
+
+// RecordDenial appends an access.denied audit row with the user as actor.
+func (r *PGRepository) RecordDenial(ctx context.Context, userID, route, requestID string) error {
+	if r == nil || r.runner == nil {
+		return db.ErrPoolUnavailable
+	}
+
+	return r.runner.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(
+			ctx,
+			`INSERT INTO public.audit_log (actor_id, action, target_type, target_id, detail)
+			 VALUES (
+			     (SELECT app.current_user_id()),
+			     'access.denied',
+			     'route',
+			     $1,
+			     jsonb_build_object('request_id', $2::text)
+			 )`,
+			route,
+			requestID,
 		)
 		return err
 	})

@@ -255,6 +255,16 @@ DECLARE
     v_actor uuid := app.current_user_id();
     v_role  public.app_role;
 BEGIN
+    -- A reviewer judges entries and never rewrites them. Otherwise a reviewer could move
+    -- their own entry to another name and then verify it.
+    IF (NEW.submitted_by, NEW.framework_code, NEW.element_code, NEW.reporting_period, NEW.metric_value, NEW.evidence_note)
+       IS DISTINCT FROM
+       (OLD.submitted_by, OLD.framework_code, OLD.element_code, OLD.reporting_period, OLD.metric_value, OLD.evidence_note)
+       AND app.current_user_role() = 'reviewer'::public.app_role
+    THEN
+        RAISE EXCEPTION 'A reviewer may not change a submitted entry' USING ERRCODE = '42501';
+    END IF;
+
     IF NEW.status = 'verified'::public.submission_status
        AND (
            OLD.status IS DISTINCT FROM 'verified'::public.submission_status
@@ -754,12 +764,12 @@ INSERT INTO public.control_state_extensions (
 ON CONFLICT (id) DO NOTHING;
 
 -- -----------------------------------------------------------------------------
--- 7. Guarded Starter Sample Seed (Toggle v_seed_sample_data := false to skip)
+-- 7. Guarded Starter Sample Seed (off; set v_seed_sample_data := true for a demo)
 --    Gracefully skips sample submissions if public.users has no active users yet.
 -- -----------------------------------------------------------------------------
 DO $$
 DECLARE
-    v_seed_sample_data boolean := true;
+    v_seed_sample_data boolean := false;
     v_seed_user_id     uuid;
     v_now              timestamptz := now();
 BEGIN

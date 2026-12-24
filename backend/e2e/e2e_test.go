@@ -258,7 +258,15 @@ func (s *e2eStore) GetUserForPasswordChange(_ context.Context, userID string) (s
 	return u.Email, username, nil
 }
 
-func (s *e2eStore) CompletePasswordChange(_ context.Context, userID string) error {
+func (s *e2eStore) ChangePassword(ctx context.Context, userID string, onLocked func(context.Context, auth.GateState) error) error {
+	state, err := s.GetGateState(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if err := onLocked(ctx, state); err != nil {
+		return err
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -366,7 +374,7 @@ func (s *e2eStore) UpdateInviteStatus(_ context.Context, _ string, userID string
 	return nil
 }
 
-func (s *e2eStore) ListUsers(_ context.Context, _ string, limit int, _ string) (users.ListUsersResponse, error) {
+func (s *e2eStore) ListUsers(_ context.Context, _ string, filter users.ListUsersFilter) (users.ListUsersResponse, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -374,8 +382,8 @@ func (s *e2eStore) ListUsers(_ context.Context, _ string, limit int, _ string) (
 	for _, u := range s.users {
 		items = append(items, cloneUser(*u))
 	}
-	if limit > 0 && len(items) > limit {
-		items = items[:limit]
+	if filter.Limit > 0 && len(items) > filter.Limit {
+		items = items[:filter.Limit]
 	}
 	return users.ListUsersResponse{Items: items}, nil
 }
@@ -1059,42 +1067,34 @@ func newE2ERouter(
 			).Get("/admin/control-state", adminHandler.GetControlState)
 
 			authed.With(
-				auth.RequireRole("admin"),
 				auth.RequirePermission(store, "manage", "user"),
 			).Put("/admin/control-state", adminHandler.PutControlState)
 
 			authed.With(
-				auth.RequireRole("admin"),
 				auth.RequirePermission(store, "manage", "user"),
 			).Post("/admin/observations", adminHandler.CreateObservation)
 
 			authed.With(
-				auth.RequireRole("admin"),
 				auth.RequirePermission(store, "manage", "user"),
 			).Patch("/admin/observations/{id}", adminHandler.UpdateObservation)
 
 			authed.With(
-				auth.RequireRole("admin"),
 				auth.RequirePermission(store, "manage", "user"),
 			).Delete("/admin/observations/{id}", adminHandler.DeleteObservation)
 
 			authed.With(
-				auth.RequireRole("admin"),
 				auth.RequirePermission(store, "manage", "user"),
 			).Get("/admin/users", usersHandler.ListUsers)
 
 			authed.With(
-				auth.RequireRole("admin"),
 				auth.RequirePermission(store, "manage", "user"),
 			).Post("/admin/users", usersHandler.CreateUser)
 
 			authed.With(
-				auth.RequireRole("admin"),
 				auth.RequirePermission(store, "manage", "user"),
 			).Patch("/admin/users/{id}", usersHandler.UpdateUser)
 
 			authed.With(
-				auth.RequireRole("admin"),
 				auth.RequirePermission(store, "manage", "user"),
 			).Post("/admin/users/{id}/resend-invite", usersHandler.ResendInvite)
 
@@ -1382,12 +1382,12 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	}
 
 	// -------------------------------------------------------------------------
-	// Step 3: Admin POST /api/v1/admin/users (Alice, alice@x.edu, viewer) -> 201
+	// Step 3: Admin POST /api/v1/admin/users (Alice, alice@x.edu, owner) -> 201
 	// -------------------------------------------------------------------------
 	status, createAliceRaw, _ := doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/admin/users", adminLogin.AccessToken, "198.51.100.1", map[string]any{
 		"full_name": "Alice",
 		"email":     "alice@x.edu",
-		"role":      "viewer",
+		"role":      "owner",
 		"is_admin":  false,
 	})
 	if status != http.StatusCreated {
@@ -1514,10 +1514,10 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/admin/users", aliceActiveLogin.AccessToken, "198.51.100.2", map[string]any{
 		"full_name": "Unauthorized Attempt",
 		"email":     "nope@x.edu",
-		"role":      "viewer",
+		"role":      "owner",
 	})
 	if status != http.StatusForbidden {
-		t.Fatalf("Step 7 viewer POST /admin/users = %d, want 403; body=%s", status, string(raw))
+		t.Fatalf("Step 7 owner POST /admin/users = %d, want 403; body=%s", status, string(raw))
 	}
 
 	// -------------------------------------------------------------------------
@@ -1631,7 +1631,7 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/admin/users", adminLogin.AccessToken, "198.51.100.1", map[string]any{
 		"full_name": "Charlie Lockout",
 		"email":     "charlie@x.edu",
-		"role":      "viewer",
+		"role":      "owner",
 		"is_admin":  false,
 	})
 	if status != http.StatusCreated {
@@ -1750,7 +1750,7 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	}
 
 	// Self-guard: admin cannot change own role or active status.
-	for _, selfPatch := range []map[string]any{{"role": "viewer"}, {"active": false}} {
+	for _, selfPatch := range []map[string]any{{"role": "owner"}, {"active": false}} {
 		status, raw, _ = doJSON(t, client, http.MethodPatch, apiSrv.URL+"/api/v1/admin/users/"+adminUserID, adminLogin.AccessToken, "198.51.100.1", selfPatch)
 		if status != http.StatusBadRequest || decodeErrorCode(t, raw) != "bad_request" {
 			t.Fatalf("Step 12 self-guard PATCH = (%d, %s), want (400, bad_request)", status, string(raw))
@@ -1821,7 +1821,7 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	resCh := make(chan patchResult, 2)
 	go func() {
 		st, b, _ := doJSON(t, client, http.MethodPatch, apiSrv.URL+"/api/v1/admin/users/"+admin2ID, adminLogin.AccessToken, "198.51.100.1", map[string]any{
-			"role": "viewer",
+			"role": "owner",
 		})
 		resCh <- patchResult{status: st, body: b}
 	}()
@@ -1866,8 +1866,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	}
 	store.mu.RUnlock()
 
-	viewerRole := "viewer"
-	if _, err := store.UpdateUser(context.Background(), soleAdminID, soleAdminID, users.UpdateUserPatch{Role: &viewerRole}); !errors.Is(err, users.ErrConflict) {
+	ownerRole := "owner"
+	if _, err := store.UpdateUser(context.Background(), soleAdminID, soleAdminID, users.UpdateUserPatch{Role: &ownerRole}); !errors.Is(err, users.ErrConflict) {
 		t.Fatalf("Step 12 expected ErrConflict demoting sole active admin, got %v", err)
 	}
 	inactiveFlag := false
@@ -1883,7 +1883,7 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/admin/users", soleAdminTok, "198.51.100.1", map[string]any{
 		"full_name": "Diana MailFail",
 		"email":     "diana@x.edu",
-		"role":      "reviewer",
+		"role":      "owner",
 		"is_admin":  false,
 	})
 	if status != http.StatusCreated {
@@ -2070,7 +2070,8 @@ func TestModule1OverviewSubmissionsAndObservationsE2E(t *testing.T) {
 
 	// Owner lacks verify:record permission.
 	status, _, _ = doJSON(t, client, http.MethodPatch, apiSrv.URL+"/api/v1/submissions/"+createdSub.ID+"/status", ownerTok, "198.51.100.1", map[string]any{
-		"status": "verified",
+		"status":  "verified",
+		"seen_at": createdSub.CreatedAt,
 	})
 	if status != http.StatusForbidden {
 		t.Fatalf("owner verify submission = %d, want 403", status)
@@ -2085,6 +2086,7 @@ func TestModule1OverviewSubmissionsAndObservationsE2E(t *testing.T) {
 	}
 	status, raw, _ = doJSON(t, client, http.MethodPatch, apiSrv.URL+"/api/v1/submissions/"+createdSub.ID+"/status", reviewerTok, "198.51.100.1", map[string]any{
 		"status":      "verified",
+		"seen_at":     createdSub.CreatedAt,
 		"review_note": "Matches registrar ledger",
 	})
 	if status != http.StatusOK {
@@ -2131,4 +2133,20 @@ func TestModule1OverviewSubmissionsAndObservationsE2E(t *testing.T) {
 	if status != http.StatusNoContent {
 		t.Fatalf("delete observation = %d, want 204", status)
 	}
+}
+
+func (*e2eStore) BulkUpdateUsers(context.Context, string, []string, users.UpdateUserPatch) ([]users.UserRecord, error) {
+	return nil, errors.New("not faked: see TestFullStackModule1")
+}
+
+func (*e2eStore) ListRecentSignIns(context.Context, string, string, int) ([]users.SignInEvent, error) {
+	return nil, errors.New("not faked: see TestFullStackModule1")
+}
+
+func (*e2eStore) CreatePasswordReset(context.Context, auth.PasswordResetRequest) (auth.PasswordResetAccount, bool, error) {
+	return auth.PasswordResetAccount{}, false, errors.New("not faked: see TestFullStackModule1")
+}
+
+func (*e2eStore) ResetPassword(context.Context, string, func(context.Context, auth.PasswordResetClaim) error) error {
+	return errors.New("not faked: see TestFullStackModule1")
 }

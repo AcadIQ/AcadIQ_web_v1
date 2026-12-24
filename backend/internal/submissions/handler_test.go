@@ -365,6 +365,51 @@ func TestCreateSubmissionHandler(t *testing.T) {
 	})
 }
 
+func TestCreateSubmissionOwnershipErrors(t *testing.T) {
+	const body = `{"framework_code":"NAAC","element_code":"2.2.2","metric_label":"Ratio","metric_value":"14.5","reporting_period":"2025-26"}`
+	const expired = `Save refused: ownership for "Ratio" ended on 2026-12-01.`
+	cases := []struct {
+		name     string
+		err      error
+		status   int
+		code     string
+		contains string
+	}{
+		{"expired", &pgconn.PgError{Code: "P0403", Detail: "ownership_expired", Message: expired}, 403, "ownership_expired", expired},
+		{"not assigned", &pgconn.PgError{Code: "P0403", Detail: "forbidden", Message: "no"}, 403, "forbidden", "no"},
+		{"row-level security refusal", &pgconn.PgError{Code: "42501", Message: "secret policy"}, 403, "forbidden", ""},
+		{"unknown failure", &pgconn.PgError{Code: "XX000", Message: "secret detail"}, 500, "internal_error", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/submissions", strings.NewReader(body))
+			req = req.WithContext(auth.WithClaims(req.Context(), auth.Claims{UserID: testOwnerID, Role: "owner"}))
+			rec := httptest.NewRecorder()
+			NewHandler(&mockRepo{createErr: tc.err}).CreateSubmission(rec, req)
+			var got struct{ Error, Message string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if rec.Code != tc.status || got.Error != tc.code || !strings.Contains(got.Message, tc.contains) || strings.Contains(got.Message, "secret") {
+				t.Fatalf("status=%d body=%s, want %d %s", rec.Code, rec.Body.String(), tc.status, tc.code)
+			}
+		})
+	}
+}
+
+func TestCreateSubmissionCountsCharacters(t *testing.T) {
+	payload := func(label int) []byte {
+		return []byte(`{"framework_code":"NAAC","element_code":"2.2.2","metric_label":"` + strings.Repeat("क", label) +
+			`","metric_value":"` + strings.Repeat("₹", 120) + `","reporting_period":"2025-26"}`)
+	}
+	if _, err := DecodeAndValidateCreateRequest(payload(200)); err != nil {
+		t.Fatalf("200 multi-byte characters refused: %v", err)
+	}
+	if _, err := DecodeAndValidateCreateRequest(payload(201)); err == nil {
+		t.Fatal("201 characters accepted")
+	}
+}
+
 func TestUpdateSubmissionStatusHandler(t *testing.T) {
 	reviewerClaims := auth.Claims{
 		UserID: testReviewerID,
@@ -374,7 +419,7 @@ func TestUpdateSubmissionStatusHandler(t *testing.T) {
 	t.Run("401 without claims", func(t *testing.T) {
 		h := NewHandler(&mockRepo{})
 		router := newTestSubmissionsRouter(h)
-		req := httptest.NewRequest(http.MethodPatch, "/api/v1/submissions/"+testSubID+"/status", strings.NewReader(`{"status":"verified"}`))
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/submissions/"+testSubID+"/status", strings.NewReader(`{"status":"verified","seen_at":"2026-12-10T12:00:00.123456Z"}`))
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
@@ -385,7 +430,7 @@ func TestUpdateSubmissionStatusHandler(t *testing.T) {
 	t.Run("400 bad UUID", func(t *testing.T) {
 		h := NewHandler(&mockRepo{})
 		router := newTestSubmissionsRouter(h)
-		req := httptest.NewRequest(http.MethodPatch, "/api/v1/submissions/not-a-uuid/status", strings.NewReader(`{"status":"verified"}`))
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/submissions/not-a-uuid/status", strings.NewReader(`{"status":"verified","seen_at":"2026-12-10T12:00:00.123456Z"}`))
 		req = req.WithContext(auth.WithClaims(req.Context(), reviewerClaims))
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
@@ -402,10 +447,11 @@ func TestUpdateSubmissionStatusHandler(t *testing.T) {
 			`{"status":"needs_review","review_note":"   "}`,
 			`{"status":"rejected","review_note":""}`,
 			`{"status":"draft"}`,
+			`{"status":"verified"}`,
 			`{"status":"unknown"}`,
 			`{"status":"verified","extra":true}`,
-			`{"status":"verified","review_note":"line1\nline2"}`,
-			`{"status":"verified","review_note":"` + strings.Repeat("a", 1001) + `"}`,
+			`{"status":"verified","seen_at":"2026-12-10T12:00:00.123456Z","review_note":"line1\nline2"}`,
+			`{"status":"verified","seen_at":"2026-12-10T12:00:00.123456Z","review_note":"` + strings.Repeat("a", 1001) + `"}`,
 			`{"status":"verified"}{"trailing":1}`,
 			`[]`,
 		}
@@ -428,7 +474,7 @@ func TestUpdateSubmissionStatusHandler(t *testing.T) {
 		} {
 			h := NewHandler(&mockRepo{updateErr: repoErr})
 			router := newTestSubmissionsRouter(h)
-			req := httptest.NewRequest(http.MethodPatch, "/api/v1/submissions/"+testSubID+"/status", strings.NewReader(`{"status":"verified"}`))
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/submissions/"+testSubID+"/status", strings.NewReader(`{"status":"verified","seen_at":"2026-12-10T12:00:00.123456Z"}`))
 			req = req.WithContext(auth.WithClaims(req.Context(), reviewerClaims))
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
@@ -438,11 +484,21 @@ func TestUpdateSubmissionStatusHandler(t *testing.T) {
 		}
 	})
 
+	t.Run("409 when the entry changed after it was opened", func(t *testing.T) {
+		router := newTestSubmissionsRouter(NewHandler(&mockRepo{updateErr: ErrValueChanged}))
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/submissions/"+testSubID+"/status", strings.NewReader(`{"status":"verified","seen_at":"2026-12-10T12:00:00.123456Z"}`))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req.WithContext(auth.WithClaims(req.Context(), reviewerClaims)))
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"value_changed"`) {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	})
+
 	t.Run("404 missing row (ErrSubmissionNotFound and pgx.ErrNoRows)", func(t *testing.T) {
 		for _, repoErr := range []error{ErrSubmissionNotFound, pgx.ErrNoRows} {
 			h := NewHandler(&mockRepo{updateErr: repoErr})
 			router := newTestSubmissionsRouter(h)
-			req := httptest.NewRequest(http.MethodPatch, "/api/v1/submissions/"+testSubID+"/status", strings.NewReader(`{"status":"verified"}`))
+			req := httptest.NewRequest(http.MethodPatch, "/api/v1/submissions/"+testSubID+"/status", strings.NewReader(`{"status":"verified","seen_at":"2026-12-10T12:00:00.123456Z"}`))
 			req = req.WithContext(auth.WithClaims(req.Context(), reviewerClaims))
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, req)
@@ -458,7 +514,7 @@ func TestUpdateSubmissionStatusHandler(t *testing.T) {
 			body string
 			want string
 		}{
-			{name: "verify", body: `{"status":"verified","review_note":"Matches HRMS"}`, want: "verified"},
+			{name: "verify", body: `{"status":"verified","seen_at":"2026-12-10T12:00:00.123456Z","review_note":"Matches HRMS"}`, want: "verified"},
 			{name: "needs_review", body: `{"status":"needs_review","review_note":"Attach signed PDF"}`, want: "needs_review"},
 			{name: "rejected", body: `{"status":"rejected","review_note":"Duplicate entry"}`, want: "rejected"},
 			{name: "reopen", body: `{"status":"submitted"}`, want: "submitted"},

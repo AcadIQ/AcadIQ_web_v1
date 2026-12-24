@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,7 @@ import (
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/auth"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/httpx"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/ownership"
 )
 
 // Handler serves /api/v1/submissions endpoints.
@@ -52,7 +54,7 @@ func (h *Handler) ListSubmissions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	searchQuery := strings.TrimSpace(query.Get("q"))
-	if len(searchQuery) > 200 || hasControlChars(searchQuery) {
+	if !utf8.ValidString(searchQuery) || utf8.RuneCountInString(searchQuery) > 200 || hasControlChars(searchQuery) {
 		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "q must be <= 200 printable characters")
 		return
 	}
@@ -183,7 +185,15 @@ func readBoundedSubmissionBody(w http.ResponseWriter, r *http.Request) ([]byte, 
 }
 
 func writeSubmissionsError(w http.ResponseWriter, err error) {
+	if apiErr, ok := ownership.AsError(err); ok {
+		httpx.WriteError(w, apiErr.Status, apiErr.Code, apiErr.Message)
+		return
+	}
 	switch {
+	case errors.Is(err, ErrActorNotPermitted):
+		httpx.WriteError(w, http.StatusForbidden, "forbidden", "missing required permission or inactive account")
+	case errors.Is(err, ErrValueChanged):
+		httpx.WriteError(w, http.StatusConflict, "value_changed", "The value changed after you opened it. Check the new value, then verify it.")
 	case errors.Is(err, ErrSelfVerificationForbidden):
 		httpx.WriteError(w, http.StatusForbidden, "forbidden", "reviewers cannot self-verify their own submissions")
 	case errors.Is(err, ErrSubmissionNotFound), errors.Is(err, pgx.ErrNoRows):

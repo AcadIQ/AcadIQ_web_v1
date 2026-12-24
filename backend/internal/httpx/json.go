@@ -3,6 +3,8 @@ package httpx
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
@@ -50,5 +52,13 @@ func WriteRepoError(w http.ResponseWriter, err error) {
 		WriteError(w, pgHTTP.Status, pgHTTP.Code, pgHTTP.Message)
 		return
 	}
+	// The error text can quote stored data, so only its type and SQLSTATE are logged.
+	var state interface{ SQLState() string }
+	code := ""
+	if errors.As(err, &state) {
+		code = state.SQLState()
+	}
+	slog.Error("unexpected repository error",
+		"request_id", w.Header().Get("X-Request-Id"), "type", fmt.Sprintf("%T", err), "sqlstate", code)
 	WriteError(w, http.StatusInternalServerError, "internal_error", "an unexpected internal error occurred")
 }

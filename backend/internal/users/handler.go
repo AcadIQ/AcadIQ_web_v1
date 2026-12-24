@@ -192,9 +192,20 @@ func (h *Handler) ListUsers(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = parsed
 	}
-	cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
+	params := r.URL.Query()
+	filter, err := normalizeListFilter(ListUsersFilter{
+		Limit:  limit,
+		Cursor: strings.TrimSpace(params.Get("cursor")),
+		Query:  params.Get("q"),
+		Role:   params.Get("role"),
+		Status: params.Get("status"),
+	})
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
 
-	resp, err := h.repo.ListUsers(r.Context(), claims.UserID, limit, cursor)
+	resp, err := h.repo.ListUsers(r.Context(), claims.UserID, filter)
 	if err != nil {
 		if errors.Is(err, ErrInvalidCursor) {
 			httpx.WriteError(w, http.StatusBadRequest, "bad_request", "invalid pagination cursor")
@@ -258,6 +269,53 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httpx.WriteJSON(w, http.StatusOK, updated)
+}
+
+// BulkUpdateUsers handles PATCH /api/v1/admin/users/bulk. Either every listed user is updated or none.
+func (h *Handler) BulkUpdateUsers(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication context missing")
+		return
+	}
+	if h == nil || h.repo == nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "users repository unavailable")
+		return
+	}
+
+	body, ok := readBoundedBody(w, r)
+	if !ok {
+		return
+	}
+	ids, patch, err := DecodeAndValidateBulkUpdateUsersRequest(body)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", err.Error())
+		return
+	}
+	for _, id := range ids {
+		if strings.EqualFold(id, claims.UserID) {
+			httpx.WriteError(w, http.StatusBadRequest, "bad_request", "cannot modify your own role or active status")
+			return
+		}
+	}
+
+	updated, err := h.repo.BulkUpdateUsers(r.Context(), claims.UserID, ids, patch)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrUserNotFound):
+			httpx.WriteError(w, http.StatusNotFound, "not_found", "one or more users were not found; no user was changed")
+		case errors.Is(err, ErrConflict):
+			httpx.WriteError(w, http.StatusConflict, "conflict", "operation conflicts with active invariant")
+		default:
+			httpx.WriteRepoError(w, err)
+		}
+		return
+	}
+	if updated == nil {
+		updated = []UserRecord{}
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, BulkUpdateUsersResponse{Updated: updated})
 }
 
 // ResendInvite handles POST /api/v1/admin/users/{id}/resend-invite.

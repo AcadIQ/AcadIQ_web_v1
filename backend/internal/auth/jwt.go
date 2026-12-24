@@ -40,6 +40,8 @@ type Claims struct {
 	UserID string `json:"user_id"`
 	Role   string `json:"role"`
 	Email  string `json:"email,omitempty"`
+	// IssuedAt is the token's iat claim (second precision); zero when the token has none.
+	IssuedAt time.Time `json:"-"`
 }
 
 // TokenVerifier validates a raw JWT string and returns verified Claims.
@@ -177,11 +179,15 @@ func (v *Verifier) Verify(ctx context.Context, tokenString string) (Claims, erro
 		return Claims{}, fmt.Errorf("%w: missing or invalid app_metadata.role", ErrUnauthorized)
 	}
 
-	return Claims{
+	claims := Claims{
 		UserID: rawClaims.Subject,
 		Role:   role,
 		Email:  rawClaims.Email,
-	}, nil
+	}
+	if rawClaims.IssuedAt != nil {
+		claims.IssuedAt = rawClaims.IssuedAt.Time
+	}
+	return claims, nil
 }
 
 // IsValidRole checks whether role belongs to public.app_role.

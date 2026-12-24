@@ -7,7 +7,7 @@
 
 All verification tests and documentation **must** match every identifier, column name, type, constraint, SQLSTATE, role, grant, and RLS policy name in this document, `docs/auth-provisioning/CONTRACT.md` §2, and `db/0001_module1_supabase.sql` verbatim.
 
-> **Note:** Module 1 domain tables (such as accreditation frameworks, overview items, and institutional submissions) are omitted from this baseline migration and will be added in future migrations.
+> **Note:** This document describes `0001` alone. Later migrations change parts of it (default role, audit trigger, indexes, extra guard trigger, `btree_gist`); see `docs/module1-overview/CONTRACT.md` for `0002` and `docs/module1-identity/CONTRACT.md` for `0003` and `0004`. Where they differ, the later contract wins.
 
 ---
 
@@ -21,9 +21,9 @@ All verification tests and documentation **must** match every identifier, column
 
 **Migration Rules:**
 - Zero `psql` meta-commands (`\c`, `\i`, `\dt`, `\echo`, etc.) — must run cleanly in a single paste in the Supabase SQL Editor.
-- Top-of-script destructive reset block guarded by `v_do_reset boolean := true;` drops old/legacy `public` tables (`tenants`, `profiles`, `users`, `role_permissions`, `element_owners`, `guest_grants`, `login_events`, `audit_log`, `frameworks`, `submissions`, `dashboard_items`, `module1_control_states`, `tenant_cycle_settings`, `framework_readiness`, `overview_kpis`, `executive_observations`, `data_confidence_metrics`, `module_rollouts`, `validation_gates`, `data_connectors`, `domain_owners`) dynamically via `format('DROP TABLE IF EXISTS public.%I CASCADE', v_tbl)`, drops all functions in `app` dynamically via `pg_proc`, drops `public.custom_access_token_hook(jsonb)`, and drops old `public` enums (`app_role`, `tenant_tier`, `tenant_status`, `ownership_kind`, `login_result`, `permission_action`, `permission_resource`, `observation_severity`, `module_rollout_status`, `connector_status`, `validation_gate_mode`). Never touches schema `auth`.
+- Top-of-script destructive reset block guarded by `v_do_reset` (default `false`; `true` deletes all data) drops old/legacy `public` tables (`tenants`, `profiles`, `users`, `role_permissions`, `element_owners`, `guest_grants`, `login_events`, `audit_log`, `frameworks`, `submissions`, `dashboard_items`, `module1_control_states`, `tenant_cycle_settings`, `framework_readiness`, `overview_kpis`, `executive_observations`, `data_confidence_metrics`, `module_rollouts`, `validation_gates`, `data_connectors`, `domain_owners`) dynamically via `format('DROP TABLE IF EXISTS public.%I CASCADE', v_tbl)`, drops all functions in `app` dynamically via `pg_proc`, drops `public.custom_access_token_hook(jsonb)`, and drops old `public` enums (`app_role`, `tenant_tier`, `tenant_status`, `ownership_kind`, `login_result`, `permission_action`, `permission_resource`, `observation_severity`, `module_rollout_status`, `connector_status`, `validation_gate_mode`). Never touches schema `auth`.
 - Everything outside the reset block is idempotent & upgrade-safe (`CREATE SCHEMA IF NOT EXISTS`, `CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `CREATE OR REPLACE FUNCTION`, `DROP TRIGGER IF EXISTS ...; CREATE TRIGGER ...`, `DROP POLICY IF EXISTS ...; CREATE POLICY ...`).
-- Never install extension `btree_gist`. Never embed real secrets; `ssdf_app` password placeholder is `CHANGE_ME`.
+- `0001` installs no extensions. Never embed real secrets; `ssdf_app` password placeholder is `CHANGE_ME`.
 
 ---
 

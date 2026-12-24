@@ -172,7 +172,7 @@ func (stubAuthRepo) GetUserForPasswordChange(_ context.Context, _ string) (strin
 	return "user@christuniversity.in", "testuser", nil
 }
 
-func (stubAuthRepo) CompletePasswordChange(_ context.Context, _ string) error {
+func (stubAuthRepo) ChangePassword(context.Context, string, func(context.Context, auth.GateState) error) error {
 	return nil
 }
 
@@ -235,7 +235,7 @@ func (stubUsersRepo) UpdateInviteStatus(_ context.Context, _, _ string, _ int, _
 	return nil
 }
 
-func (stubUsersRepo) ListUsers(_ context.Context, _ string, _ int, _ string) (users.ListUsersResponse, error) {
+func (stubUsersRepo) ListUsers(_ context.Context, _ string, _ users.ListUsersFilter) (users.ListUsersResponse, error) {
 	return users.ListUsersResponse{Items: []users.UserRecord{}}, nil
 }
 
@@ -726,4 +726,20 @@ func TestNewRouterEndToEndRBAC(t *testing.T) {
 			t.Fatalf("owner POST /submissions status = %d, want 201; body=%s", recOwnerPost.Code, recOwnerPost.Body.String())
 		}
 	})
+}
+
+func (stubUsersRepo) BulkUpdateUsers(context.Context, string, []string, users.UpdateUserPatch) ([]users.UserRecord, error) {
+	return nil, errors.New("not faked: see TestFullStackModule1")
+}
+
+func (stubUsersRepo) ListRecentSignIns(context.Context, string, string, int) ([]users.SignInEvent, error) {
+	return nil, errors.New("not faked: see TestFullStackModule1")
+}
+
+func (stubAuthRepo) CreatePasswordReset(context.Context, auth.PasswordResetRequest) (auth.PasswordResetAccount, bool, error) {
+	return auth.PasswordResetAccount{}, false, errors.New("not faked: see TestFullStackModule1")
+}
+
+func (stubAuthRepo) ResetPassword(context.Context, string, func(context.Context, auth.PasswordResetClaim) error) error {
+	return errors.New("not faked: see TestFullStackModule1")
 }

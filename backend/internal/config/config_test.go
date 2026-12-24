@@ -46,8 +46,8 @@ func TestLoadFromDefaults(t *testing.T) {
 	if cfg.LoginMaxFailures != 5 {
 		t.Errorf("LoginMaxFailures = %d, want 5", cfg.LoginMaxFailures)
 	}
-	if cfg.LoginLockoutWindow != 15*time.Minute {
-		t.Errorf("LoginLockoutWindow = %v, want 15m", cfg.LoginLockoutWindow)
+	if cfg.LoginLockoutWindow != 10*time.Minute {
+		t.Errorf("LoginLockoutWindow = %v, want 10m", cfg.LoginLockoutWindow)
 	}
 	if cfg.AppLoginURL != "http://localhost:3000/login" {
 		t.Errorf("AppLoginURL = %q", cfg.AppLoginURL)
@@ -76,12 +76,19 @@ func TestLoadFromRequiresTurnstileInNonDevelopment(t *testing.T) {
 
 	cfg, err := LoadFrom(mapLookup(map[string]string{
 		"TURNSTILE_SECRET_KEY": "fake-prod-turnstile-secret",
+		"APP_LOGIN_URL":        "https://app.example.edu/login",
 	}))
 	if err != nil {
 		t.Fatalf("unexpected error when TURNSTILE_SECRET_KEY set in production: %v", err)
 	}
 	if cfg.Env != "production" {
 		t.Errorf("Env = %q, want production", cfg.Env)
+	}
+
+	if _, err := LoadFrom(mapLookup(map[string]string{
+		"TURNSTILE_SECRET_KEY": "fake-prod-turnstile-secret",
+	})); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("a production server must not email http://localhost links, got %v", err)
 	}
 
 	if _, err := LoadFrom(mapLookup(map[string]string{
@@ -307,5 +314,36 @@ func TestParseDotEnvFileAndProcessEnvPrecedence(t *testing.T) {
 	}
 	if cfg.SupabaseURL != "https://fake-example.supabase.co" {
 		t.Errorf("SupabaseURL = %q, want .env fallback value", cfg.SupabaseURL)
+	}
+}
+
+func TestLoadFromResetURLAndIPLimit(t *testing.T) {
+	load := func(env map[string]string) (Config, error) {
+		env["ENV"] = "development"
+		return LoadFrom(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	}
+
+	cfg, err := load(map[string]string{"APP_LOGIN_URL": "https://app.example.edu/login?x=1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AppResetURL != "https://app.example.edu/auth/reset-password" || cfg.LoginMaxFailuresIP != 50 {
+		t.Errorf("reset URL %q, IP limit %d", cfg.AppResetURL, cfg.LoginMaxFailuresIP)
+	}
+
+	cfg, err = load(map[string]string{"APP_RESET_URL": "https://x.example/reset", "LOGIN_MAX_FAILURES_IP": "9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AppResetURL != "https://x.example/reset" || cfg.LoginMaxFailuresIP != 9 {
+		t.Errorf("reset URL %q, IP limit %d", cfg.AppResetURL, cfg.LoginMaxFailuresIP)
+	}
+
+	for key, bad := range map[string]string{
+		"APP_RESET_URL": "javascript:alert(1)", "APP_LOGIN_URL": "/login", "LOGIN_MAX_FAILURES_IP": "0",
+	} {
+		if _, err := load(map[string]string{key: bad}); err == nil {
+			t.Errorf("%s=%q accepted", key, bad)
+		}
 	}
 }

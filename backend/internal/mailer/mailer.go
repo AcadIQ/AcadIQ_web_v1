@@ -8,13 +8,13 @@ import (
 )
 
 var (
-	// ErrMailerUnavailable indicates the mailer is unconfigured or received invalid required invite metadata.
+	// ErrMailerUnavailable indicates the mailer is unconfigured or received invalid required message fields.
 	ErrMailerUnavailable = errors.New("mailer unavailable")
 	// ErrEmailDeliveryFailed indicates an upstream delivery error or timeout while sending an email.
 	ErrEmailDeliveryFailed = errors.New("email delivery failed")
 )
 
-// InviteEmail describes an onboarding invitation email containing a one-time temporary password.
+// InviteEmail describes an onboarding invitation email containing a one-time password.
 type InviteEmail struct {
 	UserID          string
 	InviteSeq       int
@@ -36,7 +36,19 @@ func IdempotencyKey(userID string, inviteSeq int) string {
 	return fmt.Sprintf("invite-%s-%d", userID, inviteSeq)
 }
 
-// Mailer sends transactional onboarding emails.
+// PasswordResetEmail describes a password reset email. ResetURL carries the secret token
+// and must never be logged.
+type PasswordResetEmail struct {
+	ToEmail         string
+	FullName        string
+	InstitutionName string
+	ResetURL        string
+	IdempotencyKey  string
+	ExpiresAt       time.Time
+}
+
+// Mailer sends transactional account emails.
 type Mailer interface {
 	SendInvite(ctx context.Context, msg InviteEmail) error
+	SendPasswordReset(ctx context.Context, msg PasswordResetEmail) error
 }

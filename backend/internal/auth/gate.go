@@ -1,13 +1,62 @@
 package auth
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/httpx"
 )
 
-// RequirePasswordChanged enforces live account active status and the
-// forced first-login password-change gate via app.get_gate_state.
+type gateStateContextKey struct{}
+
+// gateStateValue ties a GateState to the user it was loaded for.
+type gateStateValue struct {
+	userID string
+	state  GateState
+}
+
+func withGateState(ctx context.Context, userID string, state GateState) context.Context {
+	return context.WithValue(ctx, gateStateContextKey{}, gateStateValue{userID: userID, state: state})
+}
+
+// gateStateFromContext returns the state loaded for userID earlier in this request.
+func gateStateFromContext(ctx context.Context, userID string) (GateState, bool) {
+	v, ok := ctx.Value(gateStateContextKey{}).(gateStateValue)
+	if !ok || v.userID != userID {
+		return GateState{}, false
+	}
+	return v.state, true
+}
+
+type accessDenial struct {
+	status  int
+	code    string
+	message string
+}
+
+// checkAccess applies the rules that hold on every authenticated route: the account is
+// active, the session was not ended by a password change, and a temporary password has
+// not expired. It returns nil when access is allowed.
+func checkAccess(claims Claims, state GateState) *accessDenial {
+	if !state.Exists || !state.Active {
+		return &accessDenial{http.StatusForbidden, "account_inactive", "user account is inactive"}
+	}
+	// A token without iat has a zero IssuedAt and is refused once a cut-off exists.
+	if state.SessionsValidAfter != nil && claims.IssuedAt.Before(*state.SessionsValidAfter) {
+		return &accessDenial{http.StatusUnauthorized, "unauthorized", "session has ended; please sign in again"}
+	}
+	if state.MustChangePassword && state.TempExpired {
+		return &accessDenial{http.StatusForbidden, "temp_password_expired", "temporary password has expired; contact your administrator"}
+	}
+	return nil
+}
+
+// RequirePasswordChanged enforces the live account state, refuses sessions older than the
+// last password change, and applies the forced first-login password-change gate, all via
+// app.get_access_state. It fails closed when the state cannot be loaded.
+//
+// Handlers further in see the live database role in their Claims instead of the role in
+// the JWT, and PGPermissionChecker reuses the loaded state.
 // Must run after Authenticate in the middleware chain.
 func RequirePasswordChanged(repo GateRepository) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -28,23 +77,20 @@ func RequirePasswordChanged(repo GateRepository) func(http.Handler) http.Handler
 				return
 			}
 
-			if !state.Exists || !state.Active {
-				httpx.WriteError(w, http.StatusForbidden, "account_inactive", "user account is inactive")
+			if denied := checkAccess(claims, state); denied != nil {
+				httpx.WriteError(w, denied.status, denied.code, denied.message)
+				return
+			}
+			if state.MustChangePassword && !isGateAllowlistedRoute(r) {
+				httpx.WriteError(w, http.StatusForbidden, "password_change_required", "password change required before accessing this resource")
 				return
 			}
 
-			if state.MustChangePassword {
-				if state.TempExpired {
-					httpx.WriteError(w, http.StatusForbidden, "temp_password_expired", "temporary password has expired; contact your administrator")
-					return
-				}
-				if !isGateAllowlistedRoute(r) {
-					httpx.WriteError(w, http.StatusForbidden, "password_change_required", "password change required before accessing this resource")
-					return
-				}
+			if state.Role != "" {
+				claims.Role = state.Role
 			}
-
-			next.ServeHTTP(w, r)
+			ctx := withGateState(WithClaims(r.Context(), claims), claims.UserID, state)
+			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }

@@ -1,19 +1,27 @@
 #Requires -Version 5.1
+# Runs db/0001..0004 and their contract tests in two throwaway databases:
+#   full  0001 (reset on), 0001, 0002 (sample data on), 0002, 0003 x2, 0004 x2, 0002 again
+#   live  0001 only + data (the live project), then 0003 x2, 0001 + 0003 again, 0002 x2, 0004 x2,
+#         0002 again; every migration here runs as a role that is NOT a superuser, as on Supabase
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$RepoRoot = Resolve-Path (Join-Path $ScriptDir '..\..')
-$MigrationPath = Join-Path $RepoRoot 'db\0001_module1_supabase.sql'
-$Migration2Path = Join-Path $RepoRoot 'db\0002_module1_overview.sql'
-$StubAuthPath = Join-Path $ScriptDir '01_stub_auth.sql'
-$ContractsTestPath = Join-Path $ScriptDir '02_rls_and_contracts.sql'
-$Module1TestPath = Join-Path $ScriptDir '03_module1_overview_contracts.sql'
+$DbDir = Split-Path -Parent $ScriptDir
+$M1 = Join-Path $DbDir '0001_module1_supabase.sql'
+$M2 = Join-Path $DbDir '0002_module1_overview.sql'
+$M3 = Join-Path $DbDir '0003_module1_access.sql'
+$M4 = Join-Path $DbDir '0004_module1_ownership.sql'
 
 $PgUser = if ($env:PGUSER) { $env:PGUSER } else { 'postgres' }
 $PgHost = if ($env:PGHOST) { $env:PGHOST } else { 'localhost' }
 $PgPort = if ($env:PGPORT) { $env:PGPORT } else { '5432' }
-$ScratchDb = "acadiq_db_tests_$PID"
+if ($PgHost -notin @('localhost', '127.0.0.1', '::1')) {
+    throw "These tests only run against a local PostgreSQL, not '$PgHost'"
+}
+$FullDb = "acadiq_db_tests_$PID"
+$LiveDb = "acadiq_db_tests_${PID}_live"
+$Deployer = "acadiq_db_tests_${PID}_deployer"
 
 $PsqlDefault = 'C:\Program Files\PostgreSQL\18\bin\psql.exe'
 if (Test-Path $PsqlDefault) {
@@ -26,69 +34,112 @@ if (Test-Path $PsqlDefault) {
     $PsqlExe = $cmd.Source
 }
 
-function Invoke-PsqlFile {
-    param(
-        [string]$Database,
-        [string]$FilePath
-    )
-    & $PsqlExe -h $PgHost -p $PgPort -U $PgUser -d $Database -v ON_ERROR_STOP=1 -X -q -f $FilePath
+$script:Step = 0
+function Invoke-Psql {
+    param([string]$Database, [string[]]$Arguments, [string]$Label)
+    if ($Label) {
+        $script:Step++
+        Write-Host ("{0,2} {1}" -f $script:Step, $Label)
+    }
+    & $PsqlExe -h $PgHost -p $PgPort -U $PgUser -d $Database -v ON_ERROR_STOP=1 -v "HOST=$PgHost" -v "PORT=$PgPort" -X -q @Arguments
     if ($LASTEXITCODE -ne 0) {
-        throw "psql failed with exit code $LASTEXITCODE on $FilePath"
+        throw "psql failed with exit code $LASTEXITCODE ($Label)"
     }
 }
+function Invoke-Test {
+    param([string]$Database, [string]$File)
+    Invoke-Psql -Database $Database -Arguments @('-f', (Join-Path $ScriptDir $File)) -Label "${Database}: $File"
+}
+function Invoke-Migration {
+    param([string]$Database, [string]$Path, [string]$Note, [switch]$AsDeployer)
+    $arguments = @()
+    if ($AsDeployer) { $arguments += @('-c', "SET ROLE $Deployer") }
+    $arguments += @('-f', $Path)
+    Invoke-Psql -Database $Database -Arguments $arguments -Label "${Database}: $(Split-Path -Leaf $Path) $Note"
+}
 
-$IdempotentSqlPath = Join-Path ([System.IO.Path]::GetTempPath()) "acadiq_idempotent_$PID.sql"
-$Idempotent2SqlPath = Join-Path ([System.IO.Path]::GetTempPath()) "acadiq_idempotent_m1_$PID.sql"
+# Writes a copy of a migration with a flag turned on. Fails if the file does not ship with it off.
+function New-FlaggedCopy {
+    param([string]$Path, [string]$Flag, [string]$Target)
+    $sql = [System.IO.File]::ReadAllText($Path)
+    $copy = $sql -replace "$Flag\s+boolean\s*:=\s*false;", "$Flag boolean := true;"
+    if ($copy -eq $sql) {
+        throw "$Flag must be false in $Path"
+    }
+    [System.IO.File]::WriteAllText($Target, $copy, [System.Text.UTF8Encoding]::new($false))
+}
+$M1Reset = Join-Path ([System.IO.Path]::GetTempPath()) "acadiq_0001_reset_$PID.sql"
+$M2Sample = Join-Path ([System.IO.Path]::GetTempPath()) "acadiq_0002_sample_$PID.sql"
+$Timer = [System.Diagnostics.Stopwatch]::StartNew()
 
 try {
-    Write-Host "Creating scratch database $ScratchDb..."
-    & $PsqlExe -h $PgHost -p $PgPort -U $PgUser -d postgres -v ON_ERROR_STOP=1 -X -q -c "CREATE DATABASE $ScratchDb;"
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to create scratch database $ScratchDb"
+    New-FlaggedCopy -Path $M1 -Flag 'v_do_reset' -Target $M1Reset
+    New-FlaggedCopy -Path $M2 -Flag 'v_seed_sample_data' -Target $M2Sample
+    foreach ($path in @($M1, $M2, $M3, $M4)) {
+        if ([System.IO.File]::ReadAllText($path) -match '(?m)^\s*\\') {
+            throw "psql meta-command in $path"
+        }
     }
 
-    Write-Host "1/7 Running 01_stub_auth.sql..."
-    Invoke-PsqlFile -Database $ScratchDb -FilePath $StubAuthPath
+    # --- full -----------------------------------------------------------------
+    Invoke-Psql -Database postgres -Arguments @('-c', "CREATE DATABASE $FullDb")
+    Invoke-Test $FullDb '01_stub_auth.sql'
+    Invoke-Migration $FullDb $M1Reset '(reset on)'
+    Invoke-Migration $FullDb $M1 '(again, reset off)'
+    Invoke-Test $FullDb '02_rls_and_contracts.sql'
+    Invoke-Migration $FullDb $M2Sample '(sample data on)'
+    Invoke-Migration $FullDb $M2 '(again, sample data off)'
+    Invoke-Test $FullDb '03_module1_overview_contracts.sql'
+    Invoke-Migration $FullDb $M3
+    Invoke-Migration $FullDb $M3 '(again)'
+    Invoke-Migration $FullDb $M4
+    Invoke-Migration $FullDb $M4 '(again)'
+    Invoke-Migration $FullDb $M2 '(after 0004)'
+    Invoke-Test $FullDb '04_module1_access.sql'
+    Invoke-Test $FullDb '05_module1_ownership.sql'
 
-    Write-Host "2/7 Running 0001_module1_supabase.sql (Run 1: v_do_reset := true)..."
-    Invoke-PsqlFile -Database $ScratchDb -FilePath $MigrationPath
+    # --- live -----------------------------------------------------------------
+    # The deployer has what "postgres" has on Supabase, minus BYPASSRLS. Supabase also grants
+    # every new table and function in public to the browser roles by default.
+    Invoke-Psql -Database postgres -Arguments @(
+        '-c', "CREATE ROLE $Deployer NOLOGIN NOSUPERUSER CREATEROLE NOBYPASSRLS",
+        '-c', "CREATE DATABASE $LiveDb OWNER $Deployer")
+    Invoke-Test $LiveDb '01_stub_auth.sql'
+    Invoke-Psql -Database $LiveDb -Arguments @('-c', "GRANT SELECT, REFERENCES ON auth.users TO $Deployer")
+    Invoke-Migration $LiveDb $M1 -AsDeployer
+    Invoke-Psql -Database $LiveDb -Arguments @(
+        '-c', "ALTER DEFAULT PRIVILEGES FOR ROLE $Deployer IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated",
+        '-c', "ALTER DEFAULT PRIVILEGES FOR ROLE $Deployer IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated")
+    Invoke-Test $LiveDb 'live_state_seed.sql'
+    Invoke-Migration $LiveDb $M3 '(only 0001 is there)' -AsDeployer
+    Invoke-Migration $LiveDb $M3 '(again)' -AsDeployer
+    Invoke-Test $LiveDb 'live_state_check.sql'
+    Invoke-Test $LiveDb '04_module1_access.sql'
+    Invoke-Migration $LiveDb $M1 '(again)' -AsDeployer
+    Invoke-Migration $LiveDb $M3 '(after 0001 again)' -AsDeployer
+    Invoke-Migration $LiveDb $M2 '(sample data off)' -AsDeployer
+    Invoke-Psql -Database $LiveDb -Arguments @('-c',
+        "INSERT INTO public.submissions (submitted_by, framework_code, element_code, metric_label, metric_value, unit, reporting_period) SELECT id, 'NAAC', '9.9.9', 'Entered before 0004', '1', 'x', 'AY 2024-25' FROM public.users LIMIT 1")
+    Invoke-Migration $LiveDb $M2 '(again)' -AsDeployer
+    Invoke-Migration $LiveDb $M4 -AsDeployer
+    Invoke-Migration $LiveDb $M4 '(again)' -AsDeployer
+    Invoke-Migration $LiveDb $M2 '(after 0004)' -AsDeployer
+    Invoke-Psql -Database $LiveDb -Label "${LiveDb}: no superuser was needed" -Arguments @('-c',
+        "SELECT t.ok(bool_and(pg_get_userbyid(relowner) = '$Deployer'), 'tables belong to the deployer') FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'v')", '-t', '-A')
+    Invoke-Test $LiveDb 'live_state_check.sql'
+    Invoke-Test $LiveDb '04_module1_access.sql'
+    Invoke-Test $LiveDb '05_module1_ownership.sql'
+    Invoke-Test $LiveDb '06_module1_concurrency.sql'
 
-    Write-Host "3/7 Running 0001_module1_supabase.sql (Run 2: v_do_reset := false, idempotency check)..."
-    $migrationSql = Get-Content -Raw -Encoding UTF8 $MigrationPath
-    $idempotentSql = $migrationSql -replace 'v_do_reset\s+boolean\s*:=\s*true;', 'v_do_reset boolean := false;'
-    if ($idempotentSql -eq $migrationSql) {
-        throw "Failed to toggle v_do_reset := false in migration copy"
-    }
-    [System.IO.File]::WriteAllText($IdempotentSqlPath, $idempotentSql, [System.Text.UTF8Encoding]::new($false))
-    Invoke-PsqlFile -Database $ScratchDb -FilePath $IdempotentSqlPath
-
-    Write-Host "4/7 Running 02_rls_and_contracts.sql..."
-    Invoke-PsqlFile -Database $ScratchDb -FilePath $ContractsTestPath
-
-    Write-Host "5/7 Running 0002_module1_overview.sql (Run 1: v_seed_sample_data := true)..."
-    Invoke-PsqlFile -Database $ScratchDb -FilePath $Migration2Path
-
-    Write-Host "6/7 Running 0002_module1_overview.sql (Run 2: v_seed_sample_data := false, idempotency check)..."
-    $migration2Sql = Get-Content -Raw -Encoding UTF8 $Migration2Path
-    $idempotent2Sql = $migration2Sql -replace 'v_seed_sample_data\s+boolean\s*:=\s*true;', 'v_seed_sample_data boolean := false;'
-    if ($idempotent2Sql -eq $migration2Sql) {
-        throw "Failed to toggle v_seed_sample_data := false in 0002 migration copy"
-    }
-    [System.IO.File]::WriteAllText($Idempotent2SqlPath, $idempotent2Sql, [System.Text.UTF8Encoding]::new($false))
-    Invoke-PsqlFile -Database $ScratchDb -FilePath $Idempotent2SqlPath
-
-    Write-Host "7/7 Running 03_module1_overview_contracts.sql..."
-    Invoke-PsqlFile -Database $ScratchDb -FilePath $Module1TestPath
-
-    Write-Host "ALL DB CONTRACT TESTS PASSED."
+    Write-Host ("ALL DB CONTRACT TESTS PASSED ({0:n1} s)." -f $Timer.Elapsed.TotalSeconds)
 }
 finally {
-    if (Test-Path $IdempotentSqlPath) {
-        Remove-Item -Force $IdempotentSqlPath -ErrorAction SilentlyContinue
-    }
-    if (Test-Path $Idempotent2SqlPath) {
-        Remove-Item -Force $Idempotent2SqlPath -ErrorAction SilentlyContinue
-    }
-    Write-Host "Dropping scratch database $ScratchDb..."
-    & $PsqlExe -h $PgHost -p $PgPort -U $PgUser -d postgres -X -q -c "DROP DATABASE IF EXISTS $ScratchDb WITH (FORCE);" 2>$null | Out-Null
+    Remove-Item -Force $M1Reset, $M2Sample -ErrorAction SilentlyContinue
+    # NOTICEs go to stderr, which Windows PowerShell would turn into an error here.
+    $ErrorActionPreference = 'Continue'
+    & $PsqlExe -h $PgHost -p $PgPort -U $PgUser -d postgres -X -q `
+        -c "SET client_min_messages = error" `
+        -c "DROP DATABASE IF EXISTS $FullDb WITH (FORCE)" `
+        -c "DROP DATABASE IF EXISTS $LiveDb WITH (FORCE)" `
+        -c "DROP ROLE IF EXISTS $Deployer"
 }

@@ -31,6 +31,11 @@ Additive and idempotent. No psql meta-commands. Runs in the Supabase SQL Editor.
 
 `db/0001`: change `v_do_reset` default to `false`. `db/0002`: change `v_seed_sample_data` default to `false`. Test runner toggles both on where it needs them.
 
+- Triggers `trg_users_end_access` and `trg_users_end_access_disabled`: setting `sessions_valid_after`, or disabling an account, also ends every open reset link; disabling sets `sessions_valid_after`. Resending an invitation sets it too.
+- `app.count_recent_login_failures` ignores failures from before `sessions_valid_after`; `app.count_recent_login_failures_ip` counts an IPv6 /64 as one address. `login_events` is readable only for own rows, or by an admin.
+
+`db/0001` restores its older versions of these objects, so always run `0003` again after it.
+
 ## 2. Database: `db/0004_module1_ownership.sql` (needs 0002 and 0003)
 
 - Extension `btree_gist` in schema `extensions` (create the schema if missing). Enum `public.ownership_kind ('owner','deputy')`.
@@ -49,7 +54,7 @@ Additive and idempotent. No psql meta-commands. Runs in the Supabase SQL Editor.
 - `app.end_item_ownership(p_item uuid) RETURNS void`: revokes current and upcoming owner and deputy rows.
 - `app.handover_ownership(p_from uuid, p_to uuid) RETURNS integer` (distinct items moved): every current/upcoming row of `p_from` (also when `p_from` is disabled) is revoked and recreated for `p_to` with `starts_on = greatest(starts_on, today)` and the same end. If the successor would be owner and deputy of one item, keep owner and revoke deputy. All or nothing.
 - `app.save_item_value(p_item uuid, p_value text, p_evidence text) RETURNS uuid` (submission id): if the latest submission of the cycle exists and is not `verified`, update it (value, evidence, `submitted_by`, status `submitted`, clear verification and review note); otherwise insert. Never changes a verified row.
-- `app.verify_item_value(p_item uuid) RETURNS uuid`: active admin any; reviewer not if last editor; sets status, `verified_by`, `verified_at`. Error if there is no value.
+- `app.verify_item_value(p_item uuid, p_seen timestamptz) RETURNS uuid` (`p_seen` is the `last_edited_at` the verifier saw; a different value is refused with `value_changed`): active admin any; reviewer not if last editor; sets status, `verified_by`, `verified_at`. Error if there is no value.
 - `app.may_verify_item(p_item uuid) RETURNS boolean`: the four-eyes question for other modules.
 - Audit (never raw tokens): `ownership.assigned`, `ownership.ended`, `ownership.handed_over`, `item.value_saved` (old and new value), `item.value_verified`.
 
@@ -60,7 +65,7 @@ Function errors carry the API code in the PostgreSQL error DETAIL and a user-saf
 | `P0400` | 400 | `invalid_dates`, `inactive_user` (inactive or role not admin/owner), `bad_request`, `handover_failed`, `no_value` |
 | `P0403` | 403 | `forbidden`, `self_verification_forbidden`, `ownership_expired` |
 | `P0404` | 404 | `not_found` |
-| `P0409` | 409 | `overlapping_ownership` (owner equals deputy) |
+| `P0409` | 409 | `overlapping_ownership` (owner equals deputy), `value_changed` |
 
 `ownership_expired`: the caller had an assignment that has ended. Message: `Save refused: ownership for "<title>" ended on <YYYY-MM-DD>.` The date is the earlier of `ends_on` and the revocation date.
 
@@ -69,10 +74,11 @@ Function errors carry the API code in the PostgreSQL error DETAIL and a user-saf
 - `Claims` gains `IssuedAt time.Time` (`json:"-"`), from `iat`.
 - `GateState` gains `Role string`, `SessionsValidAfter *time.Time`. `PGRepository.GetGateState` uses `app.get_access_state`.
 - `RequirePasswordChanged`: if `SessionsValidAfter` is set and `IssuedAt` is before it, respond 401 `unauthorized`. When `Role` is non-empty, replace `claims.Role` in the context with it, and store the state in the context. `PGPermissionChecker` uses the state from the context when present, with no second query.
-- `CompletePasswordChange` also sets `sessions_valid_after = date_trunc('second', now() - interval '2 seconds')`. (The screen signs in again right after.)
+- The change-password transaction locks the user, checks the account state again, updates Supabase, and `sessions_valid_after = date_trunc('second', now() - interval '2 seconds')`. (The screen signs in again right after.)
+- New passwords are limited to 72 bytes (`max_length_72`), the limit of Supabase Auth.
 - `HandlerOptions.MaxFailuresIP int` (default 50) limits per IP; `MaxFailures` stays per email. Default window 10 minutes.
 - `RecordDenials(recorder DenialRecorder) func(http.Handler) http.Handler`: after a 403 with claims present, records audit `access.denied`, target type `route`, target id `METHOD path`, detail `{"request_id": ...}` using a detached 2 s context; failure is logged only. `type DenialRecorder interface { RecordDenial(ctx context.Context, userID, route, requestID string) error }`, implemented by `PGRepository`.
-- `POST /api/v1/auth/forgot-password` `{"email","turnstile_token"?}` -> always `202 {"message": "..."}` for a well-formed request that passes human verification, whatever happens after. Token: 32 random bytes, base64url; SHA-256 hex stored. Lookup, storing and mailing all run in the background with their own timeout, so timing reveals nothing.
+- `POST /api/v1/auth/forgot-password` `{"email","turnstile_token"?}` -> always `202 {"message": "..."}` for a well-formed request that passes human verification, whatever happens after. Token: 32 random bytes, base64url; SHA-256 hex stored. The link is `<reset page>#token=...`: a fragment never reaches server logs. Lookup, storing and mailing all run in the background with their own timeout, so timing reveals nothing.
 - `POST /api/v1/auth/reset-password` `{"token","new_password"}` -> `204`. Errors: `400 invalid_reset_token`, `400 weak_password` with `reasons`. In one transaction: claim, validate the policy, update the Supabase password, complete. Any failure rolls back, so the link stays usable. After commit, sign in with the new password and revoke every other Supabase session, best effort.
 - Handler methods: `ForgotPassword`, `ResetPassword`. New options: `ResetMailer` (`SendPasswordReset(ctx, PasswordResetMessage) error`), `ResetURL string`, `ResetTTL time.Duration` (30 m), `ResetMaxPerHour int` (3), `Logger *slog.Logger`.
 - `mailer.Mailer` gains `SendPasswordReset(ctx, mailer.PasswordResetEmail) error` with fields `ToEmail, FullName, InstitutionName, ResetURL, IdempotencyKey string, ExpiresAt time.Time`. The invite email calls the credential a "one-time password".
@@ -99,10 +105,11 @@ Function errors carry the API code in the PostgreSQL error DETAIL and a user-saf
 | `GET /profile/me` | `GetProfile` | signed in | same shape as above, for the caller |
 | `GET /workspace/items` | `ListWorkspace` | read record or read snapshot | -> `{"items"}`; an owner gets only items they currently own or deputise, others get all |
 | `PUT /workspace/items/{id}` | `SaveValue` | write record | `{"value_text" (1..500), "evidence_note" (0..2000)}` -> `{"item"}` |
-| `POST /workspace/items/{id}/verify` | `VerifyValue` | verify record | -> `{"item"}` |
+| `POST /workspace/items/{id}/verify` | `VerifyValue` | verify record | `{"seen_at": last_edited_at}` -> `{"item"}`; 409 `value_changed` |
 
 - `Person`: `id, full_name, email, role, active`; everyone with role admin/owner plus anyone holding a current or upcoming assignment, ordered by name.
 - `NewHandler(HandlerOptions{Repo Repository, Users UserReader})`, `NewPGRepository(runner db.TxRunner)`. `UserReader` is `GetUser` + `ListRecentSignIns` with the signatures in section 4.
+- `PATCH /submissions/{id}/status` to `verified` requires `seen_at` (the `updated_at` the verifier saw); 409 `value_changed` when it differs.
 - `submissions.Create`: an owner without a current assignment gets 403 (`ownership_expired` with the same message, or `forbidden`). When an admin submits an unknown element code, the item is added to `ownership_items` in the same transaction.
 
 ## 6. Frontend

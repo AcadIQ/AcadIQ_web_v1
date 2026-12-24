@@ -9,6 +9,7 @@ import (
 type FakeMailer struct {
 	mu         sync.Mutex
 	Sent       []InviteEmail
+	SentResets []PasswordResetEmail
 	FailNext   error
 	FailAlways error
 }
@@ -23,17 +24,32 @@ func (f *FakeMailer) SendInvite(_ context.Context, msg InviteEmail) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	if err := f.takeFailureLocked(); err != nil {
+		return err
+	}
+	f.Sent = append(f.Sent, msg)
+	return nil
+}
+
+// SendPasswordReset records the reset email or returns a configured failure error.
+func (f *FakeMailer) SendPasswordReset(_ context.Context, msg PasswordResetEmail) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if err := f.takeFailureLocked(); err != nil {
+		return err
+	}
+	f.SentResets = append(f.SentResets, msg)
+	return nil
+}
+
+func (f *FakeMailer) takeFailureLocked() error {
 	if f.FailAlways != nil {
 		return f.FailAlways
 	}
-	if f.FailNext != nil {
-		err := f.FailNext
-		f.FailNext = nil
-		return err
-	}
-
-	f.Sent = append(f.Sent, msg)
-	return nil
+	err := f.FailNext
+	f.FailNext = nil
+	return err
 }
 
 // SentMessages returns a thread-safe copy of recorded invite emails.
@@ -43,6 +59,16 @@ func (f *FakeMailer) SentMessages() []InviteEmail {
 
 	out := make([]InviteEmail, len(f.Sent))
 	copy(out, f.Sent)
+	return out
+}
+
+// SentPasswordResets returns a thread-safe copy of recorded password reset emails.
+func (f *FakeMailer) SentPasswordResets() []PasswordResetEmail {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	out := make([]PasswordResetEmail, len(f.SentResets))
+	copy(out, f.SentResets)
 	return out
 }
 
@@ -64,6 +90,7 @@ func (f *FakeMailer) Reset() {
 	defer f.mu.Unlock()
 
 	f.Sent = nil
+	f.SentResets = nil
 	f.FailNext = nil
 	f.FailAlways = nil
 }

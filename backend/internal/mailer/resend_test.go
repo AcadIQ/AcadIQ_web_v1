@@ -261,7 +261,7 @@ func TestResendMailer_TimeoutNoRetry(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts.Add(1)
 		select {
-		case <-time.After(250 * time.Millisecond):
+		case <-time.After(1500 * time.Millisecond):
 			w.WriteHeader(http.StatusOK)
 		case <-r.Context().Done():
 		}
@@ -272,7 +272,7 @@ func TestResendMailer_TimeoutNoRetry(t *testing.T) {
 		APIKey:     testFakeAPIKey,
 		FromEmail:  testFakeFromEmail,
 		Endpoint:   srv.URL,
-		HTTPClient: &http.Client{Timeout: 30 * time.Millisecond},
+		HTTPClient: &http.Client{Timeout: 500 * time.Millisecond},
 	})
 
 	err := m.SendInvite(context.Background(), sampleInvite())

@@ -19,6 +19,8 @@ var (
 	ErrResendNotAllowed = errors.New("invite resend is only allowed for active users pending password change")
 	// ErrInvalidCursor indicates a malformed or invalid keyset pagination cursor.
 	ErrInvalidCursor = errors.New("invalid pagination cursor")
+	// ErrInvalidFilter indicates an unsupported list filter value; wrapping errors carry a user-safe reason.
+	ErrInvalidFilter = errors.New("invalid user filter")
 	// ErrConflict indicates an operation conflicts with an active database invariant.
 	ErrConflict = errors.New("operation conflicts with active invariant")
 )

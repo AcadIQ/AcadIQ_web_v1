@@ -26,6 +26,7 @@ type recordedLoginEvent struct {
 }
 
 type mockAuthRepo struct {
+	lockedState   *GateState // state seen under the row lock, when it differs
 	account       LoginAccount
 	found         bool
 	lookupErr     error
@@ -50,7 +51,11 @@ type mockAuthRepo struct {
 	touchCalls     int
 	completeCalls  int
 	gateCalls      int
+
+	reset resetStore
 }
+
+var activeGate = GateState{Exists: true, Active: true}
 
 func (m *mockAuthRepo) LookupLoginAccount(_ context.Context, identifier string) (LoginAccount, bool, error) {
 	m.gotIdent = identifier
@@ -100,7 +105,14 @@ func (m *mockAuthRepo) GetUserForPasswordChange(_ context.Context, _ string) (st
 	return m.pwEmail, m.pwUsername, nil
 }
 
-func (m *mockAuthRepo) CompletePasswordChange(_ context.Context, _ string) error {
+func (m *mockAuthRepo) ChangePassword(ctx context.Context, _ string, onLocked func(context.Context, GateState) error) error {
+	state := m.gateState
+	if m.lockedState != nil {
+		state = *m.lockedState
+	}
+	if err := onLocked(ctx, state); err != nil {
+		return err
+	}
 	m.completeCalls++
 	return m.completeErr
 }
@@ -676,7 +688,7 @@ func TestLoginHandler(t *testing.T) {
 			ipFailures    int64
 		}{
 			{"email locked", 5, 0},
-			{"ip locked", 0, 5},
+			{"ip locked", 0, 50},
 		}
 
 		for _, tc := range cases {
@@ -947,7 +959,7 @@ func TestChangePasswordHandler(t *testing.T) {
 	}
 
 	t.Run("401 when claims or bearer token missing", func(t *testing.T) {
-		h := NewHandler(HandlerOptions{Repo: &mockAuthRepo{}, Provisioner: &mockProvisioner{}})
+		h := NewHandler(HandlerOptions{Repo: &mockAuthRepo{gateState: activeGate}, Provisioner: &mockProvisioner{}})
 
 		rec1 := httptest.NewRecorder()
 		h.ChangePassword(rec1, httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(`{"new_password":"Fake-Strong-Pass-9999"}`)))
@@ -971,7 +983,7 @@ func TestChangePasswordHandler(t *testing.T) {
 			wantReason string
 		}{
 			{"too short", "Short1!", "min_length_12"},
-			{"too long", strings.Repeat("x", 129), "max_length_128"},
+			{"too long", strings.Repeat("x", 129), "max_length_72"},
 			{"control char", "Fake-Good\x00Pass-01", "invalid_control_chars"},
 			{"contains email local part", "My-ALICE-Pass-2026!", "contains_email_local_part"},
 			{"contains username", "My-IqAc_User-Pass-9!", "contains_username"},
@@ -980,7 +992,7 @@ func TestChangePasswordHandler(t *testing.T) {
 
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				repo := &mockAuthRepo{pwEmail: "alice@christuniversity.in", pwUsername: "iqac_user"}
+				repo := &mockAuthRepo{pwEmail: "alice@christuniversity.in", pwUsername: "iqac_user", gateState: activeGate}
 				prov := &mockProvisioner{}
 				h := NewHandler(HandlerOptions{Repo: repo, Provisioner: prov})
 
@@ -1010,7 +1022,7 @@ func TestChangePasswordHandler(t *testing.T) {
 	})
 
 	t.Run("400 weak_password must_differ_from_current when SignInWithPassword succeeds", func(t *testing.T) {
-		repo := &mockAuthRepo{pwEmail: "alice@christuniversity.in", pwUsername: "iqac_user"}
+		repo := &mockAuthRepo{pwEmail: "alice@christuniversity.in", pwUsername: "iqac_user", gateState: activeGate}
 		prov := &mockProvisioner{signInErr: nil} // password matched current!
 		h := NewHandler(HandlerOptions{Repo: repo, Provisioner: prov})
 
@@ -1032,7 +1044,7 @@ func TestChangePasswordHandler(t *testing.T) {
 	})
 
 	t.Run("502 upstream_error on SignInWithPassword or UpdateUserPassword failure", func(t *testing.T) {
-		repo := &mockAuthRepo{pwEmail: "alice@christuniversity.in", pwUsername: "iqac_user"}
+		repo := &mockAuthRepo{pwEmail: "alice@christuniversity.in", pwUsername: "iqac_user", gateState: activeGate}
 		prov1 := &mockProvisioner{signInErr: ErrAuthProvisionUpstream}
 		h1 := NewHandler(HandlerOptions{Repo: repo, Provisioner: prov1})
 
@@ -1056,10 +1068,11 @@ func TestChangePasswordHandler(t *testing.T) {
 		}
 	})
 
-	t.Run("500 internal_error and 503 service_unavailable when CompletePasswordChange fails", func(t *testing.T) {
+	t.Run("500 internal_error and 503 service_unavailable when ChangePassword fails", func(t *testing.T) {
 		repo := &mockAuthRepo{
 			pwEmail:     "alice@christuniversity.in",
 			pwUsername:  "iqac_user",
+			gateState:   activeGate,
 			completeErr: errors.New("db write error"),
 		}
 		prov := &mockProvisioner{signInErr: ErrInvalidCredentials}
@@ -1087,7 +1100,7 @@ func TestChangePasswordHandler(t *testing.T) {
 
 	t.Run("204 No Content updates Supabase, commits DB, and calls LogoutOthers", func(t *testing.T) {
 		for _, logoutErr := range []error{nil, ErrAuthProvisionUpstream} {
-			repo := &mockAuthRepo{pwEmail: "alice@christuniversity.in", pwUsername: "iqac_user"}
+			repo := &mockAuthRepo{pwEmail: "alice@christuniversity.in", pwUsername: "iqac_user", gateState: activeGate}
 			prov := &mockProvisioner{signInErr: ErrInvalidCredentials, logoutErr: logoutErr}
 			h := NewHandler(HandlerOptions{Repo: repo, Provisioner: prov})
 
@@ -1102,7 +1115,7 @@ func TestChangePasswordHandler(t *testing.T) {
 				t.Fatalf("unexpected UpdateUserPassword args: id=%q", prov.gotUpdateID)
 			}
 			if repo.completeCalls != 1 {
-				t.Fatalf("expected 1 CompletePasswordChange call, got %d", repo.completeCalls)
+				t.Fatalf("expected 1 ChangePassword call, got %d", repo.completeCalls)
 			}
 			if prov.logoutCalls != 1 || prov.gotLogoutTok != "caller-jwt-token" || prov.gotLogoutUID != testUserID {
 				t.Fatalf("unexpected LogoutOthers call: calls=%d tok=%q uid=%q", prov.logoutCalls, prov.gotLogoutTok, prov.gotLogoutUID)
@@ -1111,7 +1124,7 @@ func TestChangePasswordHandler(t *testing.T) {
 	})
 
 	t.Run("400 bad_request on unknown fields or trailing garbage", func(t *testing.T) {
-		h := NewHandler(HandlerOptions{Repo: &mockAuthRepo{}, Provisioner: &mockProvisioner{}})
+		h := NewHandler(HandlerOptions{Repo: &mockAuthRepo{gateState: activeGate}, Provisioner: &mockProvisioner{}})
 		for _, payload := range []string{
 			`{"new_password":"Fake-Strong-Pass-9999","extra":true}`,
 			`{"new_password":"Fake-Strong-Pass-9999"}garbage`,
@@ -1127,7 +1140,7 @@ func TestChangePasswordHandler(t *testing.T) {
 	})
 
 	t.Run("413 payload_too_large on oversized body", func(t *testing.T) {
-		h := NewHandler(HandlerOptions{Repo: &mockAuthRepo{}, Provisioner: &mockProvisioner{}})
+		h := NewHandler(HandlerOptions{Repo: &mockAuthRepo{gateState: activeGate}, Provisioner: &mockProvisioner{}})
 		oversized := `{"new_password":"` + strings.Repeat("a", 40*1024) + `"}`
 		req := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(oversized)), "caller-jwt")
 		rec := httptest.NewRecorder()

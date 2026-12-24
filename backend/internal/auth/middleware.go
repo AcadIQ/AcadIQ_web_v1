@@ -107,14 +107,19 @@ func NewPGPermissionChecker(runner db.TxRunner) *PGPermissionChecker {
 	return &PGPermissionChecker{runner: runner}
 }
 
-// HasAnyPermission checks live user active status and role in public.users via WithUserTx,
-// then verifies (role, action, resource) against the canonical Go RBAC matrix.
+// HasAnyPermission checks the live user active status and role, then verifies
+// (role, action, resource) against the canonical Go RBAC matrix. The state loaded by
+// RequirePasswordChanged is reused when present; otherwise public.users is queried.
 func (c *PGPermissionChecker) HasAnyPermission(ctx context.Context, claims Claims, perms ...Permission) (bool, error) {
 	if c == nil || c.runner == nil {
 		return false, db.ErrPoolUnavailable
 	}
 	if len(perms) == 0 {
 		return false, nil
+	}
+
+	if state, ok := gateStateFromContext(ctx, claims.UserID); ok && state.Role != "" {
+		return state.Exists && state.Active && RoleHasAnyPermission(state.Role, perms...), nil
 	}
 
 	var role string
@@ -173,7 +178,8 @@ func Authenticate(verifier TokenVerifier) func(http.Handler) http.Handler {
 	}
 }
 
-// RequireRole rejects requests whose JWT role is not in allowedRoles with 403 Forbidden.
+// RequireRole rejects requests whose claims role (the live database role once
+// RequirePasswordChanged has run) is not in allowedRoles with 403 Forbidden.
 func RequireRole(allowedRoles ...string) func(http.Handler) http.Handler {
 	allowed := make(map[string]struct{}, len(allowedRoles))
 	for _, role := range allowedRoles {

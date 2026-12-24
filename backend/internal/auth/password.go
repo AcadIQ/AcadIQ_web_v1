@@ -7,7 +7,9 @@ import (
 
 const (
 	minPasswordLen = 12
-	maxPasswordLen = 128
+	maxPasswordLen = 128 // accepted when signing in
+	// Supabase Auth hashes with bcrypt and refuses passwords longer than 72 bytes.
+	maxNewPasswordLen = 72
 )
 
 // ValidateNewPassword enforces password policy S2 on user-chosen passwords and returns
@@ -19,8 +21,8 @@ func ValidateNewPassword(newPassword, email, username string) []string {
 	if runeCount < minPasswordLen {
 		reasons = append(reasons, "min_length_12")
 	}
-	if runeCount > maxPasswordLen || len(newPassword) > maxPasswordLen {
-		reasons = append(reasons, "max_length_128")
+	if len(newPassword) > maxNewPasswordLen {
+		reasons = append(reasons, "max_length_72")
 	}
 
 	for i := 0; i < len(newPassword); i++ {

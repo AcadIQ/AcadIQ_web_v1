@@ -86,7 +86,7 @@ BEGIN
     SELECT count(*) INTO v_cnt FROM public.control_state_extensions;
     IF v_cnt <> 1 THEN RAISE EXCEPTION 'Expected 1 seeded control_state_extensions row, got %', v_cnt; END IF;
 
-    -- Starter sample block ran once (Run 1) and skipped cleanly on Run 2 (v_seed_sample_data := false)
+    -- Starter sample block ran once (Run 1) and skipped cleanly on Run 2 (default)
     SELECT count(*) INTO v_cnt FROM public.executive_observations;
     IF v_cnt <> 3 THEN RAISE EXCEPTION 'Expected 3 seeded executive_observations, got %', v_cnt; END IF;
 

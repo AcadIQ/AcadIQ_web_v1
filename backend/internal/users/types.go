@@ -12,10 +12,37 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
 )
 
 // MaxUserBodyBytes caps POST/PATCH /api/v1/admin/users request bodies at 64 KiB.
 const MaxUserBodyBytes int64 = 64 * 1024
+
+const (
+	// MaxBulkUserIDs caps the number of ids accepted by PATCH /api/v1/admin/users/bulk.
+	MaxBulkUserIDs = 100
+	// MaxListQueryLength caps the q parameter of GET /api/v1/admin/users, in characters.
+	MaxListQueryLength = 200
+
+	// UserStatusActive selects enabled accounts, including those pending a password change.
+	UserStatusActive = "active"
+	// UserStatusDisabled selects disabled accounts.
+	UserStatusDisabled = "disabled"
+	// UserStatusPending selects enabled accounts that still have to change their one-time password.
+	UserStatusPending = "pending"
+
+	// SignInMethodPassword is the only sign-in method recorded in login_events.
+	SignInMethodPassword = "password"
+	// SignInResultSuccess marks an accepted sign-in.
+	SignInResultSuccess = "success"
+	// SignInResultFailure marks a rejected sign-in, including attempts on disabled accounts.
+	SignInResultFailure = "failure"
+	// SignInResultDelayed marks an attempt refused by the sign-in rate limit.
+	SignInResultDelayed = "delayed"
+
+	invalidRoleMessage = "role must be one of admin, owner"
+)
 
 var usernamePattern = regexp.MustCompile(`^[a-z0-9_.-]{3,32}$`)
 
@@ -77,6 +104,19 @@ type CreateUserResponse struct {
 	Warnings []string   `json:"warnings,omitempty"`
 }
 
+// ListUsersFilter holds the pagination and filter options of GET /api/v1/admin/users.
+// Empty string fields do not filter.
+type ListUsersFilter struct {
+	Limit  int
+	Cursor string
+	// Query matches a substring of full_name, email or username, ignoring case.
+	Query string
+	// Role is any of the five public.app_role values.
+	Role string
+	// Status is UserStatusActive, UserStatusDisabled or UserStatusPending.
+	Status string
+}
+
 // ListUsersResponse mirrors the 200 response of GET /api/v1/admin/users.
 type ListUsersResponse struct {
 	Items      []UserRecord `json:"items"`
@@ -97,16 +137,52 @@ type UpdateUserPatch struct {
 	Active   *bool
 }
 
+// BulkUpdateUsersRequest mirrors the request body of PATCH /api/v1/admin/users/bulk.
+type BulkUpdateUsersRequest struct {
+	UserIDs []string `json:"user_ids"`
+	Role    *string  `json:"role,omitempty"`
+	Active  *bool    `json:"active,omitempty"`
+}
+
+// BulkUpdateUsersResponse mirrors the 200 response of PATCH /api/v1/admin/users/bulk.
+type BulkUpdateUsersResponse struct {
+	Updated []UserRecord `json:"updated"`
+}
+
+// SignInEvent is one entry of a user's recent sign-in history.
+type SignInEvent struct {
+	ID     string    `json:"id"`
+	At     time.Time `json:"at"`
+	IP     string    `json:"ip"`
+	Method string    `json:"method"`
+	Result string    `json:"result"`
+}
+
 // ResendInviteResponse mirrors the 200 response of POST /api/v1/admin/users/{id}/resend-invite.
 type ResendInviteResponse struct {
 	Invite   InviteInfo `json:"invite"`
 	Warnings []string   `json:"warnings,omitempty"`
 }
 
-// IsValidRole checks whether role is one of the 5 canonical public.app_role values.
+// IsValidRole reports whether role can be assigned to an account. Accounts that already hold
+// reviewer, viewer or guest keep working, but those roles cannot be newly assigned.
 func IsValidRole(role string) bool {
+	return role == "admin" || role == "owner"
+}
+
+// isKnownRole reports whether role is one of the five public.app_role values.
+func isKnownRole(role string) bool {
 	switch role {
 	case "admin", "owner", "reviewer", "viewer", "guest":
+		return true
+	default:
+		return false
+	}
+}
+
+func isKnownStatus(status string) bool {
+	switch status {
+	case UserStatusActive, UserStatusDisabled, UserStatusPending:
 		return true
 	default:
 		return false
@@ -138,11 +214,11 @@ func DecodeAndValidateCreateUserRequest(raw []byte) (ValidatedCreateUser, error)
 	role := strings.ToLower(strings.TrimSpace(req.Role))
 	if req.IsAdmin {
 		if role != "" && !IsValidRole(role) {
-			return ValidatedCreateUser{}, errors.New("role must be one of admin, owner, reviewer, viewer, guest")
+			return ValidatedCreateUser{}, errors.New(invalidRoleMessage)
 		}
 		role = "admin"
 	} else if !IsValidRole(role) {
-		return ValidatedCreateUser{}, errors.New("role must be one of admin, owner, reviewer, viewer, guest")
+		return ValidatedCreateUser{}, errors.New(invalidRoleMessage)
 	}
 
 	return ValidatedCreateUser{
@@ -160,14 +236,8 @@ func DecodeAndValidateUpdateUserRequest(raw []byte) (UpdateUserPatch, error) {
 		return UpdateUserPatch{}, err
 	}
 
-	var rawFields map[string]json.RawMessage
-	if err := json.Unmarshal(bytes.TrimSpace(raw), &rawFields); err != nil {
-		return UpdateUserPatch{}, fmt.Errorf("invalid JSON payload: %w", err)
-	}
-	for k, v := range rawFields {
-		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
-			return UpdateUserPatch{}, fmt.Errorf("field %q must not be null", k)
-		}
+	if err := rejectNullFields(raw); err != nil {
+		return UpdateUserPatch{}, err
 	}
 
 	if req.FullName == nil && req.Role == nil && req.Active == nil {
@@ -183,9 +253,9 @@ func DecodeAndValidateUpdateUserRequest(raw []byte) (UpdateUserPatch, error) {
 		patch.FullName = &name
 	}
 	if req.Role != nil {
-		role := strings.ToLower(strings.TrimSpace(*req.Role))
-		if !IsValidRole(role) {
-			return UpdateUserPatch{}, errors.New("role must be one of admin, owner, reviewer, viewer, guest")
+		role, err := validateAssignableRole(*req.Role)
+		if err != nil {
+			return UpdateUserPatch{}, err
 		}
 		patch.Role = &role
 	}
@@ -195,6 +265,97 @@ func DecodeAndValidateUpdateUserRequest(raw []byte) (UpdateUserPatch, error) {
 	}
 
 	return patch, nil
+}
+
+// DecodeAndValidateBulkUpdateUsersRequest strictly decodes and validates PATCH
+// /api/v1/admin/users/bulk JSON. The returned ids are lower-case and unique, in request order.
+func DecodeAndValidateBulkUpdateUsersRequest(raw []byte) ([]string, UpdateUserPatch, error) {
+	var req BulkUpdateUsersRequest
+	if err := decodeStrictJSONObject(raw, &req); err != nil {
+		return nil, UpdateUserPatch{}, err
+	}
+	if err := rejectNullFields(raw); err != nil {
+		return nil, UpdateUserPatch{}, err
+	}
+
+	ids, err := normalizeBulkUserIDs(req.UserIDs)
+	if err != nil {
+		return nil, UpdateUserPatch{}, err
+	}
+	if req.Role == nil && req.Active == nil {
+		return nil, UpdateUserPatch{}, errors.New("at least one of role or active must be provided")
+	}
+
+	patch := UpdateUserPatch{Active: req.Active}
+	if req.Role != nil {
+		role, err := validateAssignableRole(*req.Role)
+		if err != nil {
+			return nil, UpdateUserPatch{}, err
+		}
+		patch.Role = &role
+	}
+	return ids, patch, nil
+}
+
+func normalizeBulkUserIDs(raw []string) ([]string, error) {
+	if len(raw) == 0 || len(raw) > MaxBulkUserIDs {
+		return nil, fmt.Errorf("user_ids must contain between 1 and %d ids", MaxBulkUserIDs)
+	}
+	ids := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, id := range raw {
+		if !db.IsValidUUID(id) {
+			return nil, errors.New("user_ids must contain only valid user ids")
+		}
+		id = strings.ToLower(id)
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+// normalizeListFilter validates the filter fields and trims them. Limit and Cursor are left alone.
+func normalizeListFilter(filter ListUsersFilter) (ListUsersFilter, error) {
+	filter.Query = strings.TrimSpace(filter.Query)
+	if !utf8.ValidString(filter.Query) || hasControlChars(filter.Query) {
+		return ListUsersFilter{}, fmt.Errorf("%w: q contains unsupported characters", ErrInvalidFilter)
+	}
+	if utf8.RuneCountInString(filter.Query) > MaxListQueryLength {
+		return ListUsersFilter{}, fmt.Errorf("%w: q must be at most %d characters", ErrInvalidFilter, MaxListQueryLength)
+	}
+	filter.Role = strings.ToLower(strings.TrimSpace(filter.Role))
+	if filter.Role != "" && !isKnownRole(filter.Role) {
+		return ListUsersFilter{}, fmt.Errorf("%w: role must be one of admin, owner, reviewer, viewer, guest", ErrInvalidFilter)
+	}
+	filter.Status = strings.ToLower(strings.TrimSpace(filter.Status))
+	if filter.Status != "" && !isKnownStatus(filter.Status) {
+		return ListUsersFilter{}, fmt.Errorf("%w: status must be one of active, disabled, pending", ErrInvalidFilter)
+	}
+	return filter, nil
+}
+
+func validateAssignableRole(raw string) (string, error) {
+	role := strings.ToLower(strings.TrimSpace(raw))
+	if !IsValidRole(role) {
+		return "", errors.New(invalidRoleMessage)
+	}
+	return role, nil
+}
+
+func rejectNullFields(raw []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(bytes.TrimSpace(raw), &fields); err != nil {
+		return fmt.Errorf("invalid JSON payload: %w", err)
+	}
+	for k, v := range fields {
+		if bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+			return fmt.Errorf("field %q must not be null", k)
+		}
+	}
+	return nil
 }
 
 func decodeStrictJSONObject(raw []byte, dst any) error {

@@ -7,12 +7,12 @@
 
     -- -----------------------------------------------------------------------------
     -- 0. DESTRUCTIVE RESET GUARD
-    --    Set v_do_reset := false after initial deployment for idempotent re-runs.
+    --    v_do_reset := true DROPS ALL ACCOUNTS AND DATA. Leave it false on any live database.
     --    Never touches schema auth. Zero psql meta-commands.
     -- -----------------------------------------------------------------------------
     DO $$
     DECLARE
-        v_do_reset boolean := true;
+        v_do_reset boolean := false;
         v_tbl      text;
         v_enum     text;
         v_fn       record;
@@ -37,7 +37,13 @@
             'module_rollouts',
             'validation_gates',
             'data_connectors',
-            'domain_owners'
+            'domain_owners',
+            'institution_settings',
+            'platform_modules',
+            'control_state_extensions',
+            'item_owners',
+            'ownership_items',
+            'password_reset_tokens'
         ];
         v_enums    text[] := ARRAY[
             'app_role',

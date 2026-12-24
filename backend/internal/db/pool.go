@@ -245,7 +245,7 @@ func MapPGError(err error) (HTTPError, bool) {
 			Code:    "conflict",
 			Message: "record conflicts with an active exclusion constraint",
 		}, true
-	case "40001":
+	case "40001", "40P01":
 		return HTTPError{
 			Status:  http.StatusConflict,
 			Code:    "serialization_conflict",

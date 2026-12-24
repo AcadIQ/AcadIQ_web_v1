@@ -42,18 +42,18 @@ func TestValidateNewPassword(t *testing.T) {
 			want:     []string{"min_length_12"},
 		},
 		{
-			name:     "128 char boundary allowed",
-			pw:       strings.Repeat("Xy9!", 32),
+			name:     "72 byte boundary allowed",
+			pw:       strings.Repeat("Xy9!", 18),
 			email:    "bob@example.edu",
 			username: "bobby",
 			want:     nil,
 		},
 		{
-			name:     "129 chars rejected",
-			pw:       strings.Repeat("Xy9!", 32) + "Z",
+			name:     "73 bytes rejected",
+			pw:       strings.Repeat("Xy9!", 18) + "Z",
 			email:    "bob@example.edu",
 			username: "bobby",
-			want:     []string{"max_length_128"},
+			want:     []string{"max_length_72"},
 		},
 		{
 			name:     "NUL and DEL control chars rejected",
