@@ -48,7 +48,7 @@ func TestForgotPassword_HoldFinishesWorkBeforeReply(t *testing.T) {
 			repo.reset.createPanic = tc.store.createPanic
 			mail := &fakeResetMailer{}
 			h := NewHandler(HandlerOptions{
-				Repo: repo, Turnstile: &stubTurnstile{}, ResetMailer: mail,
+				Repo: repo, ResetMailer: mail,
 				ResetURL: "https://a.test/r", ResetHold: hold,
 			})
 
@@ -73,7 +73,7 @@ func TestForgotPassword_HoldWaitsForSlowWorkAndRepliesWhenLimited(t *testing.T) 
 	repo := &mockAuthRepo{reset: resetStore{account: aliceResetAccount(), block: block}}
 	mail := &fakeResetMailer{}
 	h := NewHandler(HandlerOptions{
-		Repo: repo, Turnstile: &stubTurnstile{}, ResetMailer: mail,
+		Repo: repo, ResetMailer: mail,
 		ResetURL: "https://a.test/r", ResetHold: time.Millisecond,
 	})
 	time.AfterFunc(50*time.Millisecond, func() { close(block) })

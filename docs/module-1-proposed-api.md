@@ -6,7 +6,7 @@
 
 ## 1. Existing Endpoints Used (per `docs/auth-provisioning/CONTRACT.md`)
 
-- `POST /api/v1/auth/login` (`identifier`, `password`, `turnstile_token`; `429 too_many_attempts` with `retry_after_seconds`)
+- `POST /api/v1/auth/login` (`identifier`, `password`; `429 too_many_attempts` with `retry_after_seconds`)
 - `POST /api/v1/auth/change-password`
 - `GET /api/v1/auth/me`
 - `GET /api/v1/admin/users`

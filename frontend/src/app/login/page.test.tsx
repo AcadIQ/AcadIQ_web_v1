@@ -120,7 +120,6 @@ describe("LoginPage (/login)", () => {
     expect(
       screen.getByRole("button", { name: "Show password" }),
     ).toBeInTheDocument();
-    expect(screen.queryByTestId("turnstile-dev-badge")).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Sign In" }),
     ).toBeInTheDocument();
@@ -227,7 +226,7 @@ describe("LoginPage (/login)", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("renders temp_password_expired, account_inactive, human_verification_failed, and network_error states", async () => {
+  it("renders temp_password_expired, account_inactive, and network_error states", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
@@ -239,15 +238,6 @@ describe("LoginPage (/login)", () => {
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({ error: "account_inactive", message: "inactive" }),
-          { status: 403, headers: { "Content-Type": "application/json" } },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            error: "human_verification_failed",
-            message: "turnstile failed",
-          }),
           { status: 403, headers: { "Content-Type": "application/json" } },
         ),
       )
@@ -278,16 +268,9 @@ describe("LoginPage (/login)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Human verification failed. Please complete the verification check and try again.",
-      );
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
-    await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("Connection refused");
     });
-    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 
   it("sets Supabase session, and routes to /dashboard when must_change_password is false", async () => {

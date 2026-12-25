@@ -1139,26 +1139,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 		JWTSecret:   testJWTSecret,
 		SupabaseURL: fakeSupa.URL(),
 	})
-	turnstileSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			httpx.WriteJSON(w, http.StatusBadRequest, map[string]any{"success": false})
-			return
-		}
-		ok := r.FormValue("secret") == "fake-turnstile-secret-0000" && r.FormValue("response") == "fake-turnstile-token"
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"success": ok})
-	}))
-	defer turnstileSrv.Close()
-
-	turnstile := auth.NewTurnstileVerifierWithOptions(auth.TurnstileOptions{
-		SecretKey: "fake-turnstile-secret-0000",
-		Env:       "production",
-		VerifyURL: turnstileSrv.URL,
-		Logger:    logger,
-	})
-
 	authHandler := auth.NewHandler(auth.HandlerOptions{
 		Repo:          store,
-		Turnstile:     turnstile,
 		Provisioner:   provisioner,
 		TrustedCIDRs:  trustedCIDRs,
 		MaxFailures:   5,
@@ -1222,9 +1204,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	// Step 2: Admin logs in -> 200, must_change_password=false -> GET /auth/me & GET /admin/users -> 200
 	// -------------------------------------------------------------------------
 	status, raw, hdr := doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.1", map[string]any{
-		"identifier":      "admin@x.edu",
-		"password":        adminPass,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "admin@x.edu",
+		"password":   adminPass,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("Step 2 login status = %d, want 200; body=%s", status, string(raw))
@@ -1298,9 +1279,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	// Step 4: Alice POST /api/v1/auth/login with email + temp -> 200, must_change_password=true
 	// -------------------------------------------------------------------------
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.2", map[string]any{
-		"identifier":      "alice@x.edu",
-		"password":        aliceTemp,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "alice@x.edu",
+		"password":   aliceTemp,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("Step 4 Alice login status = %d, want 200; body=%s", status, string(raw))
@@ -1358,18 +1338,16 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	//         overview -> 200; POST /admin/users -> 403
 	// -------------------------------------------------------------------------
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.2", map[string]any{
-		"identifier":      "alice@x.edu",
-		"password":        aliceTemp,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "alice@x.edu",
+		"password":   aliceTemp,
 	})
 	if status != http.StatusUnauthorized {
 		t.Fatalf("Step 7 old temp login = %d, want 401; body=%s", status, string(raw))
 	}
 
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.2", map[string]any{
-		"identifier":      "alice@x.edu",
-		"password":        aliceNewPass,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "alice@x.edu",
+		"password":   aliceNewPass,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("Step 7 new password login = %d, want 200; body=%s", status, string(raw))
@@ -1440,9 +1418,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	}
 
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.3", map[string]any{
-		"identifier":      "bob@x.edu",
-		"password":        bobTemp1,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "bob@x.edu",
+		"password":   bobTemp1,
 	})
 	if status != http.StatusUnauthorized {
 		t.Fatalf("Step 8 old Bob temp1 login = %d, want 401; body=%s", status, string(raw))
@@ -1454,18 +1431,16 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	advanceClock(25 * time.Hour)
 
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.3", map[string]any{
-		"identifier":      "bob@x.edu",
-		"password":        bobTemp2,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "bob@x.edu",
+		"password":   bobTemp2,
 	})
 	if status != http.StatusForbidden || decodeErrorCode(t, raw) != "temp_password_expired" {
 		t.Fatalf("Step 9 expired temp login = (%d, %s), want (403, temp_password_expired)", status, string(raw))
 	}
 
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.3", map[string]any{
-		"identifier":      "bob@x.edu",
-		"password":        "Fake-Wrong-Pass-0000!",
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "bob@x.edu",
+		"password":   "Fake-Wrong-Pass-0000!",
 	})
 	if status != http.StatusUnauthorized || decodeErrorCode(t, raw) != "invalid_credentials" {
 		t.Fatalf("Step 9 wrong password after expiry = (%d, %s), want (401, invalid_credentials)", status, string(raw))
@@ -1488,9 +1463,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	}
 
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.2", map[string]any{
-		"identifier":      "alice@x.edu",
-		"password":        aliceNewPass,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "alice@x.edu",
+		"password":   aliceNewPass,
 	})
 	if status != http.StatusForbidden || decodeErrorCode(t, raw) != "account_inactive" {
 		t.Fatalf("Step 10 deactivated Alice login = (%d, %s), want (403, account_inactive)", status, string(raw))
@@ -1519,9 +1493,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.4", map[string]any{
-			"identifier":      "charlie@x.edu",
-			"password":        "Fake-Wrong-Attempt-0000!",
-			"turnstile_token": "fake-turnstile-token",
+			"identifier": "charlie@x.edu",
+			"password":   "Fake-Wrong-Attempt-0000!",
 		})
 		if status != http.StatusUnauthorized {
 			t.Fatalf("Step 11 failure #%d = %d, want 401; body=%s", i+1, status, string(raw))
@@ -1530,9 +1503,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 
 	for _, attemptPass := range []string{"Fake-Wrong-Attempt-0000!", charlieTemp} {
 		status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.4", map[string]any{
-			"identifier":      "charlie@x.edu",
-			"password":        attemptPass,
-			"turnstile_token": "fake-turnstile-token",
+			"identifier": "charlie@x.edu",
+			"password":   attemptPass,
 		})
 		if status != http.StatusTooManyRequests {
 			t.Fatalf("Step 11 locked attempt = %d, want 429; body=%s", status, string(raw))
@@ -1566,9 +1538,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	allSecrets = append(allSecrets, eveTemp)
 
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.5", map[string]any{
-		"identifier":      "eve@x.edu",
-		"password":        eveTemp,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "eve@x.edu",
+		"password":   eveTemp,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("Step 12 Eve login = %d, want 200; body=%s", status, string(raw))
@@ -1585,9 +1556,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 		t.Fatalf("Step 12 Eve change-password = %d, want 204; body=%s", status, string(raw))
 	}
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.5", map[string]any{
-		"identifier":      "eve@x.edu",
-		"password":        eveNewPass,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "eve@x.edu",
+		"password":   eveNewPass,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("Step 12 Eve active login = %d, want 200; body=%s", status, string(raw))
@@ -1652,9 +1622,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 	allSecrets = append(allSecrets, admin2Temp)
 
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.6", map[string]any{
-		"identifier":      "admin2@x.edu",
-		"password":        admin2Temp,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "admin2@x.edu",
+		"password":   admin2Temp,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("Step 12 Admin 2 login = %d, want 200; body=%s", status, string(raw))
@@ -1670,9 +1639,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 		t.Fatalf("Step 12 Admin 2 change-password = %d, want 204; body=%s", status, string(raw))
 	}
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.6", map[string]any{
-		"identifier":      "admin2@x.edu",
-		"password":        admin2NewPass,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "admin2@x.edu",
+		"password":   admin2NewPass,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("Step 12 Admin 2 active login = %d, want 200; body=%s", status, string(raw))
@@ -1795,9 +1763,8 @@ func TestEndToEndProvisioningAndResetFlow(t *testing.T) {
 
 	// Verify Diana can log in with the resent temp password.
 	status, raw, _ = doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.7", map[string]any{
-		"identifier":      "diana@x.edu",
-		"password":        dianaTemp,
-		"turnstile_token": "fake-turnstile-token",
+		"identifier": "diana@x.edu",
+		"password":   dianaTemp,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("Step 13 Diana login with resent temp = %d, want 200; body=%s", status, string(raw))
@@ -1830,14 +1797,8 @@ func TestModule1OverviewAndSubmissionsE2E(t *testing.T) {
 		JWTSecret:   testJWTSecret,
 		SupabaseURL: fakeSupa.URL(),
 	})
-	turnstile := auth.NewTurnstileVerifierWithOptions(auth.TurnstileOptions{
-		SecretKey: "",
-		Env:       "development",
-		Logger:    logger,
-	})
 	authHandler := auth.NewHandler(auth.HandlerOptions{
 		Repo:          store,
-		Turnstile:     turnstile,
 		Provisioner:   provisioner,
 		TrustedCIDRs:  trustedCIDRs,
 		MaxFailures:   5,
@@ -1892,9 +1853,8 @@ func TestModule1OverviewAndSubmissionsE2E(t *testing.T) {
 		}
 		store.mu.Unlock()
 		status, raw, _ := doJSON(t, client, http.MethodPost, apiSrv.URL+"/api/v1/auth/login", "", "198.51.100.1", map[string]any{
-			"identifier":      email,
-			"password":        password,
-			"turnstile_token": "fake-turnstile-token",
+			"identifier": email,
+			"password":   password,
 		})
 		if status != http.StatusOK {
 			t.Fatalf("login %s = %d; body=%s", email, status, string(raw))

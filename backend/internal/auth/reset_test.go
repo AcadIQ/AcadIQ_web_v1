@@ -116,7 +116,7 @@ func postJSON(handler http.HandlerFunc, path, body string) *httptest.ResponseRec
 const (
 	forgotPath = "/api/v1/auth/forgot-password"
 	resetPath  = "/api/v1/auth/reset-password"
-	forgotBody = `{"email":" Alice@ChristUniversity.in ","turnstile_token":"ok"}`
+	forgotBody = `{"email":" Alice@ChristUniversity.in "}`
 )
 
 func aliceResetAccount() *PasswordResetAccount {
@@ -126,10 +126,9 @@ func aliceResetAccount() *PasswordResetAccount {
 func TestForgotPassword_SendsLink(t *testing.T) {
 	repo := &mockAuthRepo{reset: resetStore{account: aliceResetAccount()}}
 	mail := &fakeResetMailer{}
-	ts := &stubTurnstile{}
 	var logs bytes.Buffer
 	h := NewHandler(HandlerOptions{
-		Repo: repo, Turnstile: ts, ResetMailer: mail,
+		Repo: repo, ResetMailer: mail,
 		ResetURL: "https://app.example.test/auth/reset-password?lang=en",
 		Logger:   slog.New(slog.NewTextHandler(&logs, nil)),
 	})
@@ -141,9 +140,6 @@ func TestForgotPassword_SendsLink(t *testing.T) {
 	}
 	waitBackground(t, h)
 
-	if ts.gotToken != "ok" || ts.gotIP != "192.0.2.10" {
-		t.Fatalf("turnstile got token=%q ip=%q", ts.gotToken, ts.gotIP)
-	}
 	if len(repo.reset.requests) != 1 || len(mail.sent) != 1 {
 		t.Fatalf("requests=%d mails=%d, want 1 and 1", len(repo.reset.requests), len(mail.sent))
 	}
@@ -213,7 +209,7 @@ func TestForgotPassword_RevealsNothing(t *testing.T) {
 			repo.reset.account, repo.reset.createErr, repo.reset.createPanic = tc.reset.account, tc.reset.createErr, tc.reset.createPanic
 			mail := &fakeResetMailer{err: tc.mailErr}
 			h := NewHandler(HandlerOptions{
-				Repo: repo, Turnstile: &stubTurnstile{}, ResetMailer: mail,
+				Repo: repo, ResetMailer: mail,
 				ResetURL: "https://app.example.test/reset",
 				Logger:   slog.New(slog.NewTextHandler(&logs, nil)),
 			})
@@ -247,7 +243,7 @@ func TestForgotPassword_AnswersBeforeWorkAndOutlivesRequest(t *testing.T) {
 	block := make(chan struct{})
 	repo := &mockAuthRepo{reset: resetStore{account: aliceResetAccount(), block: block}}
 	mail := &fakeResetMailer{}
-	h := NewHandler(HandlerOptions{Repo: repo, Turnstile: &stubTurnstile{}, ResetMailer: mail, ResetURL: "https://a.test/r"})
+	h := NewHandler(HandlerOptions{Repo: repo, ResetMailer: mail, ResetURL: "https://a.test/r"})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	req := httptest.NewRequest(http.MethodPost, forgotPath, strings.NewReader(forgotBody)).WithContext(ctx)
@@ -273,7 +269,7 @@ func TestForgotPassword_AnswersBeforeWorkAndOutlivesRequest(t *testing.T) {
 
 func TestForgotPassword_Validation(t *testing.T) {
 	valid := func() HandlerOptions {
-		return HandlerOptions{Repo: &mockAuthRepo{}, Turnstile: &stubTurnstile{}, ResetMailer: &fakeResetMailer{}, ResetURL: "https://a.test/r"}
+		return HandlerOptions{Repo: &mockAuthRepo{}, ResetMailer: &fakeResetMailer{}, ResetURL: "https://a.test/r"}
 	}
 	cases := []struct {
 		name   string
@@ -288,8 +284,6 @@ func TestForgotPassword_Validation(t *testing.T) {
 		{"username instead of email", nil, `{"email":"alice"}`, 400, "bad_request"},
 		{"header injection", nil, `{"email":"a@b.edu\r\nBcc: c@d.edu"}`, 400, "bad_request"},
 		{"oversized", nil, `{"email":"` + strings.Repeat("a", 40*1024) + `"}`, 413, "payload_too_large"},
-		{"human verification failed", func(o *HandlerOptions) { o.Turnstile = &stubTurnstile{err: ErrTurnstileFailed} }, `{"email":"a@b.edu"}`, 403, "human_verification_failed"},
-		{"no human verifier", func(o *HandlerOptions) { o.Turnstile = nil }, `{"email":"a@b.edu"}`, 403, "human_verification_failed"},
 		{"no mailer", func(o *HandlerOptions) { o.ResetMailer = nil }, `{"email":"a@b.edu"}`, 503, "service_unavailable"},
 		{"no reset URL", func(o *HandlerOptions) { o.ResetURL = "" }, `{"email":"a@b.edu"}`, 503, "service_unavailable"},
 		{"relative reset URL", func(o *HandlerOptions) { o.ResetURL = "/reset" }, `{"email":"a@b.edu"}`, 503, "service_unavailable"},
@@ -316,7 +310,7 @@ func TestForgotPassword_Validation(t *testing.T) {
 func TestForgotPassword_LimitsPerIPSilently(t *testing.T) {
 	repo := &mockAuthRepo{}
 	h := NewHandler(HandlerOptions{
-		Repo: repo, Turnstile: &stubTurnstile{}, ResetMailer: &fakeResetMailer{}, ResetURL: "https://a.test/r", MaxFailuresIP: 2,
+		Repo: repo, ResetMailer: &fakeResetMailer{}, ResetURL: "https://a.test/r", MaxFailuresIP: 2,
 	})
 	for i := range 5 {
 		if rec := postJSON(h.ForgotPassword, forgotPath, forgotBody); rec.Code != http.StatusAccepted {

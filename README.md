@@ -3,7 +3,7 @@
 Monorepo organized into three primary directories:
 
 - [`frontend/`](./frontend) — Next.js 16 (App Router, React 19, TypeScript, Tailwind CSS v4) web interface implementing the institutional sign-in portal (`/login`, `/`), forced first-login password change flow, **Module 01: Institutional Overview** (`/dashboard`), Platform Control Center & User Provisioning (`/dashboard/admin`), and navigation shell for Modules `01–15`.
-- [`backend/`](./backend) — Go (`1.26+`, `chi`, `pgx`) REST API and `bootstrap-admin` CLI powering authentication proxying, Turnstile human verification, brute-force lockout, forced first-login password reset, admin user provisioning + Resend invite delivery, RBAC/RLS enforcement, institutional overview, ownership, and submissions.
+- [`backend/`](./backend) — Go (`1.26+`, `chi`, `pgx`) REST API and `bootstrap-admin` CLI powering authentication proxying, brute-force lockout, forced first-login password reset, admin user provisioning + Resend invite delivery, RBAC/RLS enforcement, institutional overview, ownership, and submissions.
 - [`db/`](./db) — PostgreSQL 15+ / Supabase Cloud schema (`db/module1.sql`), database contract (`db/CONTRACT.md`), and RLS/contract test suite (`db/tests/run_tests.ps1`).
 
 Canonical contracts:
@@ -20,8 +20,8 @@ Canonical contracts:
    - Admins create institutional users via `POST /api/v1/admin/users` (gated by `RequirePermission("manage", "user")`).
    - The backend generates a 16-character CSPRNG temporary password (`crypto/rand`, TTL configured via `TEMP_PASSWORD_TTL`, default `24h`), provisions the user in Supabase Auth and `public.users`, and sends an invite email via Resend (`Idempotency-Key: invite-<user_id>-<invite_seq>`).
    - **Resend Sender Caveat:** Before verifying custom domain SPF/DKIM/DMARC records in Resend, Resend's sandbox sender (`onboarding@resend.dev`) only delivers to the Resend account owner's own verified email address. Email delivery failure is non-fatal (`invite_status = 'failed'`, `"warnings": ["email_delivery_failed"]`), temp passwords are never displayed in UI/API responses, and admins can re-issue invites via `POST /api/v1/admin/users/{id}/resend-invite` while `must_change_password = true` and `active = true`.
-2. **Go Login Proxy, Turnstile & Lockout (`POST /api/v1/auth/login`):**
-   - Validates Cloudflare Turnstile token using the client IP extracted under `TRUSTED_PROXY_CIDRS` (`RemoteAddr` only when empty; rightmost untrusted `X-Forwarded-For` hop when peer is in a trusted CIDR).
+2. **Go Login Proxy & Lockout (`POST /api/v1/auth/login`):**
+   - Limits failed sign-ins per email and per client IP, extracted under `TRUSTED_PROXY_CIDRS` (`RemoteAddr` only when empty; rightmost untrusted `X-Forwarded-For` hop when peer is in a trusted CIDR).
    - Enforces sliding-window lockout (`LOGIN_MAX_FAILURES=5`, `LOGIN_LOCKOUT_WINDOW=15m`) across both identifier and client IP before calling Supabase, and performs constant-work anti-enumeration for unknown identifiers.
    - Proxies password verification to Supabase Auth, checks `app.get_gate_state` (`active`, `temp_expired`), and logs every outcome (`success`, `failure`, `locked`, `disabled`) to `public.activity_log`.
 3. **Forced First-Login Password Reset (`RequirePasswordChanged`):**
@@ -37,8 +37,8 @@ Canonical contracts:
 ## Environment Setup
 
 1. **Database:** Apply [`db/module1.sql`](./db/module1.sql), rotate the `ssdf_app` password, configure Supabase Auth settings per [`db/README.md`](./db/README.md), and bootstrap your first admin with `backend/cmd/bootstrap-admin`.
-2. **Backend (`backend/.env`):** Copy [`backend/.env.example`](./backend/.env.example) to `backend/.env` and populate placeholders (`INSTITUTION_NAME`, `REPORTING_CYCLE`, `DATABASE_URL` via Supavisor pooler port `6543`, `SUPABASE_*`, `TURNSTILE_SECRET_KEY`, `TRUSTED_PROXY_CIDRS`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `APP_LOGIN_URL`).
-3. **Frontend (`frontend/.env.local`):** Copy [`frontend/.env.example`](./frontend/.env.example) to `frontend/.env.local` and set `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `NEXT_PUBLIC_TURNSTILE_SITE_KEY`.
+2. **Backend (`backend/.env`):** Copy [`backend/.env.example`](./backend/.env.example) to `backend/.env` and populate placeholders (`INSTITUTION_NAME`, `REPORTING_CYCLE`, `DATABASE_URL` via Supavisor pooler port `6543`, `SUPABASE_*`, `TRUSTED_PROXY_CIDRS`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `APP_LOGIN_URL`).
+3. **Frontend (`frontend/.env.local`):** Copy [`frontend/.env.example`](./frontend/.env.example) to `frontend/.env.local` and set `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
 
 ---
 

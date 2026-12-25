@@ -25,7 +25,7 @@ All non-2xx JSON responses use:
 - `too_many_attempts` (`429`) includes `"retry_after_seconds": number`.
 
 Error codes:
-`invalid_credentials` (`401`), `unauthorized` (`401`), `bad_request` (`400`), `weak_password` (`400`), `human_verification_failed` (`403`), `temp_password_expired` (`403`), `password_change_required` (`403`), `account_inactive` (`403`), `forbidden` (`403`), `not_found` (`404`), `conflict` (`409`), `payload_too_large` (`413`), `too_many_attempts` (`429`), `upstream_error` (`502`), `service_unavailable` (`503`).
+`invalid_credentials` (`401`), `unauthorized` (`401`), `bad_request` (`400`), `weak_password` (`400`), `temp_password_expired` (`403`), `password_change_required` (`403`), `account_inactive` (`403`), `forbidden` (`403`), `not_found` (`404`), `conflict` (`409`), `payload_too_large` (`413`), `too_many_attempts` (`429`), `upstream_error` (`502`), `service_unavailable` (`503`).
 
 Non-fatal warning value in `warnings`: `"email_delivery_failed"`.
 
@@ -130,7 +130,7 @@ Top of `db/0001_module1_supabase.sql` runs a `DO $$ ... $$` block guarded by `v_
 - Authed chain: `Authenticate` -> `RequirePasswordChanged` -> per-route `RequireRole` / `RequirePermission`.
 
 ### 3.2 `POST /api/v1/auth/login` (public)
-Request (strict JSON, 32 KiB cap): `{"identifier":"email-or-username","password":"...","turnstile_token":"..."}`  
+Request (strict JSON, 32 KiB cap): `{"identifier":"email-or-username","password":"..."}`  
 Response `200`:
 ```json
 {
@@ -193,6 +193,6 @@ Response `200`:
 ---
 
 ## 5. Environment Variables
-Backend (`backend/.env.example`): `PORT`, `ENV`, `ALLOWED_ORIGIN`, `INSTITUTION_NAME`, `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_JWKS_URL`, `SUPABASE_JWT_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, `TURNSTILE_SECRET_KEY`, `TRUSTED_PROXY_CIDRS`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `APP_LOGIN_URL`, `TEMP_PASSWORD_TTL=24h`, `LOGIN_MAX_FAILURES=5`, `LOGIN_LOCKOUT_WINDOW=15m`, `DB_QUERY_TIMEOUT=5s`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`, `BOOTSTRAP_ADMIN_FULL_NAME`, `BOOTSTRAP_ADMIN_USERNAME`.
+Backend (`backend/.env.example`): `PORT`, `ENV`, `ALLOWED_ORIGIN`, `INSTITUTION_NAME`, `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_JWKS_URL`, `SUPABASE_JWT_SECRET`, `SUPABASE_SERVICE_ROLE_KEY`, `TRUSTED_PROXY_CIDRS`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `APP_LOGIN_URL`, `TEMP_PASSWORD_TTL=24h`, `LOGIN_MAX_FAILURES=5`, `LOGIN_LOCKOUT_WINDOW=15m`, `DB_QUERY_TIMEOUT=5s`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD`, `BOOTSTRAP_ADMIN_FULL_NAME`, `BOOTSTRAP_ADMIN_USERNAME`.
 
-Frontend (`frontend/.env.example`): `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`.
+Frontend (`frontend/.env.example`): `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.

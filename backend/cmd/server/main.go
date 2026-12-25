@@ -140,10 +140,6 @@ func main() {
 		logger.Error("configuration load failed", "error", err)
 		os.Exit(1)
 	}
-	if err := auth.RequireInProduction(cfg.Env, cfg.TurnstileSecretKey); err != nil {
-		logger.Error("production security check failed", "error", err)
-		os.Exit(1)
-	}
 
 	if cfg.Env != "development" && !cfg.OnVercel && len(cfg.TrustedProxyCIDRs) == 0 {
 		logger.Warn("TRUSTED_PROXY_CIDRS is empty: behind a proxy, all users would share one address and one sign-in limit")
@@ -220,11 +216,6 @@ func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Maile
 		SupabaseURL: cfg.SupabaseURL,
 	})
 	permChecker := auth.NewPGPermissionChecker(runner)
-	turnstileVerifier := auth.NewTurnstileVerifierWithOptions(auth.TurnstileOptions{
-		SecretKey: cfg.TurnstileSecretKey,
-		Env:       cfg.Env,
-		Logger:    logger,
-	})
 	authRepo := auth.NewPGRepository(runner)
 	authProvisioner := auth.NewSupabaseAuthProvisioner(cfg.SupabaseURL, cfg.SupabaseServiceRoleKey, cfg.SupabaseAnonKey, nil)
 
@@ -234,7 +225,6 @@ func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Maile
 	}
 	authHandler := auth.NewHandler(auth.HandlerOptions{
 		Repo:          authRepo,
-		Turnstile:     turnstileVerifier,
 		Provisioner:   authProvisioner,
 		TrustedCIDRs:  cfg.TrustedProxyCIDRs,
 		MaxFailures:   cfg.LoginMaxFailures,

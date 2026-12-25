@@ -28,7 +28,6 @@ const (
 // HandlerOptions configures the auth HTTP Handler.
 type HandlerOptions struct {
 	Repo         AuthRepository
-	Turnstile    HumanVerifier
 	Provisioner  AuthProvisioner
 	TrustedCIDRs []*net.IPNet
 	// MaxFailures limits failed logins per email within LockoutWindow (default 5).
@@ -58,7 +57,6 @@ type HandlerOptions struct {
 // reset-password endpoints.
 type Handler struct {
 	repo          AuthRepository
-	turnstile     HumanVerifier
 	provisioner   AuthProvisioner
 	trustedCIDRs  []*net.IPNet
 	maxFailures   int
@@ -80,10 +78,8 @@ type Handler struct {
 
 // LoginRequest is the request body for POST /api/v1/auth/login.
 type LoginRequest struct {
-	Identifier          string `json:"identifier"`
-	Password            string `json:"password"`
-	TurnstileToken      string `json:"turnstile_token,omitempty"`
-	CFTurnstileResponse string `json:"cf_turnstile_response,omitempty"`
+	Identifier string `json:"identifier"`
+	Password   string `json:"password"`
 }
 
 // LoginUserDTO is the user summary returned inside LoginResponse.
@@ -155,7 +151,6 @@ func NewHandler(opts HandlerOptions) *Handler {
 
 	return &Handler{
 		repo:          opts.Repo,
-		turnstile:     opts.Turnstile,
 		provisioner:   opts.Provisioner,
 		trustedCIDRs:  opts.TrustedCIDRs,
 		maxFailures:   maxFailures,
@@ -197,19 +192,6 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	clientIP := h.resolveClientIP(r)
-	token := req.TurnstileToken
-	if strings.TrimSpace(token) == "" {
-		token = req.CFTurnstileResponse
-	}
-	if h.turnstile == nil {
-		httpx.WriteError(w, http.StatusForbidden, "human_verification_failed", "human verification failed")
-		return
-	}
-	if err := h.turnstile.Verify(r.Context(), token, clientIP); err != nil {
-		httpx.WriteError(w, http.StatusForbidden, "human_verification_failed", "human verification failed")
-		return
-	}
-
 	if h.provisioner == nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "auth provisioner unavailable")
 		return

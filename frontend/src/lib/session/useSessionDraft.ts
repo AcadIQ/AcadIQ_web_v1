@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 const DRAFT_STORAGE_PREFIX = "acadiq_m1_draft_v1";
-const SECRET_KEY_PATTERN = /(password|token|secret|turnstile|pin|otp)/i;
+const SECRET_KEY_PATTERN = /(password|token|secret|pin|otp)/i;
 
 function buildStorageKey(userId: string, scopeKey: string): string {
   return `${DRAFT_STORAGE_PREFIX}:${userId}:${scopeKey}`;

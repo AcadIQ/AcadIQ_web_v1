@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -181,144 +180,6 @@ func (m *mockProvisioner) LogoutOthers(_ context.Context, accessToken, userID st
 	m.gotLogoutTok = accessToken
 	m.gotLogoutUID = userID
 	return m.logoutErr
-}
-
-type stubTurnstile struct {
-	err      error
-	calls    int
-	gotToken string
-	gotIP    string
-}
-
-func (s *stubTurnstile) Verify(_ context.Context, token, remoteIP string) error {
-	s.calls++
-	s.gotToken = token
-	s.gotIP = remoteIP
-	return s.err
-}
-
-func TestTurnstileVerifier(t *testing.T) {
-	t.Run("RequireInProduction enforces secret in all non-development environments", func(t *testing.T) {
-		if err := RequireInProduction("production", ""); err == nil {
-			t.Fatal("expected error when ENV=production and secret is empty")
-		}
-		if err := RequireInProduction("PRODUCTION", "   "); err == nil {
-			t.Fatal("expected error when ENV=PRODUCTION and secret is whitespace")
-		}
-		if err := RequireInProduction("staging", ""); err == nil {
-			t.Fatal("expected error when ENV=staging and secret is empty")
-		}
-		if err := RequireInProduction("", ""); err == nil {
-			t.Fatal("expected error when ENV is empty and secret is empty")
-		}
-		if err := RequireInProduction("production", "turnstile-secret"); err != nil {
-			t.Fatalf("expected nil when secret is present in production, got %v", err)
-		}
-		if err := RequireInProduction("staging", "turnstile-secret"); err != nil {
-			t.Fatalf("expected nil when secret is present in staging, got %v", err)
-		}
-		if err := RequireInProduction("development", ""); err != nil {
-			t.Fatalf("expected nil in development, got %v", err)
-		}
-	})
-
-	t.Run("logs WARN and skips cleanly when secret is empty in development", func(t *testing.T) {
-		var logBuf bytes.Buffer
-		logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		v := NewTurnstileVerifierWithOptions(TurnstileOptions{
-			SecretKey: "",
-			Env:       "development",
-			Logger:    logger,
-		})
-		if err := v.Verify(context.Background(), "", "127.0.0.1"); err != nil {
-			t.Fatalf("expected nil when secret is empty in development, got %v", err)
-		}
-		if !strings.Contains(logBuf.String(), "level=WARN") || !strings.Contains(logBuf.String(), "TURNSTILE_SECRET_KEY") {
-			t.Fatalf("expected WARN log about empty TURNSTILE_SECRET_KEY, got %q", logBuf.String())
-		}
-	})
-
-	t.Run("fails closed when secret is empty in production or staging", func(t *testing.T) {
-		for _, env := range []string{"production", "staging", ""} {
-			v := NewTurnstileVerifier("", env)
-			if err := v.Verify(context.Background(), "tok", "127.0.0.1"); !errors.Is(err, ErrTurnstileFailed) {
-				t.Fatalf("env=%q expected ErrTurnstileFailed with empty secret, got %v", env, err)
-			}
-		}
-	})
-
-	t.Run("nil verifier fails closed", func(t *testing.T) {
-		var v *TurnstileVerifier
-		if err := v.Verify(context.Background(), "tok", ""); !errors.Is(err, ErrTurnstileFailed) {
-			t.Fatalf("expected ErrTurnstileFailed on nil verifier, got %v", err)
-		}
-	})
-
-	t.Run("configured verifier rejects empty token without hitting network", func(t *testing.T) {
-		var hits atomic.Int32
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			hits.Add(1)
-			_, _ = w.Write([]byte(`{"success":true}`))
-		}))
-		defer srv.Close()
-
-		v := NewTurnstileVerifierWithOptions(TurnstileOptions{
-			SecretKey:  "turnstile-secret",
-			Env:        "production",
-			VerifyURL:  srv.URL,
-			HTTPClient: srv.Client(),
-		})
-		if err := v.Verify(context.Background(), "   ", "10.0.0.1"); !errors.Is(err, ErrTurnstileFailed) {
-			t.Fatalf("expected ErrTurnstileFailed, got %v", err)
-		}
-		if hits.Load() != 0 {
-			t.Fatalf("expected 0 network calls for empty token, got %d", hits.Load())
-		}
-	})
-
-	t.Run("configured verifier validates against siteverify endpoint and fails closed on upstream error", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if err := r.ParseForm(); err != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			if r.FormValue("secret") != "turnstile-secret" {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			switch r.FormValue("response") {
-			case "good-token":
-				_, _ = w.Write([]byte(`{"success":true}`))
-			case "upstream-500":
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`internal-upstream-secret-leak`))
-			default:
-				_, _ = w.Write([]byte(`{"success":false,"error-codes":["invalid-input-response"]}`))
-			}
-		}))
-		defer srv.Close()
-
-		v := NewTurnstileVerifierWithOptions(TurnstileOptions{
-			SecretKey:  "turnstile-secret",
-			Env:        "production",
-			VerifyURL:  srv.URL,
-			HTTPClient: srv.Client(),
-		})
-
-		if err := v.Verify(context.Background(), "good-token", "203.0.113.5"); err != nil {
-			t.Fatalf("expected valid token to pass, got %v", err)
-		}
-		if err := v.Verify(context.Background(), "bad-token", "203.0.113.5"); !errors.Is(err, ErrTurnstileFailed) {
-			t.Fatalf("expected ErrTurnstileFailed for bad token, got %v", err)
-		}
-		err500 := v.Verify(context.Background(), "upstream-500", "203.0.113.5")
-		if !errors.Is(err500, ErrTurnstileFailed) {
-			t.Fatalf("expected ErrTurnstileFailed for 500, got %v", err500)
-		}
-		if strings.Contains(err500.Error(), "internal-upstream-secret-leak") {
-			t.Fatalf("error leaked upstream body: %v", err500)
-		}
-	})
 }
 
 func TestSupabaseAuthProvisionerHTTP(t *testing.T) {
@@ -604,10 +465,9 @@ func TestLoginHandler(t *testing.T) {
 		Active:   true,
 	}
 
-	newHandler := func(repo AuthRepository, prov AuthProvisioner, ts HumanVerifier, dummy func(context.Context)) *Handler {
+	newHandler := func(repo AuthRepository, prov AuthProvisioner, dummy func(context.Context)) *Handler {
 		return NewHandler(HandlerOptions{
 			Repo:          repo,
-			Turnstile:     ts,
 			Provisioner:   prov,
 			MaxFailures:   5,
 			LockoutWindow: 15 * time.Minute,
@@ -616,7 +476,7 @@ func TestLoginHandler(t *testing.T) {
 	}
 
 	t.Run("400 and 413 payload validation", func(t *testing.T) {
-		h := newHandler(&mockAuthRepo{}, &mockProvisioner{}, &stubTurnstile{}, func(context.Context) {})
+		h := newHandler(&mockAuthRepo{}, &mockProvisioner{}, func(context.Context) {})
 		badBodies := []string{
 			`[]`,
 			`{"identifier":""}`,
@@ -647,37 +507,25 @@ func TestLoginHandler(t *testing.T) {
 		}
 	})
 
-	t.Run("403 human_verification_failed when Turnstile fails or is nil", func(t *testing.T) {
-		prov := &mockProvisioner{}
-		ts := &stubTurnstile{err: ErrTurnstileFailed}
+	t.Run("counts attempts against the address reported by a trusted proxy", func(t *testing.T) {
+		repo := &mockAuthRepo{}
 		cidrs, _ := ParseTrustedProxyCIDRs("10.0.0.0/8")
 		h := NewHandler(HandlerOptions{
-			Repo:         &mockAuthRepo{},
-			Turnstile:    ts,
-			Provisioner:  prov,
+			Repo:         repo,
+			Provisioner:  &mockProvisioner{},
 			TrustedCIDRs: cidrs,
 			DummyWork:    func(context.Context) {},
 		})
 
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{
-			"identifier":"alice.iqac","password":"Fake-Pass-0000","turnstile_token":"bad"
+			"identifier":"alice.iqac","password":"Fake-Pass-0000"
 		}`))
 		req.RemoteAddr = "10.0.0.5:12345"
 		req.Header.Set("X-Forwarded-For", "198.51.100.1, 203.0.113.9")
-		rec := httptest.NewRecorder()
-		h.Login(rec, req)
+		h.Login(httptest.NewRecorder(), req)
 
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403; body=%s", rec.Code, rec.Body.String())
-		}
-		if !strings.Contains(rec.Body.String(), `"error":"human_verification_failed"`) {
-			t.Fatalf("unexpected error body: %s", rec.Body.String())
-		}
-		if ts.gotIP != "203.0.113.9" {
-			t.Fatalf("Turnstile received IP %q, want rightmost untrusted 203.0.113.9", ts.gotIP)
-		}
-		if prov.signInCalls != 0 {
-			t.Fatalf("provisioner must not be called on Turnstile failure")
+		if repo.gotCountIP != "203.0.113.9" {
+			t.Fatalf("counted IP %q, want rightmost untrusted 203.0.113.9", repo.gotCountIP)
 		}
 	})
 
@@ -702,10 +550,10 @@ func TestLoginHandler(t *testing.T) {
 				prov := &mockProvisioner{
 					signInRes: SignInTokenResult{AccessToken: "tok", RefreshToken: "ref", ExpiresIn: 3600, TokenType: "bearer"},
 				}
-				h := newHandler(repo, prov, &stubTurnstile{}, func(context.Context) {})
+				h := newHandler(repo, prov, func(context.Context) {})
 
 				req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{
-					"identifier":"alice.iqac","password":"Fake-Valid-Pass-0000","turnstile_token":"ok"
+					"identifier":"alice.iqac","password":"Fake-Valid-Pass-0000"
 				}`))
 				req.RemoteAddr = "192.0.2.10:5555"
 				rec := httptest.NewRecorder()
@@ -735,10 +583,10 @@ func TestLoginHandler(t *testing.T) {
 		var dummyCalls int
 		repoUnknown := &mockAuthRepo{found: false}
 		provUnknown := &mockProvisioner{}
-		hUnknown := newHandler(repoUnknown, provUnknown, &stubTurnstile{}, func(context.Context) { dummyCalls++ })
+		hUnknown := newHandler(repoUnknown, provUnknown, func(context.Context) { dummyCalls++ })
 
 		reqUnknown := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{
-			"identifier":"nobody@christuniversity.in","password":"Fake-Wrong-Pass-0000","turnstile_token":"ok"
+			"identifier":"nobody@christuniversity.in","password":"Fake-Wrong-Pass-0000"
 		}`))
 		reqUnknown.RemoteAddr = "192.0.2.20:1111"
 		recUnknown := httptest.NewRecorder()
@@ -746,10 +594,10 @@ func TestLoginHandler(t *testing.T) {
 
 		repoWrong := &mockAuthRepo{account: activeAccount, found: true}
 		provWrong := &mockProvisioner{signInErr: ErrInvalidCredentials}
-		hWrong := newHandler(repoWrong, provWrong, &stubTurnstile{}, func(context.Context) {})
+		hWrong := newHandler(repoWrong, provWrong, func(context.Context) {})
 
 		reqWrong := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{
-			"identifier":"alice.iqac","password":"Fake-Wrong-Pass-0000","turnstile_token":"ok"
+			"identifier":"alice.iqac","password":"Fake-Wrong-Pass-0000"
 		}`))
 		reqWrong.RemoteAddr = "192.0.2.20:1111"
 		recWrong := httptest.NewRecorder()
@@ -778,10 +626,10 @@ func TestLoginHandler(t *testing.T) {
 			gateState: GateState{Exists: true, Active: false, MustChangePassword: true, TempExpired: true},
 		}
 		prov := &mockProvisioner{signInErr: ErrInvalidCredentials}
-		h := newHandler(repo, prov, &stubTurnstile{}, func(context.Context) {})
+		h := newHandler(repo, prov, func(context.Context) {})
 
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{
-			"identifier":"alice.iqac","password":"Fake-Wrong-Pass-0000","turnstile_token":"ok"
+			"identifier":"alice.iqac","password":"Fake-Wrong-Pass-0000"
 		}`))
 		rec := httptest.NewRecorder()
 		h.Login(rec, req)
@@ -813,10 +661,10 @@ func TestLoginHandler(t *testing.T) {
 					signInRes: SignInTokenResult{AccessToken: "jwt"},
 					signInErr: tc.signInErr,
 				}
-				h := newHandler(repo, prov, &stubTurnstile{}, func(context.Context) {})
+				h := newHandler(repo, prov, func(context.Context) {})
 
 				req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{
-					"identifier":"alice.iqac","password":"Fake-Right-Pass-0000","turnstile_token":"ok"
+					"identifier":"alice.iqac","password":"Fake-Right-Pass-0000"
 				}`))
 				rec := httptest.NewRecorder()
 				h.Login(rec, req)
@@ -848,10 +696,10 @@ func TestLoginHandler(t *testing.T) {
 		prov := &mockProvisioner{
 			signInRes: SignInTokenResult{AccessToken: "jwt", RefreshToken: "ref", ExpiresIn: 3600, TokenType: "bearer"},
 		}
-		h := newHandler(repo, prov, &stubTurnstile{}, func(context.Context) {})
+		h := newHandler(repo, prov, func(context.Context) {})
 
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{
-			"identifier":"alice.iqac","password":"Fake-Temp-Pass-0000","turnstile_token":"ok"
+			"identifier":"alice.iqac","password":"Fake-Temp-Pass-0000"
 		}`))
 		rec := httptest.NewRecorder()
 		h.Login(rec, req)
@@ -890,10 +738,10 @@ func TestLoginHandler(t *testing.T) {
 					TokenType:    "bearer",
 				},
 			}
-			h := newHandler(repo, prov, &stubTurnstile{}, func(context.Context) {})
+			h := newHandler(repo, prov, func(context.Context) {})
 
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{
-				"identifier":" Alice.IQAC ","password":"Fake-Valid-Pass-0000","turnstile_token":"ok"
+				"identifier":" Alice.IQAC ","password":"Fake-Valid-Pass-0000"
 			}`))
 			rec := httptest.NewRecorder()
 			h.Login(rec, req)
@@ -929,10 +777,10 @@ func TestLoginHandler(t *testing.T) {
 	t.Run("502 upstream_error when Supabase SignInWithPassword fails unexpectedly", func(t *testing.T) {
 		repo := &mockAuthRepo{account: activeAccount, found: true}
 		prov := &mockProvisioner{signInErr: ErrAuthProvisionUpstream}
-		h := newHandler(repo, prov, &stubTurnstile{}, func(context.Context) {})
+		h := newHandler(repo, prov, func(context.Context) {})
 
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{
-			"identifier":"alice.iqac","password":"Fake-Valid-Pass-0000","turnstile_token":"ok"
+			"identifier":"alice.iqac","password":"Fake-Valid-Pass-0000"
 		}`))
 		rec := httptest.NewRecorder()
 		h.Login(rec, req)

@@ -44,8 +44,7 @@ type ResetMailer interface {
 
 // ForgotPasswordRequest is the request body for POST /api/v1/auth/forgot-password.
 type ForgotPasswordRequest struct {
-	Email          string `json:"email"`
-	TurnstileToken string `json:"turnstile_token,omitempty"`
+	Email string `json:"email"`
 }
 
 // ResetPasswordRequest is the request body for POST /api/v1/auth/reset-password.
@@ -84,11 +83,6 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	clientIP := h.resolveClientIP(r)
-	if h.turnstile == nil || h.turnstile.Verify(r.Context(), req.TurnstileToken, clientIP) != nil {
-		httpx.WriteError(w, http.StatusForbidden, "human_verification_failed", "human verification failed")
-		return
-	}
-
 	var hold <-chan time.Time
 	if h.resetHold > 0 {
 		hold = time.After(h.resetHold)

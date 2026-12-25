@@ -3,7 +3,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, Mail } from "lucide-react";
-import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
 import { AlertMessage } from "@/components/ui/AlertMessage";
 import { FormField } from "@/components/ui/FormField";
 import { requestPasswordReset } from "@/lib/api/module1";
@@ -18,8 +17,6 @@ export default function ForgotPasswordPage() {
   const [devResetToken, setDevResetToken] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<RequestFailure | null>(null);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
-  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [status, setStatus] = useState<string | null>(null);
 
   // Next keeps this page alive after leaving it. Start clean the next time.
@@ -43,7 +40,7 @@ export default function ForgotPasswordPage() {
     }
     setSubmitting(true);
     try {
-      const res = await requestPasswordReset(email.trim(), turnstileToken);
+      const res = await requestPasswordReset(email.trim());
       if (!res.ok) {
         setError(toRequestFailure(res, "Unable to send a reset link."));
         return;
@@ -53,8 +50,6 @@ export default function ForgotPasswordPage() {
         setDevResetToken(res.data.devToken);
       }
     } finally {
-      // A verification token works once, so get a new one for the next try.
-      setTurnstileResetKey((prev) => prev + 1);
       setSubmitting(false);
     }
   };
@@ -105,10 +100,6 @@ export default function ForgotPasswordPage() {
                     className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#0F172A] focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                   />
                 </FormField>
-                <TurnstileWidget
-                  onTokenChange={setTurnstileToken}
-                  resetKey={turnstileResetKey}
-                />
                 <button
                   type="submit"
                   disabled={submitting}

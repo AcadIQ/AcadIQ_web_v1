@@ -56,45 +56,27 @@ func TestLoadFromDefaults(t *testing.T) {
 		t.Errorf("InstitutionName = %q, want AcadIQ University", cfg.InstitutionName)
 	}
 	if cfg.DatabaseURL != "" || cfg.SupabaseURL != "" || cfg.SupabaseAnonKey != "" || cfg.SupabaseJWKSURL != "" || cfg.SupabaseJWTSecret != "" ||
-		cfg.SupabaseServiceRoleKey != "" || cfg.TurnstileSecretKey != "" || cfg.ResendAPIKey != "" || cfg.ResendFromEmail != "" {
+		cfg.SupabaseServiceRoleKey != "" || cfg.ResendAPIKey != "" || cfg.ResendFromEmail != "" {
 		t.Errorf("expected empty optional credentials by default, got %+v", cfg)
 	}
 }
 
-func TestLoadFromRequiresTurnstileInNonDevelopment(t *testing.T) {
-	for _, env := range []string{"", "production", "staging"} {
-		t.Run("missing_secret_"+env, func(t *testing.T) {
-			envMap := map[string]string{}
-			if env != "" {
-				envMap["ENV"] = env
-			}
-			if _, err := LoadFrom(mapLookup(envMap)); err == nil || !strings.Contains(err.Error(), "TURNSTILE_SECRET_KEY") {
-				t.Fatalf("expected TURNSTILE_SECRET_KEY error for ENV=%q, got %v", env, err)
-			}
-		})
-	}
-
-	cfg, err := LoadFrom(mapLookup(map[string]string{
-		"TURNSTILE_SECRET_KEY": "fake-prod-turnstile-secret",
-		"APP_LOGIN_URL":        "https://app.example.edu/login",
-	}))
+func TestLoadFromProductionRules(t *testing.T) {
+	cfg, err := LoadFrom(mapLookup(map[string]string{"ALLOWED_ORIGIN": "https://app.example.edu"}))
 	if err != nil {
-		t.Fatalf("unexpected error when TURNSTILE_SECRET_KEY set in production: %v", err)
+		t.Fatalf("production needs only an https frontend address, got %v", err)
 	}
 	if cfg.Env != "production" {
 		t.Errorf("Env = %q, want production", cfg.Env)
 	}
 
-	if _, err := LoadFrom(mapLookup(map[string]string{
-		"TURNSTILE_SECRET_KEY": "fake-prod-turnstile-secret",
-	})); err == nil || !strings.Contains(err.Error(), "https") {
+	if _, err := LoadFrom(mapLookup(nil)); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Fatalf("a production server must not email http://localhost links, got %v", err)
 	}
 
 	if _, err := LoadFrom(mapLookup(map[string]string{
-		"ENV":                  "production",
-		"TURNSTILE_SECRET_KEY": "fake-prod-turnstile-secret",
-		"ALLOWED_ORIGIN":       "*",
+		"ENV":            "production",
+		"ALLOWED_ORIGIN": "*",
 	})); err == nil || !strings.Contains(err.Error(), "wildcard") {
 		t.Fatalf("expected wildcard ALLOWED_ORIGIN error in production, got %v", err)
 	}
@@ -159,7 +141,6 @@ func TestLoadFromCustomValidValues(t *testing.T) {
 		"SUPABASE_JWKS_URL":         " https://proj.supabase.co/auth/v1/.well-known/jwks.json ",
 		"SUPABASE_JWT_SECRET":       "super-secret",
 		"SUPABASE_SERVICE_ROLE_KEY": " service-role-key ",
-		"TURNSTILE_SECRET_KEY":      " turnstile-secret ",
 		"TRUSTED_PROXY_CIDRS":       "10.0.0.0/8, 192.168.1.10",
 		"RESEND_API_KEY":            " resend-key-value ",
 		"RESEND_FROM_EMAIL":         " noreply@example.edu ",
@@ -201,9 +182,6 @@ func TestLoadFromCustomValidValues(t *testing.T) {
 	}
 	if cfg.SupabaseServiceRoleKey != "service-role-key" {
 		t.Errorf("SupabaseServiceRoleKey = %q", cfg.SupabaseServiceRoleKey)
-	}
-	if cfg.TurnstileSecretKey != "turnstile-secret" {
-		t.Errorf("TurnstileSecretKey = %q", cfg.TurnstileSecretKey)
 	}
 	if len(cfg.TrustedProxyCIDRs) != 2 {
 		t.Errorf("len(TrustedProxyCIDRs) = %d, want 2", len(cfg.TrustedProxyCIDRs))
@@ -374,9 +352,8 @@ func TestLoadFromDetectsVercel(t *testing.T) {
 
 func TestLoadFromDerivesAddresses(t *testing.T) {
 	base := map[string]string{
-		"ALLOWED_ORIGIN":       "https://app.example.test/, https://other.example.test",
-		"SUPABASE_URL":         "https://ref.supabase.co/",
-		"TURNSTILE_SECRET_KEY": "secret",
+		"ALLOWED_ORIGIN": "https://app.example.test/, https://other.example.test",
+		"SUPABASE_URL":   "https://ref.supabase.co/",
 	}
 	cfg, err := LoadFrom(mapLookup(base))
 	if err != nil {

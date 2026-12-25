@@ -313,7 +313,6 @@ func newTestRouterWithGate(pinger DBPinger, jwtSecret string, authRepo auth.Auth
 		PermissionChecker: contractPermChecker{},
 		AuthHandler: auth.NewHandler(auth.HandlerOptions{
 			Repo:        authRepo,
-			Turnstile:   auth.NewTurnstileVerifier("", "development"),
 			Provisioner: prov,
 			DummyWork:   func(context.Context) {},
 		}),

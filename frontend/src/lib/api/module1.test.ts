@@ -258,13 +258,13 @@ describe("module1 API with a real backend", () => {
     });
   });
 
-  it("asks for a reset link with the Turnstile token and sets the new password", async () => {
+  it("asks for a reset link and sets the new password", async () => {
     fetchMock.mockResolvedValueOnce(reply(202, { message: "neutral" }));
-    expect((await requestPasswordReset("a@example.edu", "ts-1")).ok).toBe(true);
+    expect((await requestPasswordReset("a@example.edu")).ok).toBe(true);
     expect(lastRequest()).toEqual({
       url: `${API}/auth/forgot-password`,
       method: "POST",
-      body: { email: "a@example.edu", turnstile_token: "ts-1" },
+      body: { email: "a@example.edu" },
     });
 
     fetchMock.mockResolvedValueOnce(reply(204));

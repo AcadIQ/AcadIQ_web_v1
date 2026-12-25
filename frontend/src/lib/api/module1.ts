@@ -132,10 +132,9 @@ export async function verifyMagicLink(token: string) {
 /** `devToken` exists only with the mock server, which cannot send email. */
 export async function requestPasswordReset(
   email: string,
-  turnstileToken?: string | null,
 ): Promise<MockApiResponse<{ devToken?: string }>> {
   if (getApiBaseUrl()) {
-    const res = await forgotPasswordWithApi(email, turnstileToken);
+    const res = await forgotPasswordWithApi(email);
     return { ...res, data: undefined };
   }
   if (!IS_MOCK_ENABLED) return unconfiguredResponse();

@@ -27,7 +27,7 @@ vi.mock("next/link", () => ({
 }));
 
 describe("HomePage (/)", () => {
-  it("renders the single Sign in to AcadIQ card without public Sign Up or dev Turnstile banner", () => {
+  it("renders the single Sign in to AcadIQ card without public Sign Up", () => {
     render(<HomePage />);
 
     expect(
@@ -67,7 +67,6 @@ describe("HomePage (/)", () => {
     expect(
       screen.queryByRole("button", { name: "Apex Admin" }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByTestId("turnstile-dev-badge")).not.toBeInTheDocument();
     expect(
       screen.queryByText("Supabase Auth Environment Not Configured"),
     ).not.toBeInTheDocument();

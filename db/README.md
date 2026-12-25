@@ -70,9 +70,9 @@ Configure the following in the Supabase Dashboard before staging or production u
    - Enable **Customize Access Token (JWT) Claims Hook** -> **Postgres Function** -> schema **`public`**, function **`custom_access_token_hook`**.
    - Confirm that missing/inactive users (`active = false`) receive `403` from the hook and active users receive `app_metadata.role` (`admin` or `owner`).
 3. **Authentication > Attack Protection:**
-   - Enable **CAPTCHA protection (Cloudflare Turnstile)** if available on your plan, and keep Supabase's default Auth rate limits enabled.
-   - **RESIDUAL RISK (`R1`):** Because `NEXT_PUBLIC_SUPABASE_ANON_KEY` is intentionally public in browser bundles, a caller can invoke Supabase's password grant (`POST /auth/v1/token?grant_type=password`) directly, bypassing the Go API's Turnstile check, `LOGIN_MAX_FAILURES` lockout, and the sign-in log. This is mitigated by:
-     1. Supabase Auth rate limits and Turnstile CAPTCHA at the Supabase edge;
+   - Keep Supabase's default Auth rate limits enabled. Leave its CAPTCHA protection off: the app has no CAPTCHA, so turning it on would block every sign-in.
+   - **RESIDUAL RISK (`R1`):** Because `NEXT_PUBLIC_SUPABASE_ANON_KEY` is intentionally public in browser bundles, a caller can invoke Supabase's password grant (`POST /auth/v1/token?grant_type=password`) directly, bypassing the Go API's `LOGIN_MAX_FAILURES` lockout, and the sign-in log. This is mitigated by:
+     1. Supabase Auth rate limits at the Supabase edge;
      2. `public.custom_access_token_hook` rejecting missing/inactive users at token minting;
      3. Go server-side `RequirePasswordChanged` middleware enforcing `must_change_password` and `temp_password_expires_at` (`403 password_change_required` / `403 temp_password_expired`) on every API route; and
      4. `anon` having zero grants and `authenticated` restricted to `SELECT` on its own `public.users` row (`id = auth.uid()`).

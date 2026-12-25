@@ -34,7 +34,6 @@ export default defineConfig({
       NEXT_PUBLIC_API_BASE_URL: "",
       NEXT_PUBLIC_SUPABASE_URL: "",
       NEXT_PUBLIC_SUPABASE_ANON_KEY: "",
-      NEXT_PUBLIC_TURNSTILE_SITE_KEY: "",
     },
   },
 });

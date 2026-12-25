@@ -15,7 +15,6 @@ import {
   UserCheck,
 } from "lucide-react";
 import { ChangePasswordView } from "@/components/auth/ChangePasswordView";
-import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
 import { type AuthMeResponse } from "@/lib/api/auth";
 import {
   getMeModule1,
@@ -45,7 +44,6 @@ export type LoginUiState =
   | "too_many_attempts"
   | "temp_password_expired"
   | "account_inactive"
-  | "human_verification_failed"
   | "network_error";
 
 interface PendingPasswordChangeState {
@@ -64,8 +62,6 @@ const ERROR_MESSAGES: Record<
     "Your temporary password has expired. Ask your administrator to resend the invite.",
   account_inactive:
     "Your access is disabled. Contact your administrator.",
-  human_verification_failed:
-    "Human verification failed. Please complete the verification check and try again.",
   network_error:
     "Unable to reach the authentication server. Check your connection and try again.",
 };
@@ -101,8 +97,6 @@ export function AuthPortalView() {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
-  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
 
   const [activeMe, setActiveMe] = useState<AuthMeResponse | null>(null);
   const [pendingPasswordChange, setPendingPasswordChange] =
@@ -295,12 +289,9 @@ export function AuthPortalView() {
     const res = await signInModule1({
       identifier: trimmedIdentifier,
       password,
-      turnstileToken,
     });
 
     if (!res.ok || !res.data) {
-      setTurnstileResetKey((prev) => prev + 1);
-
       const code = res.errorCode;
       if (res.status === 429 || code === "too_many_attempts") {
         const waitSeconds =
@@ -324,12 +315,6 @@ export function AuthPortalView() {
       if (code === "account_inactive") {
         setUiState("account_inactive");
         setErrorMessage(ERROR_MESSAGES.account_inactive);
-        return;
-      }
-
-      if (code === "human_verification_failed") {
-        setUiState("human_verification_failed");
-        setErrorMessage(ERROR_MESSAGES.human_verification_failed);
         return;
       }
 
@@ -393,7 +378,6 @@ export function AuthPortalView() {
     setUiState("idle");
     setErrorMessage(null);
     setStatusMessage(message);
-    setTurnstileResetKey((prev) => prev + 1);
   };
 
   const isLockedOut = uiState === "too_many_attempts" && countdownSeconds > 0;
@@ -637,13 +621,6 @@ export function AuthPortalView() {
                       </button>
                     </div>
                   </div>
-
-                  {!pendingPasswordChange && (
-                    <TurnstileWidget
-                      onTokenChange={setTurnstileToken}
-                      resetKey={turnstileResetKey}
-                    />
-                  )}
 
                   <div className="text-xs">
                     <Link

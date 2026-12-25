@@ -11,7 +11,6 @@ import {
   ShieldAlert,
   XCircle,
 } from "lucide-react";
-import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
 import {
   changePasswordModule1,
   isUsingMockBackend,
@@ -197,8 +196,6 @@ export function ChangePasswordView({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
-  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
@@ -309,7 +306,6 @@ export function ChangePasswordView({
       const relogin = await signInModule1({
         identifier: email,
         password: newPassword,
-        turnstileToken,
       });
 
       if (relogin.ok && relogin.data) {
@@ -336,7 +332,6 @@ export function ChangePasswordView({
 
       setNewPassword("");
       setConfirmPassword("");
-      setTurnstileResetKey((prev) => prev + 1);
       const fallbackMessage = "Password updated, please sign in";
       if (onFallbackToSignIn) {
         onFallbackToSignIn(fallbackMessage);
@@ -587,11 +582,6 @@ export function ChangePasswordView({
                     />
                   </ul>
                 </div>
-
-                <TurnstileWidget
-                  onTokenChange={setTurnstileToken}
-                  resetKey={turnstileResetKey}
-                />
 
                 <button
                   type="submit"

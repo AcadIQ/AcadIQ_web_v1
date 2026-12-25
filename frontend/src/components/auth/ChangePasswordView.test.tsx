@@ -206,10 +206,10 @@ describe("ChangePasswordView", () => {
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
-            error: "human_verification_failed",
-            message: "turnstile token required",
+            error: "too_many_attempts",
+            message: "too many attempts",
           }),
-          { status: 403, headers: { "Content-Type": "application/json" } },
+          { status: 429, headers: { "Content-Type": "application/json" } },
         ),
       );
 

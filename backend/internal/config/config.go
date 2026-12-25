@@ -47,7 +47,6 @@ type Config struct {
 	SupabaseJWKSURL        string
 	SupabaseJWTSecret      string
 	SupabaseServiceRoleKey string
-	TurnstileSecretKey     string
 	TrustedProxyCIDRs      []*net.IPNet
 	ResendAPIKey           string
 	ResendFromEmail        string
@@ -224,14 +223,9 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 	jwksURL, _ := lookup("SUPABASE_JWKS_URL")
 	jwtSecret, _ := lookup("SUPABASE_JWT_SECRET")
 	serviceRoleKey, _ := lookup("SUPABASE_SERVICE_ROLE_KEY")
-	turnstileSecret, _ := lookup("TURNSTILE_SECRET_KEY")
 	resendAPIKey, _ := lookup("RESEND_API_KEY")
 	resendFromEmail, _ := lookup("RESEND_FROM_EMAIL")
 	appLoginURL, _ := lookup("APP_LOGIN_URL")
-
-	if err := auth.RequireInProduction(env, turnstileSecret); err != nil {
-		return Config{}, err
-	}
 
 	// The sign-in page is on the frontend, so its address follows from ALLOWED_ORIGIN.
 	cleanedLoginURL := strings.TrimSpace(appLoginURL)
@@ -288,7 +282,6 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		SupabaseJWKSURL:        cleanedJWKSURL,
 		SupabaseJWTSecret:      jwtSecret,
 		SupabaseServiceRoleKey: strings.TrimSpace(serviceRoleKey),
-		TurnstileSecretKey:     strings.TrimSpace(turnstileSecret),
 		TrustedProxyCIDRs:      trustedCIDRs,
 		ResendAPIKey:           strings.TrimSpace(resendAPIKey),
 		ResendFromEmail:        strings.TrimSpace(resendFromEmail),

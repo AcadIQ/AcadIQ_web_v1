@@ -37,7 +37,6 @@ export interface AuthApiResult<T> {
 export interface LoginInput {
   identifier: string;
   password: string;
-  turnstileToken?: string | null;
 }
 
 export interface LoginUserDTO {
@@ -60,8 +59,7 @@ export interface LoginResponse {
 }
 
 /**
- * Authenticates a user via POST /api/v1/auth/login with Cloudflare Turnstile
- * verification, returning Supabase session tokens and password-change gate state.
+ * Authenticates a user via POST /api/v1/auth/login, returning Supabase session tokens and password-change gate state.
  */
 export async function loginWithApi(
   input: LoginInput,
@@ -78,11 +76,9 @@ export async function loginWithApi(
   const payload: {
     identifier: string;
     password: string;
-    turnstile_token: string;
   } = {
     identifier: input.identifier.trim(),
     password: input.password,
-    turnstile_token: input.turnstileToken?.trim() ?? "",
   };
 
   try {
@@ -231,12 +227,10 @@ export async function changePasswordWithApi(
  */
 export function forgotPasswordWithApi(
   email: string,
-  turnstileToken?: string | null,
 ): Promise<ApiResult<void>> {
-  const token = turnstileToken?.trim();
   return apiRequest("/api/v1/auth/forgot-password", {
     method: "POST",
-    body: { email, ...(token ? { turnstile_token: token } : {}) },
+    body: { email },
   });
 }
 

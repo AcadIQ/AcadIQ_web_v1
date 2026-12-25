@@ -509,7 +509,7 @@ func TestLoginLimitsPerEmailAndIP(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &mockAuthRepo{found: true, account: LoginAccount{UserID: testUserID, Email: "a@b.edu"}, gateState: activeGate, emailFailures: tc.email, ipFailures: tc.ip}
 			opts := tc.opts
-			opts.Repo, opts.Turnstile, opts.Provisioner = repo, &stubTurnstile{}, &mockProvisioner{}
+			opts.Repo, opts.Provisioner = repo, &mockProvisioner{}
 			rec := postJSON(NewHandler(opts).Login, "/api/v1/auth/login", `{"identifier":"a@b.edu","password":"Fake-Pass-0000"}`)
 			if (rec.Code == http.StatusTooManyRequests) != tc.locked {
 				t.Fatalf("status = %d, locked want %v", rec.Code, tc.locked)

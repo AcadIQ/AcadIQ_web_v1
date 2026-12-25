@@ -30,7 +30,7 @@ describe("ForgotPasswordPage", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "If an active account matches that email, a password reset link has been sent.",
     );
-    expect(request).toHaveBeenCalledWith("a@example.edu", null);
+    expect(request).toHaveBeenCalledWith("a@example.edu");
 
     fireEvent.click(
       await screen.findByRole("button", { name: "Send reset link" }),

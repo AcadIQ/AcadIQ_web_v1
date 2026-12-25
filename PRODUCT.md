@@ -20,7 +20,7 @@ Instead of reconciling conflicting spreadsheets separately for NAAC, NIRF, AQAR,
 
 ## Operating Context
 
-- Institutional authentication portal at `/login` (and `/`) backed by the Go API login proxy (`POST /api/v1/auth/login`), Cloudflare Turnstile human verification, brute-force lockout, and forced first-login password reset (`ChangePasswordView` / `POST /api/v1/auth/change-password`).
+- Institutional authentication portal at `/login` (and `/`) backed by the Go API login proxy (`POST /api/v1/auth/login`), brute-force lockout, and forced first-login password reset (`ChangePasswordView` / `POST /api/v1/auth/change-password`).
 - Executive single-pane dashboard (Module 01: Institutional Overview) at `/dashboard` and 15 registered platform modules at `/dashboard/[module]`.
 - Platform Admin Control Center & User Management at `/dashboard/admin` inside `DashboardShell`, managing single-university user provisioning against PostgreSQL/Supabase (`public.users`, `public.data_items`, `public.activity_log`). Overview, ownership and submissions use the same database.
 

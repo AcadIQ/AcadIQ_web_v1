@@ -13,7 +13,7 @@ Canonical specification:
 - `cmd/bootstrap-admin/` — Operator CLI for provisioning the initial active Apex Admin (supports `--reset-password`, 10s context timeout, warns if password < 12 chars)
 - `internal/config/` — Strict environment variable loading and production fail-closed checks
 - `internal/db/` — `pgxpool` setup (`QueryExecModeSimpleProtocol` for Supavisor port `6543`) and `WithUserTx` transaction-local GUC helper
-- `internal/auth/` — Login proxy (`POST /api/v1/auth/login`), Turnstile verifier, trusted-proxy client IP extraction (`TRUSTED_PROXY_CIDRS`), brute-force lockout, JWT verifier (JWKS + HS256), `RequirePasswordChanged` gate, S2 password policy (`commonpw.go`, `password.go`), `POST /api/v1/auth/change-password`, and `PGPermissionChecker` (live `public.users` + canonical Go RBAC matrix)
+- `internal/auth/` — Login proxy (`POST /api/v1/auth/login`), trusted-proxy client IP extraction (`TRUSTED_PROXY_CIDRS`), brute-force lockout, JWT verifier (JWKS + HS256), `RequirePasswordChanged` gate, S2 password policy (`commonpw.go`, `password.go`), `POST /api/v1/auth/change-password`, and `PGPermissionChecker` (live `public.users` + canonical Go RBAC matrix)
 - `internal/users/` — Admin user provisioning (`POST /api/v1/admin/users`), keyset pagination (`GET /api/v1/admin/users`), user updates (`PATCH /api/v1/admin/users/{id}`), invite resend (`POST /api/v1/admin/users/{id}/resend-invite`), and 16-char CSPRNG temp password generator (`tempgen.go`)
 - `internal/mailer/` — Resend transactional email client (`POST https://api.resend.com/emails`, 5s timeout, 0 retries, `Idempotency-Key`, HTML escaping, zero-leak error handling)
 - `internal/overview/` — Module 01 Institutional Overview handler (`GET /api/v1/institutional/overview`, baseline in-memory repository)
@@ -27,7 +27,7 @@ Canonical specification:
 
 - **Public:**
   - `GET /healthz`
-  - `POST /api/v1/auth/login` — Turnstile + trusted-proxy IP lockout + Supabase password proxy + anti-enumeration + `activity_log` record
+  - `POST /api/v1/auth/login` — trusted-proxy IP lockout + Supabase password proxy + anti-enumeration + `activity_log` record
 - **Authenticated (`Authenticate` -> `RequirePasswordChanged`):**
   - `GET /api/v1/auth/me` *(allowlisted while `must_change_password = true`)*
   - `POST /api/v1/auth/change-password` *(allowlisted while `must_change_password = true`; revokes other sessions via `logout?scope=others`)*
@@ -42,7 +42,7 @@ Canonical specification:
 [`vercel.json`](./vercel.json) selects Vercel's Go server preset and runs it in Tokyo (`hnd1`), next to the database. In the Vercel project:
 
 1. **Root Directory** `backend`, and a **Production Branch** that contains this code.
-2. Add the settings from `.env.example`, except `ENV` (production is the default). `TURNSTILE_SECRET_KEY` is required, and `ALLOWED_ORIGIN` must start with `https://`.
+2. Add the settings from `.env.example`, except `ENV` (production is the default). `ALLOWED_ORIGIN` must start with `https://`.
 3. Keep "Automatically expose System Environment Variables" on. The server uses `VERCEL=1` to read the client address from `X-Vercel-Forwarded-For`, and to finish the password reset email before it replies.
 4. After changing a setting, redeploy, then open `/healthz`; it should show `"status":"ok"`.
 
@@ -51,7 +51,7 @@ Canonical specification:
 Copy [`backend/.env.example`](./.env.example) to `backend/.env` and replace placeholder values (never commit `.env` or real secrets):
 
 - **`DATABASE_URL`**: Connect as least-privilege role `ssdf_app` via Supavisor transaction-mode pooler (port `6543`).
-- **`ENV`**: `development` | `staging` | `production`. When `ENV != "development"`, `TURNSTILE_SECRET_KEY` is required (fail-closed) and wildcard `*` in `ALLOWED_ORIGIN` is rejected.
+- **`ENV`**: `development` | `staging` | `production`. When `ENV != "development"`, wildcard `*` in `ALLOWED_ORIGIN` is rejected.
 - **`TRUSTED_PROXY_CIDRS`**: Comma-separated trusted proxy CIDRs for `X-Forwarded-For` parsing; leave empty to use `RemoteAddr` only. Not used on Vercel (see below).
 - **`RESEND_API_KEY` & `RESEND_FROM_EMAIL`**: Used for invite emails. **Caveat:** Before custom domain SPF/DKIM/DMARC verification in Resend, `onboarding@resend.dev` only delivers to the Resend account owner's own verified email address; non-owner recipients fail delivery non-fatally (`invite_status = 'failed'`, `"warnings": ["email_delivery_failed"]`) until domain verification is complete and the admin triggers `resend-invite`.
 
