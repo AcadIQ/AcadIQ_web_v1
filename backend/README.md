@@ -1,6 +1,6 @@
 # AcadIQ Go Backend
 
-Go (`1.26+`, `chi`, `pgx`) REST API and operator CLI powering single-university authentication, admin-provisioned user onboarding, RBAC/RLS isolation, institutional overview, control state, and submissions.
+Go (`1.26+`, `chi`, `pgx`) REST API and operator CLI powering single-university authentication, admin-provisioned user onboarding, RBAC/RLS isolation, institutional overview, ownership, and submissions.
 
 Canonical specification:
 - [`../docs/auth-provisioning/CONTRACT.md`](../docs/auth-provisioning/CONTRACT.md)
@@ -17,7 +17,7 @@ Canonical specification:
 - `internal/users/` — Admin user provisioning (`POST /api/v1/admin/users`), keyset pagination (`GET /api/v1/admin/users`), user updates (`PATCH /api/v1/admin/users/{id}`), invite resend (`POST /api/v1/admin/users/{id}/resend-invite`), and 16-char CSPRNG temp password generator (`tempgen.go`)
 - `internal/mailer/` — Resend transactional email client (`POST https://api.resend.com/emails`, 5s timeout, 0 retries, `Idempotency-Key`, HTML escaping, zero-leak error handling)
 - `internal/overview/` — Module 01 Institutional Overview handler (`GET /api/v1/institutional/overview`, baseline in-memory repository)
-- `internal/admin/` — Current session context (`GET /api/v1/auth/me`) and baseline in-memory control state (`GET`/`PUT /api/v1/admin/control-state`)
+- `internal/admin/` — Current session context (`GET /api/v1/auth/me`)
 - `internal/submissions/` — Institutional submissions endpoints (`GET`/`POST /api/v1/submissions`, baseline in-memory repository)
 - `internal/httpx/` — Strict JSON decoder (32 KiB cap, single object) and canonical error envelope writer
 
@@ -27,12 +27,11 @@ Canonical specification:
 
 - **Public:**
   - `GET /healthz`
-  - `POST /api/v1/auth/login` — Turnstile + trusted-proxy IP lockout + Supabase password proxy + anti-enumeration + `login_events` audit
+  - `POST /api/v1/auth/login` — Turnstile + trusted-proxy IP lockout + Supabase password proxy + anti-enumeration + `activity_log` record
 - **Authenticated (`Authenticate` -> `RequirePasswordChanged`):**
   - `GET /api/v1/auth/me` *(allowlisted while `must_change_password = true`)*
   - `POST /api/v1/auth/change-password` *(allowlisted while `must_change_password = true`; revokes other sessions via `logout?scope=others`)*
   - `GET /api/v1/institutional/overview`
-  - `GET /api/v1/admin/control-state`, `PUT /api/v1/admin/control-state`
   - `GET /api/v1/admin/users`, `POST /api/v1/admin/users`, `PATCH /api/v1/admin/users/{id}`, `POST /api/v1/admin/users/{id}/resend-invite`
   - `GET /api/v1/submissions`, `POST /api/v1/submissions`
 

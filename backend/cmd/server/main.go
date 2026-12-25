@@ -235,7 +235,7 @@ func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Maile
 		ResetURL:      cfg.AppResetURL,
 		Logger:        logger,
 	})
-	overviewHandler := overview.NewHandler(overview.NewPGRepository(runner, cfg.InstitutionName))
+	overviewHandler := overview.NewHandler(overview.NewPGRepository(runner, cfg.InstitutionName, cfg.ReportingCycle))
 	adminHandler := admin.NewHandler(admin.NewPGRepository(runner, cfg.InstitutionName))
 	usersRepo := users.NewPGRepository(runner)
 	usersHandler := users.NewHandler(users.HandlerOptions{
@@ -249,7 +249,7 @@ func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Maile
 	})
 	submissionsHandler := submissions.NewHandler(submissions.NewPGRepository(runner))
 	ownershipHandler := ownership.NewHandler(ownership.HandlerOptions{
-		Repo:   ownership.NewPGRepository(runner),
+		Repo:   ownership.NewPGRepository(runner, cfg.ReportingCycle),
 		Users:  usersRepo,
 		Logger: logger,
 	})
@@ -317,22 +317,6 @@ func NewRouter(deps Dependencies) http.Handler {
 					auth.Permission{Action: "read", Resource: "snapshot"},
 				),
 			).Get("/institutional/overview", deps.OverviewHandler.GetOverview)
-
-			authed.With(
-				auth.RequireAnyPermission(
-					deps.PermissionChecker,
-					auth.Permission{Action: "read", Resource: "report"},
-					auth.Permission{Action: "manage", Resource: "user"},
-				),
-			).Get("/admin/control-state", deps.AdminHandler.GetControlState)
-
-			authed.With(manageUsers).Put("/admin/control-state", deps.AdminHandler.PutControlState)
-
-			authed.With(manageUsers).Post("/admin/observations", deps.AdminHandler.CreateObservation)
-
-			authed.With(manageUsers).Patch("/admin/observations/{id}", deps.AdminHandler.UpdateObservation)
-
-			authed.With(manageUsers).Delete("/admin/observations/{id}", deps.AdminHandler.DeleteObservation)
 
 			if deps.UsersHandler != nil {
 				authed.With(manageUsers).Get("/admin/users", deps.UsersHandler.ListUsers)

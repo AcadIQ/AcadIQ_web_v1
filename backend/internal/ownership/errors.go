@@ -9,17 +9,16 @@ import (
 
 // API error codes raised by the ownership database functions and this package.
 const (
-	CodeInvalidDates              = "invalid_dates"
-	CodeInactiveUser              = "inactive_user"
-	CodeBadRequest                = "bad_request"
-	CodeHandoverFailed            = "handover_failed"
-	CodeNoValue                   = "no_value"
-	CodeForbidden                 = "forbidden"
-	CodeSelfVerificationForbidden = "self_verification_forbidden"
-	CodeOwnershipExpired          = "ownership_expired"
-	CodeNotFound                  = "not_found"
-	CodeOverlappingOwnership      = "overlapping_ownership"
-	CodeValueChanged              = "value_changed"
+	CodeInvalidDates         = "invalid_dates"
+	CodeInactiveUser         = "inactive_user"
+	CodeBadRequest           = "bad_request"
+	CodeHandoverFailed       = "handover_failed"
+	CodeNoValue              = "no_value"
+	CodeForbidden            = "forbidden"
+	CodeOwnershipExpired     = "ownership_expired"
+	CodeNotFound             = "not_found"
+	CodeOverlappingOwnership = "overlapping_ownership"
+	CodeValueChanged         = "value_changed"
 )
 
 // Error is an ownership failure whose code and message are safe to show to the client.
@@ -41,17 +40,16 @@ type errorDefinition struct {
 }
 
 var errorDefinitions = map[string]errorDefinition{
-	CodeInvalidDates:              {"P0400", http.StatusBadRequest, "The ownership dates are not valid."},
-	CodeInactiveUser:              {"P0400", http.StatusBadRequest, "The selected person cannot own items."},
-	CodeBadRequest:                {"P0400", http.StatusBadRequest, "The request is not valid."},
-	CodeHandoverFailed:            {"P0400", http.StatusBadRequest, "The hand-over could not be completed. Nothing was changed."},
-	CodeNoValue:                   {"P0400", http.StatusBadRequest, "There is no value to verify."},
-	CodeForbidden:                 {"P0403", http.StatusForbidden, "You are not allowed to do this."},
-	CodeSelfVerificationForbidden: {"P0403", http.StatusForbidden, "You cannot verify a value you edited last."},
-	CodeOwnershipExpired:          {"P0403", http.StatusForbidden, "Your ownership of this item has ended."},
-	CodeNotFound:                  {"P0404", http.StatusNotFound, "The item was not found."},
-	CodeOverlappingOwnership:      {"P0409", http.StatusConflict, "Owner and deputy must be different people."},
-	CodeValueChanged:              {"P0409", http.StatusConflict, "The value changed after you opened it. Check the new value, then verify it."},
+	CodeInvalidDates:         {"P0400", http.StatusBadRequest, "The ownership dates are not valid."},
+	CodeInactiveUser:         {"P0400", http.StatusBadRequest, "The selected person cannot own items."},
+	CodeBadRequest:           {"P0400", http.StatusBadRequest, "The request is not valid."},
+	CodeHandoverFailed:       {"P0400", http.StatusBadRequest, "The hand-over could not be completed. Nothing was changed."},
+	CodeNoValue:              {"P0400", http.StatusBadRequest, "There is no value to verify."},
+	CodeForbidden:            {"P0403", http.StatusForbidden, "You are not allowed to do this."},
+	CodeOwnershipExpired:     {"P0403", http.StatusForbidden, "Your ownership of this item has ended."},
+	CodeNotFound:             {"P0404", http.StatusNotFound, "The item was not found."},
+	CodeOverlappingOwnership: {"P0409", http.StatusConflict, "Owner and deputy must be different people."},
+	CodeValueChanged:         {"P0409", http.StatusConflict, "The value changed after you opened it. Check the new value, then verify it."},
 }
 
 // newError builds an Error for a known code; an empty message selects the default text.

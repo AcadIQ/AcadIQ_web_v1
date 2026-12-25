@@ -7,7 +7,6 @@ const mockReplace = vi.fn();
 const mockRefresh = vi.fn();
 const mockSetSession = vi.fn();
 const mockSignOutSupabaseSession = vi.fn();
-const mockHydrateControlStateFromApi = vi.fn();
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -16,17 +15,6 @@ vi.mock("next/navigation", () => ({
     refresh: mockRefresh,
   }),
 }));
-
-vi.mock("@/lib/admin/controlStore", async () => {
-  const actual = await vi.importActual<
-    typeof import("@/lib/admin/controlStore")
-  >("@/lib/admin/controlStore");
-  return {
-    ...actual,
-    hydrateControlStateFromApi: (...args: unknown[]) =>
-      mockHydrateControlStateFromApi(...args),
-  };
-});
 
 vi.mock("@/lib/supabase/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/supabase/client")>(
@@ -54,8 +42,6 @@ describe("ChangePasswordView", () => {
     mockSetSession.mockResolvedValue({ data: { session: null }, error: null });
     mockSignOutSupabaseSession.mockReset();
     mockSignOutSupabaseSession.mockResolvedValue(undefined);
-    mockHydrateControlStateFromApi.mockReset();
-    mockHydrateControlStateFromApi.mockResolvedValue(undefined);
     process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
   });
 
@@ -146,7 +132,7 @@ describe("ChangePasswordView", () => {
     expect(mockSignOutSupabaseSession).not.toHaveBeenCalled();
   });
 
-  it("signs out locally on 204, auto-relogins with new password, sets session, hydrates control state, and routes to /dashboard", async () => {
+  it("signs out locally on 204, auto-relogins with new password, sets session, and routes to /dashboard", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
@@ -211,9 +197,6 @@ describe("ChangePasswordView", () => {
       access_token: "fake-fresh-jwt",
       refresh_token: "fake-fresh-refresh",
     });
-    expect(mockHydrateControlStateFromApi).toHaveBeenCalledWith(
-      "fake-fresh-jwt",
-    );
   });
 
   it("falls back to sign-in view with 'Password updated, please sign in' when auto-relogin fails", async () => {

@@ -1,5 +1,5 @@
 -- =============================================================================
--- Contract tests for db/0003_module1_access.sql. Needs only 0001 + 0003.
+-- db/module1.sql: accounts, sign-in, password reset, activity log.
 -- Everything is rolled back.
 -- =============================================================================
 \ir 00_helpers.sql
@@ -11,20 +11,29 @@ SELECT t.make_people() \g (format=unaligned tuples_only=on)
 DO $$
 DECLARE v text;
 BEGIN
-    PERFORM t.ok(pg_get_expr(d.adbin, d.adrelid) LIKE '''owner''%', 'users.role defaults to owner')
-       FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
-      WHERE d.adrelid = 'public.users'::regclass AND a.attname = 'role';
-    PERFORM t.ok(to_regclass('public.login_events_user_at_idx') IS NOT NULL, 'new login index');
-    PERFORM t.ok(to_regclass('public.login_events_user_id_idx') IS NULL, 'old login index dropped');
-    PERFORM t.ok(to_regclass('public.users_role_active_idx') IS NULL, 'users_role_active_idx dropped');
-    PERFORM t.ok((SELECT relrowsecurity FROM pg_class WHERE oid = 'public.password_reset_tokens'::regclass), 'RLS on tokens');
-    PERFORM t.ok(NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'password_reset_tokens'), 'no policies on tokens');
+    SELECT string_agg(relname, ',' ORDER BY relname) INTO v FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'v', 'm', 'p');
+    PERFORM t.ok(v = 'activity_log,data_items,users', 'exactly three tables, no views: ' || v);
+    PERFORM t.ok(NOT EXISTS (SELECT 1 FROM pg_type WHERE typnamespace = 'public'::regnamespace AND typtype = 'e'), 'no enums');
+    PERFORM t.ok((SELECT bool_and(relrowsecurity) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'), 'RLS everywhere');
+    PERFORM t.ok((SELECT string_agg(column_name, ',' ORDER BY column_name) = 'active,is_admin,must_change_password' FROM information_schema.columns
+                   WHERE table_name = 'users' AND table_schema = 'public' AND data_type = 'boolean'), 'boolean columns of users');
 
-    FOREACH v IN ARRAY ARRAY['ssdf_app', 'anon', 'authenticated'] LOOP
-        PERFORM t.ok(NOT has_table_privilege(v, 'public.password_reset_tokens', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
-                 AND NOT has_any_column_privilege(v, 'public.password_reset_tokens', 'SELECT,INSERT,UPDATE,REFERENCES'),
-                     v || ' has no privilege on tokens');
+    -- Browser roles: only their own users row, never the reset links
+    FOREACH v IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+        PERFORM t.ok(NOT has_any_column_privilege(v, 'public.data_items', 'SELECT,INSERT,UPDATE,REFERENCES')
+                 AND NOT has_any_column_privilege(v, 'public.activity_log', 'SELECT,INSERT,UPDATE,REFERENCES')
+                 AND NOT has_any_column_privilege(v, 'public.users', 'INSERT,UPDATE,REFERENCES')
+                 AND NOT has_table_privilege(v, 'public.users', 'DELETE,TRUNCATE') AND NOT has_schema_privilege(v, 'app', 'USAGE'), v || ' is shut out');
     END LOOP;
+    PERFORM t.ok(NOT has_any_column_privilege('anon', 'public.users', 'SELECT'), 'anon sees no users');
+    FOREACH v IN ARRAY ARRAY['ssdf_app', 'anon', 'authenticated', 'supabase_auth_admin'] LOOP
+        PERFORM t.ok(NOT has_column_privilege(v, 'public.users', 'password_resets', 'SELECT')
+                 AND NOT has_column_privilege(v, 'public.users', 'password_resets', 'INSERT')
+                 AND NOT has_column_privilege(v, 'public.users', 'password_resets', 'UPDATE'), v || ' cannot touch reset links');
+    END LOOP;
+    PERFORM t.ok(NOT has_table_privilege('ssdf_app', 'public.users', 'DELETE') AND NOT has_table_privilege('ssdf_app', 'public.data_items', 'INSERT,UPDATE,DELETE')
+             AND NOT has_table_privilege('ssdf_app', 'public.activity_log', 'UPDATE,DELETE,TRUNCATE')
+             AND NOT has_function_privilege('ssdf_app', 'public.custom_access_token_hook(jsonb)', 'EXECUTE'), 'what the backend cannot do');
 
     -- Every function in schema app pins search_path and is closed to PUBLIC.
     SELECT string_agg(p.oid::regprocedure::text, ', ') INTO v
@@ -37,32 +46,61 @@ BEGIN
     PERFORM t.ok(NOT has_function_privilege('ssdf_app', 'app.guard_user_admin_fields()', 'EXECUTE'), 'trigger function not callable');
 END $$;
 
+-- The browser sees its own row; the sign-in hook sets is_admin and role and refuses others
+DO $$
+DECLARE r jsonb;
+BEGIN
+    PERFORM set_config('role', 'authenticated', true), set_config('request.jwt.claim.sub', t.u('c')::text, true);
+    PERFORM t.ok((SELECT string_agg(id::text, ',') = t.u('c')::text FROM public.users), 'own row only');
+    PERFORM set_config('request.jwt.claim.sub', '', true), set_config('role', 'supabase_auth_admin', true);
+    r := public.custom_access_token_hook(jsonb_build_object('user_id', t.u('a'), 'claims', '{"app_metadata": {"role": "x", "keep": 1}}'::jsonb));
+    PERFORM t.ok(r #> '{claims,app_metadata}' = '{"role": "admin", "keep": 1, "is_admin": true}', 'hook for an admin: ' || r::text);
+    r := public.custom_access_token_hook(jsonb_build_object('user_id', t.u('c'), 'claims', '{"app_metadata": {"role": "admin", "is_admin": true}}'::jsonb));
+    PERFORM t.ok(r #> '{claims,app_metadata}' = '{"role": "owner", "is_admin": false}', 'hook overwrites a spoofed claim: ' || r::text);
+    PERFORM t.ok(public.custom_access_token_hook(jsonb_build_object('user_id', t.u('f'))) #>> '{error,http_code}' = '403', 'hook refuses a disabled account');
+    PERFORM t.ok(public.custom_access_token_hook('{"user_id": "nonsense"}') #>> '{error,http_code}' = '403', 'hook refuses nonsense');
+    PERFORM t.ok(public.custom_access_token_hook(jsonb_build_object('user_id', gen_random_uuid())) #>> '{error,http_code}' = '403', 'hook refuses an unknown account');
+END $$;
+
+-- Account lookup and the activity log as the backend sees it
+DO $$
+BEGIN
+    PERFORM t.act(NULL);
+    PERFORM t.ok((SELECT user_id = t.u('a') AND role = 'admin' AND is_admin AND active FROM app.lookup_login_account('PERSON-A@test.example')), 'by email');
+    PERFORM t.ok((SELECT user_id = t.u('f') AND role = 'owner' AND NOT is_admin AND NOT active FROM app.lookup_login_account('Person-F')), 'by username, also when disabled');
+    PERFORM t.ok(NOT EXISTS (SELECT 1 FROM app.lookup_login_account('nobody')), 'unknown');
+    PERFORM t.act(t.u('c'));
+    INSERT INTO public.activity_log (at, actor_id, action, target_type, target_id) VALUES ('2001-01-01', t.u('c'), 'x.test', 'x', 'x');
+    PERFORM t.fails('INSERT INTO public.activity_log (actor_id, action, target_type, target_id) VALUES (t.u(''a''), ''x'', ''x'', ''x'')', '42501', NULL, 'acting as someone else');
+    PERFORM t.fails('INSERT INTO public.activity_log (actor_id, action, target_type, target_id) VALUES (t.u(''c''), ''login.success'', ''user'', ''x'')', '42501', NULL, 'forging a sign-in');
+    PERFORM t.fails('SELECT app.record_login_event(NULL, ''x@test.example'', NULL, ''nonsense'')', '22023', NULL, 'unknown sign-in result');
+    PERFORM t.ok(NOT EXISTS (SELECT 1 FROM public.activity_log WHERE action NOT LIKE 'login.%'), 'changes are not readable for other users');
+    PERFORM t.act(t.u('a'));
+    PERFORM t.ok((SELECT at = now() FROM public.activity_log WHERE action = 'x.test'), 'an admin reads it, and it is not backdated');
+END $$;
+
 -- 2. Role and account rules, as ssdf_app
 DO $$
 DECLARE v text; n bigint;
 BEGIN
+    RESET ROLE;
     INSERT INTO auth.users (id, email) VALUES (t.u('8'), 'p8@test.example'), (t.u('9'), 'p9@test.example');
 
     -- Adding users
     PERFORM t.act(t.u('a'));
     INSERT INTO public.users (id, full_name, email) VALUES (t.u('8'), 'Default Role', 'p8@test.example');
-    PERFORM t.ok((SELECT role = 'owner' FROM public.users WHERE id = t.u('8')), 'admin adds a user, role owner by default');
-    FOREACH v IN ARRAY ARRAY['reviewer', 'viewer', 'guest'] LOOP
-        PERFORM t.fails(format('INSERT INTO public.users (id, full_name, email, role) VALUES (%L, ''No Role'', ''p9@test.example'', %L)', t.u('9'), v),
-                        '42501', NULL, 'insert with role ' || v);
-        PERFORM t.fails(format('UPDATE public.users SET role = %L WHERE id = %L', v, t.u('c')), '42501', NULL, 'assign role ' || v);
-    END LOOP;
+    PERFORM t.ok((SELECT NOT is_admin FROM public.users WHERE id = t.u('8')), 'admin adds a user, not an admin by default');
     PERFORM t.act(t.u('c'));
     PERFORM t.fails(format('INSERT INTO public.users (id, full_name, email) VALUES (%L, ''By Owner'', ''p9@test.example'')', t.u('9')),
                     '42501', NULL, 'owner adds a user');
 
     -- Admin fields: refused for a non-admin (even on their own row), for nobody, for a disabled person
-    FOREACH v IN ARRAY ARRAY['role = ''admin''', 'active = false', 'full_name = ''New Name''', 'username = ''new-name'''] LOOP
+    FOREACH v IN ARRAY ARRAY['is_admin = true', 'active = false', 'full_name = ''New Name''', 'username = ''new-name'''] LOOP
         PERFORM t.act(t.u('c'));
         PERFORM t.fails(format('UPDATE public.users SET %s WHERE id = %L', v, t.u('c')), '42501', NULL, 'owner sets own ' || v);
         PERFORM t.fails(format('UPDATE public.users SET %s WHERE id = %L', v, t.u('d')), '42501', NULL, 'owner sets other ' || v);
         PERFORM t.act(t.u('1'));
-        PERFORM t.fails(format('UPDATE public.users SET %s WHERE id = %L', v, t.u('d')), '42501', NULL, 'reviewer sets ' || v);
+        PERFORM t.fails(format('UPDATE public.users SET %s WHERE id = %L', v, t.u('d')), '42501', NULL, 'another user sets ' || v);
         PERFORM t.act(NULL);
         PERFORM t.fails(format('UPDATE public.users SET %s WHERE id = %L', v, t.u('d')), '42501', NULL, 'nobody sets ' || v);
     END LOOP;
@@ -83,13 +121,8 @@ BEGIN
 
     -- Admin
     PERFORM t.act(t.u('a'));
-    UPDATE public.users SET role = 'admin', active = false, full_name = 'Changed Name', username = 'changed' WHERE id = t.u('d');
-    UPDATE public.users SET role = 'owner', active = true, invite_status = 'pending', invite_seq = 5, temp_password_expires_at = now() WHERE id = t.u('d');
-    -- An existing reviewer keeps working while the admin edits something else, and can be moved to a valid role
-    UPDATE public.users SET full_name = 'Reviewer Renamed', active = false WHERE id = t.u('1');
-    UPDATE public.users SET active = true WHERE id = t.u('1');
-    PERFORM t.ok((SELECT role = 'reviewer' FROM public.users WHERE id = t.u('1')), 'dormant role survives other edits');
-    UPDATE public.users SET role = 'owner' WHERE id = t.u('2');
+    UPDATE public.users SET is_admin = true, active = false, full_name = 'Changed Name', username = 'changed' WHERE id = t.u('d');
+    UPDATE public.users SET is_admin = false, active = true, invite_status = 'pending', invite_seq = 5, temp_password_expires_at = now() WHERE id = t.u('d');
     -- email has no column grant at all
     PERFORM t.fails(format('UPDATE public.users SET email = ''x@test.example'' WHERE id = %L', t.u('d')), '42501', NULL, 'email update');
 END $$;
@@ -105,34 +138,41 @@ BEGIN
     REVOKE UPDATE (email) ON public.users FROM ssdf_app;
 END $$;
 
--- 4. Functions of 0001 still work: sign-in, gate, last admin, bootstrap
+-- 4. Sign-in, gate, last admin, bootstrap
 DO $$
 DECLARE n bigint; m bigint;
 BEGIN
     RESET ROLE;
-    SELECT count(*) INTO n FROM public.audit_log;
+    SELECT count(*) INTO n FROM public.activity_log WHERE action NOT LIKE 'login.%';
     PERFORM t.act(NULL);
     PERFORM app.touch_last_login(t.u('c'));
     PERFORM app.record_login_event(t.u('c'), 'person-c@test.example', '192.0.2.1', 'success');
     PERFORM t.act(t.u('d'));
     UPDATE public.users SET last_login_at = now() WHERE id = t.u('c');
-    SELECT count(*) INTO m FROM public.audit_log;
+    RESET ROLE;
+    SELECT count(*) INTO m FROM public.activity_log WHERE action NOT LIKE 'login.%';
     PERFORM t.ok((SELECT last_login_at IS NOT NULL FROM public.users WHERE id = t.u('c')), 'last_login_at set');
     PERFORM t.ok(n = m, 'a sign-in writes no audit row');
 
     PERFORM t.act(t.u('c'));
     UPDATE public.users SET last_login_at = now(), sessions_valid_after = '2020-01-01' WHERE id = t.u('c');
-    PERFORM t.ok((SELECT count(*) = 1 FROM public.audit_log
+    PERFORM t.act(t.u('a'));
+    PERFORM t.ok((SELECT count(*) = 1 FROM public.activity_log
                    WHERE action = 'user.updated' AND actor_id = t.u('c') AND target_id = t.u('c')::text
                      AND detail -> 'new' ->> 'sessions_valid_after' LIKE '2020-01-01%'), 'any other change is audited once');
-    PERFORM t.ok((SELECT NOT g.must_change_password AND g.active FROM app.get_gate_state(t.u('c')) g), 'get_gate_state stays');
+
+    PERFORM t.act(t.u('a'));
+    UPDATE public.users SET is_admin = true WHERE id = t.u('e');
+    UPDATE public.users SET is_admin = false WHERE id = t.u('e');
+    PERFORM t.ok((SELECT count(*) = 2 FROM public.activity_log WHERE action = 'user.role_changed' AND target_id = t.u('e')::text), 'role change audited');
+    PERFORM t.ok(NOT EXISTS (SELECT 1 FROM public.activity_log WHERE detail::text LIKE '%password_resets%'), 'reset links are not audited');
 
     -- bootstrap is exempt from the guard, last admin protection still raises P0409
     RESET ROLE;
-    UPDATE public.users SET role = 'owner' WHERE role = 'admin' AND id NOT IN (t.u('a'), t.u('b'));
+    UPDATE public.users SET is_admin = false WHERE is_admin AND id NOT IN (t.u('a'), t.u('b'));
     PERFORM t.act(t.u('a'));
-    UPDATE public.users SET role = 'owner' WHERE id = t.u('b');
-    PERFORM t.fails(format('UPDATE public.users SET role = ''owner'' WHERE id = %L', t.u('a')), 'P0409', NULL, 'demote the last admin');
+    UPDATE public.users SET is_admin = false WHERE id = t.u('b');
+    PERFORM t.fails(format('UPDATE public.users SET is_admin = false WHERE id = %L', t.u('a')), 'P0409', NULL, 'demote the last admin');
     PERFORM t.fails(format('UPDATE public.users SET active = false WHERE id = %L', t.u('a')), 'P0409', NULL, 'disable the last admin');
     PERFORM t.fails(format('SELECT app.bootstrap_first_admin(%L, ''Other Admin'', ''p9@test.example'')', t.u('9')), 'P0409', NULL, 'second bootstrap');
     RESET ROLE;
@@ -141,10 +181,10 @@ BEGIN
     SET LOCAL session_replication_role = origin;
     PERFORM t.act(NULL);
     PERFORM app.bootstrap_first_admin(t.u('9'), 'First Admin', 'p9@test.example', 'first.admin');
-    PERFORM t.ok((SELECT role = 'admin' AND active FROM public.users WHERE id = t.u('9')), 'bootstrap as ssdf_app with no user');
+    PERFORM t.ok((SELECT is_admin AND active FROM public.users WHERE id = t.u('9')), 'bootstrap as ssdf_app with no user');
     PERFORM t.act(t.u('9'));
     UPDATE public.users SET active = true WHERE id = t.u('a');
-    UPDATE public.users SET role = 'admin' WHERE id = t.u('b');
+    UPDATE public.users SET is_admin = true WHERE id = t.u('b');
 END $$;
 
 -- 5. get_access_state: always one row
@@ -170,7 +210,12 @@ END $$;
 
 -- 6. Password reset
 RESET ROLE;
+CREATE VIEW t.tokens AS SELECT u.id AS user_id, r.* FROM public.users u, jsonb_to_recordset(u.password_resets) AS r (hash text, ip inet, created_at timestamptz, expires_at timestamptz, used_at timestamptz);
 CREATE FUNCTION t.h(p text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT encode(sha256(p::bytea), 'hex') $$;
+CREATE FUNCTION t.edit_token(p_who text, p_token text, p_field text, p_at timestamptz) RETURNS void LANGUAGE sql AS $$
+    UPDATE public.users u SET password_resets = (SELECT jsonb_agg(CASE WHEN r.j ->> 'hash' = t.h(p_token) THEN r.j || jsonb_build_object(p_field, p_at) ELSE r.j END)
+                                                   FROM jsonb_array_elements(u.password_resets) AS r (j)) WHERE u.id = t.u(p_who)
+$$;
 CREATE FUNCTION t.request(p_who text, p_token text, p_max int DEFAULT 3) RETURNS bigint LANGUAGE sql AS $$
     SELECT count(*) FROM app.create_password_reset('PERSON-' || p_who || '@Test.example ', t.h(p_token), '192.0.2.7', interval '30 minutes', p_max)
 $$;
@@ -178,26 +223,21 @@ DO $$
 DECLARE r record; v text; n bigint;
 BEGIN
     PERFORM t.act(NULL);
-    FOREACH v IN ARRAY ARRAY[
-        'SELECT 1 FROM public.password_reset_tokens',
-        'DELETE FROM public.password_reset_tokens',
-        'UPDATE public.password_reset_tokens SET used_at = NULL',
-        'INSERT INTO public.password_reset_tokens (user_id, token_hash, expires_at) VALUES (gen_random_uuid(), ''x'', now())'
-    ] LOOP
-        PERFORM t.fails(v, '42501', NULL, 'direct access to tokens: ' || v);
+    FOREACH v IN ARRAY ARRAY['SELECT password_resets FROM public.users', 'SELECT * FROM public.users', 'UPDATE public.users SET password_resets = ''[]'''] LOOP
+        PERFORM t.fails(v, '42501', NULL, 'direct access to reset links: ' || v);
         PERFORM t.act(t.u('a'));
-        PERFORM t.fails(v, '42501', NULL, 'direct access to tokens as admin: ' || v);
+        PERFORM t.fails(v, '42501', NULL, 'direct access to reset links as admin: ' || v);
         PERFORM t.act(NULL);
     END LOOP;
 
     -- Refused silently: unknown, disabled, still on a one-time password (e)
-    RESET ROLE; SELECT count(*) INTO n FROM public.audit_log; PERFORM t.act(NULL);
+    RESET ROLE; SELECT count(*) INTO n FROM public.activity_log; PERFORM t.act(NULL);
     PERFORM t.ok(t.request('x', 'u1') = 0 AND t.request('f', 'u2') = 0 AND t.request('e', 'u3') = 0 AND t.request('c', 'u4', 0) = 0,
                  'no row for unknown, disabled, pending and zero limit');
     PERFORM t.ok((SELECT count(*) = 0 FROM app.create_password_reset(NULL, t.h('n'), NULL, '1 minute', 3)), 'NULL email');
     RESET ROLE;
-    PERFORM t.ok((SELECT count(*) FROM public.password_reset_tokens WHERE user_id IN (t.u('c'), t.u('e'), t.u('f'))) = 0
-             AND (SELECT count(*) FROM public.audit_log) = n, 'nothing stored, nothing audited');
+    PERFORM t.ok((SELECT count(*) FROM t.tokens WHERE user_id IN (t.u('c'), t.u('e'), t.u('f'))) = 0
+             AND (SELECT count(*) FROM public.activity_log) = n, 'nothing stored, nothing audited');
     PERFORM t.act(NULL);
     PERFORM t.fails('SELECT * FROM app.create_password_reset(''person-c@test.example'', ''raw-token'', NULL, ''1 minute'', 3)', '22023', NULL, 'a raw token is refused');
     PERFORM t.fails(format('SELECT * FROM app.create_password_reset(''person-c@test.example'', %L, NULL, ''0'', 3)', t.h('z')), '22023', NULL, 'zero lifetime');
@@ -208,11 +248,11 @@ BEGIN
     PERFORM t.ok(t.request('c', 'c2') = 1 AND t.request('c', 'c3') = 1 AND t.request('c', 'c4') = 0, 'fourth request in an hour refused');
     PERFORM t.ok(t.request('d', 'd1') = 1, 'the limit is per user');
     RESET ROLE;
-    PERFORM t.ok((SELECT count(*) = 3 AND bool_and(expires_at = now() + interval '30 minutes' AND requested_ip = '192.0.2.7' AND used_at IS NULL)
-                    FROM public.password_reset_tokens WHERE user_id = t.u('c')), 'three tokens stored');
-    PERFORM t.ok((SELECT count(*) = 3 AND bool_and(actor_id IS NULL) FROM public.audit_log
+    PERFORM t.ok((SELECT count(*) = 3 AND bool_and(expires_at = now() + interval '30 minutes' AND ip = '192.0.2.7' AND used_at IS NULL)
+                    FROM t.tokens WHERE user_id = t.u('c')), 'three tokens stored');
+    PERFORM t.ok((SELECT count(*) = 3 AND bool_and(actor_id IS NULL) FROM public.activity_log
                    WHERE action = 'user.password_reset_requested' AND target_id = t.u('c')::text), 'requests audited');
-    UPDATE public.password_reset_tokens SET created_at = now() - interval '61 minutes' WHERE token_hash = t.h('c1');
+    PERFORM t.edit_token('c', 'c1', 'created_at', now() - interval '61 minutes');
     PERFORM t.act(NULL);
     PERFORM t.ok(t.request('c', 'c5') = 1 AND t.request('c', 'c6') = 0, 'the hour slides');
 
@@ -230,10 +270,10 @@ BEGIN
              AND (SELECT count(*) = 0 FROM app.claim_password_reset(t.h('c2')))
              AND (SELECT count(*) = 0 FROM app.claim_password_reset(t.h('c5'))), 'used token and its siblings are dead');
     RESET ROLE;
-    PERFORM t.ok((SELECT used_at IS NULL FROM public.password_reset_tokens WHERE token_hash = t.h('d1')), 'other users keep their links');
+    PERFORM t.ok((SELECT used_at IS NULL FROM t.tokens WHERE hash = t.h('d1')), 'other users keep their links');
 
     -- Expired token; disabled user
-    UPDATE public.password_reset_tokens SET expires_at = now() WHERE token_hash = t.h('d1');
+    PERFORM t.edit_token('d', 'd1', 'expires_at', now());
     PERFORM t.act(NULL);
     PERFORM t.ok((SELECT count(*) = 0 FROM app.claim_password_reset(t.h('d1'))), 'expired token');
     PERFORM t.ok(t.request('d', 'd2') = 1, 'new link');
@@ -256,11 +296,11 @@ BEGIN
     PERFORM t.ok(app.count_recent_login_failures('person-b@test.example', '10 minutes') = 0, 'failures before the change no longer count');
 
     -- Sign-in history: own rows, or all for an admin
-    PERFORM t.ok((SELECT count(*) = 1 FROM public.login_events WHERE user_id = t.u('b')), 'own history');
+    PERFORM t.ok((SELECT count(*) = 1 FROM public.activity_log WHERE action LIKE 'login.%' AND target_id = t.u('b')::text), 'own history');
     PERFORM t.act(t.u('c'));
-    PERFORM t.ok((SELECT count(*) = 0 FROM public.login_events WHERE user_id = t.u('b')), 'someone else''s history');
+    PERFORM t.ok((SELECT count(*) = 0 FROM public.activity_log WHERE action LIKE 'login.%' AND target_id = t.u('b')::text), 'someone else''s history');
     PERFORM t.act(t.u('a'));
-    PERFORM t.ok((SELECT count(*) = 1 FROM public.login_events WHERE user_id = t.u('b')), 'admin sees history');
+    PERFORM t.ok((SELECT count(*) = 1 FROM public.activity_log WHERE action LIKE 'login.%' AND target_id = t.u('b')::text), 'admin sees history');
 
     -- Complete
     UPDATE public.users SET must_change_password = true, temp_password_expires_at = now(), invite_status = 'sent' WHERE id = t.u('c');
@@ -270,11 +310,13 @@ BEGIN
     PERFORM t.ok((SELECT NOT must_change_password AND temp_password_expires_at IS NULL AND invite_status = 'accepted'
                          AND sessions_valid_after = date_trunc('second', now() - interval '2 seconds')
                     FROM public.users WHERE id = t.u('c')), 'account state after a reset');
-    PERFORM t.ok((SELECT count(*) = 1 FROM public.audit_log WHERE action = 'user.password_reset' AND actor_id = t.u('c') AND target_id = t.u('c')::text), 'reset audited');
+    RESET ROLE;
+    PERFORM t.ok((SELECT count(*) = 1 FROM public.activity_log WHERE action = 'user.password_reset' AND actor_id = t.u('c') AND target_id = t.u('c')::text), 'reset audited');
     PERFORM t.fails(format('SELECT app.complete_password_reset(%L)', gen_random_uuid()), 'P0404', 'not_found', 'complete for an unknown user');
     PERFORM t.fails('SELECT app.complete_password_reset(NULL)', 'P0404', 'not_found', 'complete for NULL');
 
-    PERFORM t.ok(NOT EXISTS (SELECT 1 FROM public.audit_log a, unnest(ARRAY['c1','c2','c3','c5','d1','d2']) k WHERE strpos(a.detail::text, t.h(k)) > 0),
+    RESET ROLE;
+    PERFORM t.ok(NOT EXISTS (SELECT 1 FROM public.activity_log a, unnest(ARRAY['c1','c2','c3','c5','d1','d2']) k WHERE strpos(a.detail::text, t.h(k)) > 0),
                  'no token hash in the audit log');
 END $$;
 

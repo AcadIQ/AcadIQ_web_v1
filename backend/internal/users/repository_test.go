@@ -69,16 +69,16 @@ func TestBuildListUsersQuery(t *testing.T) {
 			[]string{
 				"(created_at, id) < ($1::timestamptz, $2::uuid) AND (full_name ILIKE $3",
 				"email ILIKE $3", "username ILIKE $3",
-				"AND role = $4::public.app_role AND active AND must_change_password",
+				"AND is_admin = $4 AND active AND must_change_password",
 				"LIMIT $5",
 			},
-			[]any{at, testTargetID, "%asha%", "owner", 11}, nil,
+			[]any{at, testTargetID, "%asha%", false, 11}, nil,
 		},
 		{"wildcards are escaped", ListUsersFilter{Query: `50%_\x`}, nil, []any{`%50\%\_\\x%`, 11}, nil},
 		{"quotes stay in the argument", ListUsersFilter{Query: `'; DROP`}, nil, []any{`%'; DROP%`, 11}, nil},
 		{"disabled", ListUsersFilter{Status: "disabled"}, []string{"WHERE NOT active"}, []any{11}, nil},
 		{"bad cursor", ListUsersFilter{Cursor: "!!"}, nil, nil, ErrInvalidCursor},
-		{"bad role", ListUsersFilter{Role: "root"}, nil, nil, ErrInvalidFilter},
+		{"former role", ListUsersFilter{Role: "reviewer"}, nil, nil, ErrInvalidFilter},
 		{"bad status", ListUsersFilter{Status: "x' OR 1=1"}, nil, nil, ErrInvalidFilter},
 	}
 	for _, tc := range cases {
@@ -103,7 +103,7 @@ func TestBuildListUsersQuery(t *testing.T) {
 }
 
 // The tests below run only when USERS_TEST_DATABASE_URL names a disposable local database with
-// db/tests/01_stub_auth.sql and db/0001 (optionally db/0003) applied. The login must be able to
+// db/tests/01_stub_auth.sql and db/module1.sql applied. The login must be able to
 // SET ROLE ssdf_app, and the database name must contain "test".
 
 type pgFixture struct {
@@ -142,7 +142,7 @@ func newPGFixture(t *testing.T) *pgFixture {
 		t.Fatalf("current_user = %q, err = %v; want ssdf_app", role, err)
 	}
 	f := &pgFixture{admin: admin, repo: NewPGRepository(db.NewPoolRunner(app, 0))}
-	f.exec(t, "TRUNCATE auth.users, public.users, public.login_events, public.audit_log CASCADE")
+	f.exec(t, "TRUNCATE auth.users, public.users, public.activity_log CASCADE")
 	return f
 }
 
@@ -162,16 +162,16 @@ func (f *pgFixture) addUser(t *testing.T, n int, name, role string, active, must
 	id := testID(n)
 	email := fmt.Sprintf("u%d@example.edu", n)
 	f.exec(t, "INSERT INTO auth.users (id, email) VALUES ($1::uuid, $2)", id, email)
-	f.exec(t, `INSERT INTO public.users (id, full_name, username, email, role, active, must_change_password, created_at)
-		VALUES ($1::uuid, $2, $3, $4, $5::public.app_role, $6, $7, $8)`,
-		id, name, fmt.Sprintf("user_%d", n), email, role, active, mustChange,
+	f.exec(t, `INSERT INTO public.users (id, full_name, username, email, is_admin, active, must_change_password, created_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8)`,
+		id, name, fmt.Sprintf("user_%d", n), email, role == "admin", active, mustChange,
 		time.Date(2026, 1, 1, 0, 0, (n+1)/2, 123456000, time.UTC))
 	return id
 }
 
 func (f *pgFixture) state(t *testing.T) map[string]string {
 	t.Helper()
-	rows, err := f.admin.Query(context.Background(), "SELECT id::text, role::text || ':' || active::text FROM public.users")
+	rows, err := f.admin.Query(context.Background(), "SELECT id::text, is_admin::text || ':' || active::text FROM public.users")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,17 +201,17 @@ func TestPGListUsersFiltersAndPagination(t *testing.T) {
 	for n := 2; n <= 8; n++ {
 		f.addUser(t, n, fmt.Sprintf("Owner Number %d", n), "owner", n%2 == 0, n == 4)
 	}
-	f.addUser(t, 9, "Old Reviewer", "reviewer", true, false)
-	f.addUser(t, 10, `Per%cent Under_score Back\slash`, "viewer", true, false)
+	f.addUser(t, 9, "Old Reviewer", "owner", true, false)
+	f.addUser(t, 10, `Per%cent Under_score Back\slash`, "admin", true, false)
 
 	cases := []struct {
 		name   string
 		filter ListUsersFilter
 		want   []int
 	}{
-		{"all, dormant roles included", ListUsersFilter{}, []int{10, 9, 8, 7, 6, 5, 4, 3, 2, 1}},
-		{"role", ListUsersFilter{Role: "reviewer"}, []int{9}},
-		{"active includes pending", ListUsersFilter{Status: "active", Role: "owner"}, []int{8, 6, 4, 2}},
+		{"all", ListUsersFilter{}, []int{10, 9, 8, 7, 6, 5, 4, 3, 2, 1}},
+		{"role", ListUsersFilter{Role: "admin"}, []int{10, 1}},
+		{"active includes pending", ListUsersFilter{Status: "active", Role: "owner"}, []int{9, 8, 6, 4, 2}},
 		{"disabled", ListUsersFilter{Status: "disabled"}, []int{7, 5, 3}},
 		{"pending", ListUsersFilter{Status: "pending"}, []int{4}},
 		{"name, any case", ListUsersFilter{Query: "OWNER num"}, []int{8, 7, 6, 5, 4, 3, 2}},
@@ -263,7 +263,7 @@ func TestPGBulkUpdateUsers(t *testing.T) {
 		f.addUser(t, 1, "Head Admin", "admin", true, false)
 		f.addUser(t, 2, "Second Admin", "admin", true, false)
 		f.addUser(t, 3, "An Owner", "owner", true, false)
-		f.addUser(t, 4, "Old Reviewer", "reviewer", true, false)
+		f.addUser(t, 4, "Old Reviewer", "owner", true, false)
 		return f
 	}
 
@@ -277,16 +277,16 @@ func TestPGBulkUpdateUsers(t *testing.T) {
 		if want := []string{testID(4), testID(2), testID(3)}; !slices.Equal(ids(got), want) {
 			t.Fatalf("got %v, want %v", ids(got), want)
 		}
-		if got[0].Role != "reviewer" || got[0].Active || got[1].Active || got[2].Active {
+		if got[0].Role != "owner" || got[0].Active || got[1].Active || got[2].Active {
 			t.Fatalf("unexpected records %+v", got)
 		}
 		var audits int
-		if err := f.admin.QueryRow(ctx, `SELECT count(*) FROM public.audit_log
+		if err := f.admin.QueryRow(ctx, `SELECT count(*) FROM public.activity_log
 			WHERE action = 'user.active_changed' AND actor_id = $1::uuid`, testID(1)).Scan(&audits); err != nil || audits != 3 {
 			t.Fatalf("audit rows = %d, err = %v, want 3", audits, err)
 		}
 		again, err := f.repo.BulkUpdateUsers(ctx, testID(1), []string{testID(4)}, UpdateUserPatch{Active: ptr(true)})
-		if err != nil || again[0].Role != "reviewer" || !again[0].Active {
+		if err != nil || again[0].Role != "owner" || !again[0].Active {
 			t.Fatalf("re-enable: %+v, %v", again, err)
 		}
 	})
@@ -390,11 +390,11 @@ func TestPGListRecentSignIns(t *testing.T) {
 		ip     any
 		result string
 	}{{"10.0.0.1", "success"}, {nil, "failure"}, {"2001:db8::1", "locked"}, {"10.0.0.2", "disabled"}} {
-		f.exec(t, `INSERT INTO public.login_events (user_id, email, at, ip, result)
-			VALUES ($1::uuid, 'u2@example.edu', $2, $3::inet, $4::public.login_result)`,
+		f.exec(t, `INSERT INTO public.activity_log (target_type, target_id, email, at, ip, action)
+			VALUES ('user', $1::text, 'u2@example.edu', $2, $3::inet, 'login.' || $4::text)`,
 			owner, base.Add(time.Duration(i)*time.Minute), e.ip, e.result)
 	}
-	f.exec(t, "INSERT INTO public.login_events (email, result) VALUES ('u2@example.edu', 'failure')")
+	f.exec(t, "SELECT app.record_login_event(NULL, 'u2@example.edu', NULL, 'failure')")
 
 	want := []string{"10.0.0.2 failure", "2001:db8::1 delayed", " failure", "10.0.0.1 success"}
 	cases := []struct {

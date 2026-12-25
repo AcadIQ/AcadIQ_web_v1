@@ -162,7 +162,7 @@ func IsValidFrameworkCode(code string) bool {
 	}
 }
 
-// IsValidSubmissionStatus checks whether status is a valid public.submission_status enum value.
+// IsValidSubmissionStatus checks whether status is a known entry status.
 func IsValidSubmissionStatus(status string) bool {
 	switch status {
 	case "draft", "submitted", "verified", "needs_review", "rejected":

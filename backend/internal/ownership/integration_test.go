@@ -67,7 +67,7 @@ func findItem(t *testing.T, items []Item, id string) Item {
 
 func TestIntegrationAssignListAndEnd(t *testing.T) {
 	env, ctx := ownershiptest.Open(t), context.Background()
-	repo := NewPGRepository(env.Runner)
+	repo := NewPGRepository(env.Runner, ownershiptest.Cycle)
 	admin, ann, ben := env.AddUser("Admin", "admin"), env.AddUser("Ann", "owner"), env.AddUser("Ben", "owner")
 	x, code := env.AddItem("Item X")
 	y, _ := env.AddItem("Item Y")
@@ -148,8 +148,8 @@ func TestIntegrationAssignListAndEnd(t *testing.T) {
 
 func TestIntegrationWorkspaceVisibility(t *testing.T) {
 	env, ctx := ownershiptest.Open(t), context.Background()
-	repo := NewPGRepository(env.Runner)
-	admin, ann, viewer := env.AddUser("Admin", "admin"), env.AddUser("Ann", "owner"), env.AddUser("Vic", "viewer")
+	repo := NewPGRepository(env.Runner, ownershiptest.Cycle)
+	admin, ann := env.AddUser("Admin", "admin"), env.AddUser("Ann", "owner")
 	add := func(title, kind string, startsIn int, endsIn *int) string {
 		id, _ := env.AddItem(title)
 		env.AddAssignment(id, ann, kind, startsIn, endsIn)
@@ -161,7 +161,7 @@ func TestIntegrationWorkspaceVisibility(t *testing.T) {
 	upcoming := add("Upcoming", "owner", 1, nil)
 	expired := add("Expired", "owner", -5, ptr(-1))
 	revoked := add("Revoked", "owner", -5, nil)
-	env.Exec(`UPDATE public.item_owners SET revoked_at = now() WHERE item_id = $1::text::uuid`, revoked)
+	env.RevokeAssignments(revoked)
 	other, _ := env.AddItem("Other")
 
 	items, err := repo.ListWorkspace(ctx, ann)
@@ -172,12 +172,10 @@ func TestIntegrationWorkspaceVisibility(t *testing.T) {
 	must(t, err)
 	wantItems(t, items, owned, lastDay, deputised, upcoming)
 
-	for _, actor := range []string{admin, viewer} {
-		items, err = repo.ListWorkspace(ctx, actor)
-		must(t, err)
-		for _, id := range []string{owned, upcoming, expired, revoked, other} {
-			findItem(t, items, id)
-		}
+	items, err = repo.ListWorkspace(ctx, admin)
+	must(t, err)
+	for _, id := range []string{owned, upcoming, expired, revoked, other} {
+		findItem(t, items, id)
 	}
 
 	env.Exec(`UPDATE public.users SET active = false WHERE id = $1::text::uuid`, ann)
@@ -187,9 +185,8 @@ func TestIntegrationWorkspaceVisibility(t *testing.T) {
 
 func TestIntegrationSaveAndVerify(t *testing.T) {
 	env, ctx := ownershiptest.Open(t), context.Background()
-	repo := NewPGRepository(env.Runner)
+	repo := NewPGRepository(env.Runner, ownershiptest.Cycle)
 	admin, ann, ben := env.AddUser("Admin", "admin"), env.AddUser("Ann", "owner"), env.AddUser("Ben", "owner")
-	reviewer := env.AddUser("Rita", "reviewer")
 	x, code := env.AddItem("Item X")
 	env.AddAssignment(x, ann, "owner", -10, nil)
 
@@ -219,8 +216,6 @@ func TestIntegrationSaveAndVerify(t *testing.T) {
 	t.Run("who may not save", func(t *testing.T) {
 		_, err := repo.SaveValue(ctx, ben, x, "1", "")
 		wantCode(t, err, "forbidden")
-		_, err = repo.SaveValue(ctx, reviewer, x, "1", "")
-		wantCode(t, err, "forbidden")
 		_, err = repo.SaveValue(ctx, admin, missingID, "1", "")
 		wantCode(t, err, "not_found")
 
@@ -244,15 +239,7 @@ func TestIntegrationSaveAndVerify(t *testing.T) {
 		_, err = repo.VerifyValue(ctx, admin, missingID, time.Now())
 		wantCode(t, err, "not_found")
 
-		mine, mineCode := env.AddItem("Edited by the reviewer")
-		env.Exec(`
-			INSERT INTO public.submissions (submitted_by, framework_code, element_code, metric_label, metric_value, reporting_period)
-			SELECT $1::text::uuid, 'NAAC', $2, 'x', '1', reporting_cycle FROM public.institution_settings
-		`, reviewer, mineCode)
-		_, err = repo.VerifyValue(ctx, reviewer, mine, time.Now())
-		wantCode(t, err, "self_verification_forbidden")
-
-		item, err := repo.VerifyValue(ctx, reviewer, x, seen(admin, x))
+		item, err := repo.VerifyValue(ctx, admin, x, seen(admin, x))
 		must(t, err)
 		if !item.Verified || item.Status != "verified" || *item.LastEditedBy != ann {
 			t.Fatalf("item=%+v", item)
@@ -272,7 +259,7 @@ func TestIntegrationSaveAndVerify(t *testing.T) {
 		if !item.Verified {
 			t.Fatalf("item=%+v", item)
 		}
-		rows := env.Text(`SELECT count(*)::text FROM public.submissions WHERE element_code = $1 AND status = 'verified'`, code)
+		rows := env.Text(`SELECT count(*)::text FROM app.v_entries WHERE code = $1 AND status = 'verified'`, code)
 		if rows != "2" {
 			t.Fatalf("%s verified rows, want both versions", rows)
 		}
@@ -290,10 +277,9 @@ func TestIntegrationSaveAndVerify(t *testing.T) {
 
 func TestIntegrationHandover(t *testing.T) {
 	env, ctx := ownershiptest.Open(t), context.Background()
-	repo := NewPGRepository(env.Runner)
+	repo := NewPGRepository(env.Runner, ownershiptest.Cycle)
 	admin, ann, ben := env.AddUser("Admin", "admin"), env.AddUser("Ann", "owner"), env.AddUser("Ben", "owner")
-	reviewer := env.AddUser("Rita", "reviewer")
-	owned, code := env.AddItem("Owned")
+	owned, _ := env.AddItem("Owned")
 	upcoming, _ := env.AddItem("Upcoming")
 	both, _ := env.AddItem("Both")
 	expired, _ := env.AddItem("Expired")
@@ -302,14 +288,13 @@ func TestIntegrationHandover(t *testing.T) {
 	env.AddAssignment(both, ann, "owner", -5, nil)
 	env.AddAssignment(both, ben, "deputy", -5, nil)
 	env.AddAssignment(expired, ann, "owner", -5, ptr(-1))
-	env.Exec(`
-		INSERT INTO public.submissions (submitted_by, framework_code, element_code, metric_label, metric_value, reporting_period, status)
-		SELECT $1::text::uuid, 'NAAC', $2, 'x', '1', reporting_cycle, 'needs_review' FROM public.institution_settings
-	`, ann, code)
+	entry, err := repo.SaveValue(ctx, ann, owned, "1", "")
+	must(t, err)
+	env.Exec(`UPDATE public.data_items SET entries = jsonb_set(entries, '{0,status}', '"needs_review"') WHERE id = $1::text::uuid`, entry.ID)
 	env.Exec(`UPDATE public.users SET active = false WHERE id = $1::text::uuid`, ann)
 
 	snapshot := func() string {
-		return env.Text(`SELECT md5(string_agg(o::text, '|' ORDER BY o.id)) FROM public.item_owners o WHERE item_id = ANY($1::text[]::uuid[])`,
+		return env.Text(`SELECT md5(string_agg(owners::text, '|' ORDER BY id)) FROM public.data_items WHERE id = ANY($1::text[]::uuid[])`,
 			[]string{owned, upcoming, both, expired})
 	}
 	before := snapshot()
@@ -319,7 +304,6 @@ func TestIntegrationHandover(t *testing.T) {
 		env.Exec(`UPDATE public.users SET active = false WHERE id = $1::text::uuid`, inactive)
 		cases := []struct{ name, actor, from, to, code string }{
 			{"inactive successor", admin, ann, inactive, "inactive_user"},
-			{"successor with another role", admin, ann, reviewer, "inactive_user"},
 			{"unknown leaver", admin, missingID, ben, "not_found"},
 			{"unknown successor", admin, ann, missingID, "not_found"},
 			{"not an admin", ben, ann, ben, "forbidden"},
@@ -374,12 +358,9 @@ func TestIntegrationProfileAndUserDetail(t *testing.T) {
 	env.AddAssignment(annItem, ann, "owner", 0, nil)
 	env.AddAssignment(benItem, ben, "owner", 0, nil)
 	for _, id := range []string{ann, ben} {
-		env.Exec(`
-			INSERT INTO public.login_events (user_id, email, ip, result)
-			SELECT id, email, '192.0.2.1', 'success' FROM public.users WHERE id = $1::text::uuid
-		`, id)
+		env.Exec(`SELECT app.record_login_event(id, email, '192.0.2.1', 'success') FROM public.users WHERE id = $1::text::uuid`, id)
 	}
-	h := NewHandler(HandlerOptions{Repo: NewPGRepository(env.Runner), Users: users.NewPGRepository(env.Runner)})
+	h := NewHandler(HandlerOptions{Repo: NewPGRepository(env.Runner, ownershiptest.Cycle), Users: users.NewPGRepository(env.Runner)})
 	router := chi.NewRouter()
 	router.Get("/admin/users/{id}", h.GetUserDetail)
 	router.Get("/profile/me", h.GetProfile)

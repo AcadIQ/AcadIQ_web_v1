@@ -27,7 +27,7 @@ const (
 		full_name,
 		username,
 		email,
-		role::text,
+		CASE WHEN is_admin THEN 'admin' ELSE 'owner' END,
 		active,
 		must_change_password,
 		temp_password_expires_at,
@@ -143,7 +143,7 @@ func (r *PGRepository) CreateUser(ctx context.Context, actorID string, input Cre
 				full_name,
 				username,
 				email,
-				role,
+				is_admin,
 				active,
 				must_change_password,
 				temp_password_expires_at,
@@ -155,27 +155,14 @@ func (r *PGRepository) CreateUser(ctx context.Context, actorID string, input Cre
 				$2,
 				$3,
 				$4,
-				$5::public.app_role,
+				$5,
 				true,
 				true,
 				$6,
 				'pending',
 				1
 			)
-			RETURNING
-				id::text,
-				full_name,
-				username,
-				email,
-				role::text,
-				active,
-				must_change_password,
-				temp_password_expires_at,
-				invite_status,
-				invite_seq,
-				last_login_at,
-				created_at,
-				updated_at
+			RETURNING` + userColumns + `
 		`
 		return scanUserRecord(
 			tx.QueryRow(
@@ -185,7 +172,7 @@ func (r *PGRepository) CreateUser(ctx context.Context, actorID string, input Cre
 				input.FullName,
 				input.Username,
 				input.Email,
-				input.Role,
+				input.Role == "admin",
 				input.TempPasswordExpiresAt,
 			),
 			&rec,
@@ -305,7 +292,7 @@ func buildListUsersQuery(filter ListUsersFilter, limit int) (string, []any, erro
 			`(full_name ILIKE %[1]s ESCAPE '\' OR email ILIKE %[1]s ESCAPE '\' OR username ILIKE %[1]s ESCAPE '\')`, pattern))
 	}
 	if filter.Role != "" {
-		conditions = append(conditions, fmt.Sprintf("role = %s::public.app_role", bind(filter.Role)))
+		conditions = append(conditions, "is_admin = "+bind(filter.Role == "admin"))
 	}
 	switch filter.Status {
 	case UserStatusActive:
@@ -351,8 +338,8 @@ func buildUserSetClause(patch UpdateUserPatch) (string, []any, error) {
 		setClauses = append(setClauses, fmt.Sprintf("full_name = $%d", len(args)))
 	}
 	if patch.Role != nil {
-		args = append(args, *patch.Role)
-		setClauses = append(setClauses, fmt.Sprintf("role = $%d::public.app_role", len(args)))
+		args = append(args, *patch.Role == "admin")
+		setClauses = append(setClauses, fmt.Sprintf("is_admin = $%d", len(args)))
 	}
 	if patch.Active != nil {
 		args = append(args, *patch.Active)
@@ -484,8 +471,8 @@ func (r *PGRepository) BulkUpdateUsers(ctx context.Context, actorID string, ids 
 }
 
 // ListRecentSignIns returns the newest sign-in attempts of userID, newest first. A limit of zero or
-// less means defaultSignInLimit. The RLS policy on login_events lets ssdf_app read every row, so the
-// query itself restricts the history to its owner and to active admins; others get an empty list.
+// less means defaultSignInLimit. Row level security shows the history only to its owner and to active
+// admins; others get an empty list.
 func (r *PGRepository) ListRecentSignIns(ctx context.Context, actorID, userID string, limit int) ([]SignInEvent, error) {
 	if r == nil || r.runner == nil {
 		return nil, db.ErrPoolUnavailable
@@ -500,13 +487,11 @@ func (r *PGRepository) ListRecentSignIns(ctx context.Context, actorID, userID st
 	events := make([]SignInEvent, 0, limit)
 	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
 		const query = `
-			SELECT id::text, at, COALESCE(host(ip), ''), result::text
-			FROM public.login_events
-			WHERE user_id = $1::uuid
-			  AND (
-				user_id = (SELECT app.current_user_id())
-				OR (SELECT app.current_is_admin())
-			  )
+			SELECT id::text, at, COALESCE(host(ip), ''), substr(action, 7)
+			FROM public.activity_log
+			WHERE target_type = 'user'
+			  AND target_id = $1::text
+			  AND action LIKE 'login.%'
 			ORDER BY at DESC, id DESC
 			LIMIT $2
 		`
@@ -533,7 +518,7 @@ func (r *PGRepository) ListRecentSignIns(ctx context.Context, actorID, userID st
 	return events, nil
 }
 
-// signInResult maps public.login_result to the API vocabulary.
+// signInResult maps the result part of a login.* action to the API vocabulary.
 func signInResult(loginResult string) string {
 	switch loginResult {
 	case "success":
@@ -554,20 +539,7 @@ func (r *PGRepository) GetUser(ctx context.Context, actorID, userID string) (Use
 	var user UserRecord
 	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
 		const query = `
-			SELECT
-				id::text,
-				full_name,
-				username,
-				email,
-				role::text,
-				active,
-				must_change_password,
-				temp_password_expires_at,
-				invite_status,
-				invite_seq,
-				last_login_at,
-				created_at,
-				updated_at
+			SELECT` + userColumns + `
 			FROM public.users
 			WHERE id = $1::uuid
 		`
@@ -624,27 +596,14 @@ func (r *PGRepository) PrepareResendInvite(ctx context.Context, actorID, userID 
 				-- Sessions opened with the earlier one-time password end here.
 				sessions_valid_after = date_trunc('second', now())
 			WHERE id = $2::uuid
-			RETURNING
-				id::text,
-				full_name,
-				username,
-				email,
-				role::text,
-				active,
-				must_change_password,
-				temp_password_expires_at,
-				invite_status,
-				invite_seq,
-				last_login_at,
-				created_at,
-				updated_at
+			RETURNING` + userColumns + `
 		`
 		if err := scanUserRecord(tx.QueryRow(ctx, updateQuery, expiresAt, userID), &updated); err != nil {
 			return err
 		}
 
 		const auditQuery = `
-			INSERT INTO public.audit_log (actor_id, action, target_type, target_id, detail)
+			INSERT INTO public.activity_log (actor_id, action, target_type, target_id, detail)
 			VALUES (
 				(SELECT app.current_user_id()),
 				'user.invite_resent',

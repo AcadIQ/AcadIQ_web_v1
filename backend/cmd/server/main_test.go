@@ -57,57 +57,6 @@ func (stubAdminRepo) GetMe(_ context.Context, userID string) (admin.MeResponse, 
 	}, nil
 }
 
-func (stubAdminRepo) GetControlState(_ context.Context, _ string) (admin.AcadIQControlState, error) {
-	return admin.DefaultControlState(), nil
-}
-
-func (stubAdminRepo) UpsertControlState(_ context.Context, _ string, s admin.AcadIQControlState) (admin.AcadIQControlState, error) {
-	return s, nil
-}
-
-func (stubAdminRepo) CreateObservation(_ context.Context, _ string, input admin.CreateObservationInput) (admin.ObservationRecord, error) {
-	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	return admin.ObservationRecord{
-		ID:            "44444444-4444-4444-4444-444444444444",
-		Severity:      input.Severity,
-		Title:         input.Title,
-		Description:   input.Description,
-		FrameworkTags: input.FrameworkTags,
-		OwningUnit:    input.OwningUnit,
-		Status:        input.Status,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-	}, nil
-}
-
-func (stubAdminRepo) UpdateObservation(_ context.Context, _, id string, patch admin.UpdateObservationPatch) (admin.ObservationRecord, error) {
-	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	sev := "warning"
-	if patch.Severity != nil {
-		sev = *patch.Severity
-	}
-	title := "Updated Observation"
-	if patch.Title != nil {
-		title = *patch.Title
-	}
-	status := "open"
-	if patch.Status != nil {
-		status = *patch.Status
-	}
-	return admin.ObservationRecord{
-		ID:        id,
-		Severity:  sev,
-		Title:     title,
-		Status:    status,
-		CreatedAt: now,
-		UpdatedAt: now,
-	}, nil
-}
-
-func (stubAdminRepo) DeleteObservation(_ context.Context, _, _ string) error {
-	return nil
-}
-
 func signTestJWT(t *testing.T, secret, role string) string {
 	t.Helper()
 	claims := jwt.MapClaims{
@@ -462,7 +411,7 @@ func TestNewRouterCORS(t *testing.T) {
 	})
 
 	t.Run("allowed origin OPTIONS returns 204 preflight", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodOptions, "/api/v1/admin/control-state", nil)
+		req := httptest.NewRequest(http.MethodOptions, "/api/v1/admin/users", nil)
 		req.Header.Set("Origin", "http://localhost:3000")
 		rec := httptest.NewRecorder()
 
@@ -502,11 +451,6 @@ func TestNewRouterEndToEndRBAC(t *testing.T) {
 	viewerTok := signTestJWT(t, secret, "viewer")
 	adminTok := signTestJWT(t, secret, "admin")
 	guestTok := signTestJWT(t, secret, "guest")
-	validControlPayload, err := json.Marshal(admin.DefaultControlState())
-	if err != nil {
-		t.Fatalf("marshal DefaultControlState failed: %v", err)
-	}
-
 	t.Run("unauthenticated GET /api/v1/institutional/overview -> 401", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/institutional/overview", nil)
 		rec := httptest.NewRecorder()
@@ -514,28 +458,6 @@ func TestNewRouterEndToEndRBAC(t *testing.T) {
 		router.ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want 401; body=%s", rec.Code, rec.Body.String())
-		}
-	})
-
-	t.Run("viewer PUT /api/v1/admin/control-state -> 403", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/control-state", bytes.NewReader(validControlPayload))
-		req.Header.Set("Authorization", "Bearer "+viewerTok)
-		rec := httptest.NewRecorder()
-
-		router.ServeHTTP(rec, req)
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403; body=%s", rec.Code, rec.Body.String())
-		}
-	})
-
-	t.Run("admin PUT /api/v1/admin/control-state with valid payload -> 200", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPut, "/api/v1/admin/control-state", bytes.NewReader(validControlPayload))
-		req.Header.Set("Authorization", "Bearer "+adminTok)
-		rec := httptest.NewRecorder()
-
-		router.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}
 	})
 
@@ -557,7 +479,7 @@ func TestNewRouterEndToEndRBAC(t *testing.T) {
 		}
 	})
 
-	t.Run("owner GET /api/v1/institutional/overview -> 200 and GET /api/v1/admin/control-state -> 403", func(t *testing.T) {
+	t.Run("owner GET /api/v1/institutional/overview -> 200 and GET /api/v1/admin/users -> 403", func(t *testing.T) {
 		ownerTok := signTestJWT(t, secret, "owner")
 
 		reqOverview := httptest.NewRequest(http.MethodGet, "/api/v1/institutional/overview", nil)
@@ -568,16 +490,16 @@ func TestNewRouterEndToEndRBAC(t *testing.T) {
 			t.Fatalf("owner overview status = %d, want 200", recOverview.Code)
 		}
 
-		reqAdmin := httptest.NewRequest(http.MethodGet, "/api/v1/admin/control-state", nil)
+		reqAdmin := httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
 		reqAdmin.Header.Set("Authorization", "Bearer "+ownerTok)
 		recAdmin := httptest.NewRecorder()
 		router.ServeHTTP(recAdmin, reqAdmin)
 		if recAdmin.Code != http.StatusForbidden {
-			t.Fatalf("owner admin control-state status = %d, want 403", recAdmin.Code)
+			t.Fatalf("owner admin users status = %d, want 403", recAdmin.Code)
 		}
 	})
 
-	t.Run("guest GET /api/v1/institutional/overview -> 200 and GET /api/v1/admin/control-state -> 403", func(t *testing.T) {
+	t.Run("guest GET /api/v1/institutional/overview -> 200 and GET /api/v1/admin/users -> 403", func(t *testing.T) {
 		reqOverview := httptest.NewRequest(http.MethodGet, "/api/v1/institutional/overview", nil)
 		reqOverview.Header.Set("Authorization", "Bearer "+guestTok)
 		recOverview := httptest.NewRecorder()
@@ -586,12 +508,12 @@ func TestNewRouterEndToEndRBAC(t *testing.T) {
 			t.Fatalf("guest overview status = %d, want 200", recOverview.Code)
 		}
 
-		reqAdmin := httptest.NewRequest(http.MethodGet, "/api/v1/admin/control-state", nil)
+		reqAdmin := httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
 		reqAdmin.Header.Set("Authorization", "Bearer "+guestTok)
 		recAdmin := httptest.NewRecorder()
 		router.ServeHTTP(recAdmin, reqAdmin)
 		if recAdmin.Code != http.StatusForbidden {
-			t.Fatalf("guest admin control-state status = %d, want 403", recAdmin.Code)
+			t.Fatalf("guest admin users status = %d, want 403", recAdmin.Code)
 		}
 	})
 

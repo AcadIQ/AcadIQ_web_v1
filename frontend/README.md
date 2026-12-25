@@ -6,11 +6,11 @@ Next.js 16 (App Router, React 19, TypeScript, Tailwind CSS v4) web application f
 
 ## Key Routes & Auth Flow
 
-- `/login` (and `/`) — `AuthPortalView`: Single-university institutional sign-in portal backed by the 3-table auth model (`public.users`, `public.login_events`, `public.audit_log`), Cloudflare Turnstile widget (`TurnstileWidget`), and Go login proxy integration (`POST /api/v1/auth/login`). Public self-signup and self-service password reset are intentionally excluded.
+- `/login` (and `/`) — `AuthPortalView`: Single-university institutional sign-in portal backed by the 3-table auth model (`public.users`, `public.data_items`, `public.activity_log`), Cloudflare Turnstile widget (`TurnstileWidget`), and Go login proxy integration (`POST /api/v1/auth/login`). Public self-signup is intentionally excluded.
 - Forced First-Login Password Reset — When `must_change_password` is `true` (on `/login` or guarded routes inside `DashboardShell`), `ChangePasswordView` gates access and enforces the S2 password policy before calling `POST /api/v1/auth/change-password`.
 - `/dashboard` — **Module 01: Institutional Overview** (`InstitutionalOverviewView`) + data submission panel (`DataSubmissionPanel`).
 - `/dashboard/[module]` — Registered platform modules (`01–15`).
-- `/dashboard/admin` — **Platform Control Center** (`AdminControlCenterView`), including institutional cycle settings, KPIs, framework readiness, observations, module rollouts, validation gates, and **Users** (`UsersTab`) for admin-provisioned onboarding and Resend invite management (`POST /api/v1/admin/users`, `PATCH /api/v1/admin/users/{id}`, `POST /api/v1/admin/users/{id}/resend-invite`).
+- `/dashboard/admin` — **Platform Control Center** (`AdminControlCenterView`), the **Users** screen (`UsersTab`) for admin-provisioned onboarding and Resend invite management (`POST /api/v1/admin/users`, `PATCH /api/v1/admin/users/{id}`, `POST /api/v1/admin/users/{id}/resend-invite`).
 
 ---
 

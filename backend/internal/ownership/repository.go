@@ -19,7 +19,7 @@ type Repository interface {
 	ExecuteHandover(ctx context.Context, actorID, fromUserID, toUserID string) (int, error)
 	// ListOwnedItems returns the items userID holds a current or upcoming assignment on.
 	ListOwnedItems(ctx context.Context, actorID, userID string) ([]Item, error)
-	// ListWorkspace returns the items actorID may see, based on the role stored in the database.
+	// ListWorkspace returns the items actorID may see, based on the account stored in the database.
 	ListWorkspace(ctx context.Context, actorID string) ([]Item, error)
 	SaveValue(ctx context.Context, actorID, itemID, value, evidence string) (Item, error)
 	VerifyValue(ctx context.Context, actorID, itemID string, seenAt time.Time) (Item, error)
@@ -28,74 +28,69 @@ type Repository interface {
 // PGRepository implements Repository using ssdf_app RLS transactions.
 type PGRepository struct {
 	runner db.TxRunner
+	cycle  string
 }
 
-// NewPGRepository creates a PostgreSQL-backed ownership Repository.
-func NewPGRepository(runner db.TxRunner) *PGRepository {
-	return &PGRepository{runner: runner}
+// NewPGRepository creates a PostgreSQL-backed ownership Repository. cycle is the reporting cycle
+// whose values are shown and saved, for example "AY 2025-26".
+func NewPGRepository(runner db.TxRunner, cycle string) *PGRepository {
+	return &PGRepository{runner: runner, cycle: cycle}
 }
 
+// selectItems takes the reporting cycle as $1; conditions added to it use $2.
 const selectItems = `
 	SELECT
 		v.id::text,
 		v.code,
 		v.title,
 		v.framework,
-		COALESCE(v.unit, ''),
+		v.unit,
 		v.owner_id::text,
 		v.owner_name,
 		v.deputy_id::text,
 		v.deputy_name,
 		to_char(v.start_date, 'YYYY-MM-DD'),
 		to_char(v.end_date, 'YYYY-MM-DD'),
-		COALESCE(v.open_tasks, 0)::int,
-		COALESCE(v.value_text, ''),
-		COALESCE(v.evidence_note, ''),
-		COALESCE(v.status::text, ''),
-		COALESCE(v.verified, false),
+		v.open_tasks,
+		v.value_text,
+		v.evidence_note,
+		v.status,
+		v.verified,
 		v.last_edited_by::text,
 		v.last_edited_at
-	FROM public.v_ownership_items v
+	FROM app.items($1::text) v
 `
 
 const orderItems = ` ORDER BY v.framework, v.code, v.id`
 
-// heldByUser matches items on which user $1 has an assignment that is not revoked and not over.
+// heldByUser matches items on which user $2 has an assignment that is not revoked and not over.
 // It deliberately ignores whether that user is active, so a disabled account can be handed over.
 const heldByUser = `
 	EXISTS (
 		SELECT 1
-		FROM public.item_owners io
+		FROM app.v_assignments io
 		WHERE io.item_id = v.id
-		  AND io.user_id = $1::uuid
+		  AND io.user_id = $2::uuid
 		  AND io.revoked_at IS NULL
 		  AND (io.ends_on IS NULL OR io.ends_on >= (SELECT app.today()))
 	)
 `
 
-// ListOwnership returns the ownership matrix and everyone who can be chosen or already holds an item.
+// ListOwnership returns the ownership matrix and every account.
 func (r *PGRepository) ListOwnership(ctx context.Context, actorID string, unownedOnly bool) (OwnershipList, error) {
 	query := selectItems
 	if unownedOnly {
 		query += ` WHERE v.owner_id IS NULL`
 	}
 	const peopleQuery = `
-		SELECT u.id::text, u.full_name, u.email, u.role::text, u.active
+		SELECT u.id::text, u.full_name, u.email, CASE WHEN u.is_admin THEN 'admin' ELSE 'owner' END, u.active
 		FROM public.users u
-		WHERE u.role IN ('admin', 'owner')
-		   OR EXISTS (
-			SELECT 1
-			FROM public.item_owners io
-			WHERE io.user_id = u.id
-			  AND io.revoked_at IS NULL
-			  AND (io.ends_on IS NULL OR io.ends_on >= (SELECT app.today()))
-		   )
 		ORDER BY lower(u.full_name), u.id
 	`
 
 	var list OwnershipList
 	err := r.withTx(ctx, actorID, func(tx pgx.Tx) error {
-		items, err := queryItems(ctx, tx, query+orderItems)
+		items, err := queryItems(ctx, tx, query+orderItems, r.cycle)
 		if err != nil {
 			return err
 		}
@@ -145,14 +140,14 @@ func (r *PGRepository) End(ctx context.Context, actorID, itemID string) (Item, e
 func (r *PGRepository) SaveValue(ctx context.Context, actorID, itemID, value, evidence string) (Item, error) {
 	return r.changeItem(
 		ctx, actorID, itemID,
-		`SELECT app.save_item_value($1::uuid, $2::text, $3::text)`,
-		itemID, value, evidence,
+		`SELECT app.save_item_value($1::uuid, $2::text, $3::text, $4::text)`,
+		itemID, r.cycle, value, evidence,
 	)
 }
 
-// VerifyValue verifies the latest value; the database applies the four-eyes rule to the live role.
+// VerifyValue verifies the latest value; the database lets only an admin do this.
 func (r *PGRepository) VerifyValue(ctx context.Context, actorID, itemID string, seenAt time.Time) (Item, error) {
-	return r.changeItem(ctx, actorID, itemID, `SELECT app.verify_item_value($1::uuid, $2::timestamptz)`, itemID, seenAt)
+	return r.changeItem(ctx, actorID, itemID, `SELECT app.verify_item_value($1::uuid, $2::text, $3::timestamptz)`, itemID, r.cycle, seenAt)
 }
 
 // PreviewHandover lists what ExecuteHandover would move, applying the same checks without writing.
@@ -162,20 +157,16 @@ func (r *PGRepository) PreviewHandover(ctx context.Context, actorID, fromUserID,
 			(SELECT app.current_is_admin()),
 			(SELECT f.full_name FROM public.users f WHERE f.id = $1::uuid),
 			(SELECT t.full_name FROM public.users t WHERE t.id = $2::uuid),
-			COALESCE((
-				SELECT t.active AND t.role IN ('admin', 'owner')
-				FROM public.users t
-				WHERE t.id = $2::uuid
-			), false)
+			COALESCE((SELECT t.active FROM public.users t WHERE t.id = $2::uuid), false)
 	`
 	preview := HandoverPreview{LeavingUserID: fromUserID, SuccessorUserID: toUserID}
 	err := r.withTx(ctx, actorID, func(tx pgx.Tx) error {
 		var (
-			isAdmin, successorEligible bool
-			fromName, toName           *string
+			isAdmin, successorActive bool
+			fromName, toName         *string
 		)
 		if err := tx.QueryRow(ctx, peopleQuery, fromUserID, toUserID).
-			Scan(&isAdmin, &fromName, &toName, &successorEligible); err != nil {
+			Scan(&isAdmin, &fromName, &toName, &successorActive); err != nil {
 			return err
 		}
 		switch {
@@ -185,11 +176,11 @@ func (r *PGRepository) PreviewHandover(ctx context.Context, actorID, fromUserID,
 			return newError(CodeNotFound, "The leaving person was not found.")
 		case toName == nil:
 			return newError(CodeNotFound, "The successor was not found.")
-		case !successorEligible:
-			return newError(CodeInactiveUser, "The successor must be an active administrator or owner.")
+		case !successorActive:
+			return newError(CodeInactiveUser, "The successor must have an active account.")
 		}
 
-		items, err := queryItems(ctx, tx, selectItems+` WHERE `+heldByUser+orderItems, fromUserID)
+		items, err := queryItems(ctx, tx, selectItems+` WHERE `+heldByUser+orderItems, r.cycle, fromUserID)
 		if err != nil {
 			return err
 		}
@@ -221,18 +212,18 @@ func (r *PGRepository) ExecuteHandover(ctx context.Context, actorID, fromUserID,
 func (r *PGRepository) ListOwnedItems(ctx context.Context, actorID, userID string) ([]Item, error) {
 	var items []Item
 	err := r.withTx(ctx, actorID, func(tx pgx.Tx) (err error) {
-		items, err = queryItems(ctx, tx, selectItems+` WHERE `+heldByUser+orderItems, userID)
+		items, err = queryItems(ctx, tx, selectItems+` WHERE `+heldByUser+orderItems, r.cycle, userID)
 		return err
 	})
 	return items, err
 }
 
-// ListWorkspace returns every item, or for an owner only the items currently assigned to them.
+// ListWorkspace returns every item to an admin, and to anyone else the items currently assigned to them.
 func (r *PGRepository) ListWorkspace(ctx context.Context, actorID string) ([]Item, error) {
 	const currentlyMine = `
 		EXISTS (
 			SELECT 1
-			FROM public.item_owners io
+			FROM app.v_assignments io
 			WHERE io.item_id = v.id
 			  AND io.user_id = (SELECT app.current_user_id())
 			  AND io.revoked_at IS NULL
@@ -242,19 +233,19 @@ func (r *PGRepository) ListWorkspace(ctx context.Context, actorID string) ([]Ite
 	`
 	var items []Item
 	err := r.withTx(ctx, actorID, func(tx pgx.Tx) error {
-		var role *string
-		if err := tx.QueryRow(ctx, `SELECT app.current_user_role()::text`).Scan(&role); err != nil {
+		var isActive, isAdmin bool
+		if err := tx.QueryRow(ctx, `SELECT app.current_is_active_user(), app.current_is_admin()`).Scan(&isActive, &isAdmin); err != nil {
 			return err
 		}
-		if role == nil {
+		if !isActive {
 			return newError(CodeForbidden, "")
 		}
 		query := selectItems
-		if *role == "owner" {
+		if !isAdmin {
 			query += ` WHERE ` + currentlyMine
 		}
 		var err error
-		items, err = queryItems(ctx, tx, query+orderItems)
+		items, err = queryItems(ctx, tx, query+orderItems, r.cycle)
 		return err
 	})
 	return items, err
@@ -274,7 +265,7 @@ func (r *PGRepository) changeItem(ctx context.Context, actorID, itemID, statemen
 		if _, err := tx.Exec(ctx, statement, args...); err != nil {
 			return err
 		}
-		err := scanItem(tx.QueryRow(ctx, selectItems+` WHERE v.id = $1::uuid`, itemID), &item)
+		err := scanItem(tx.QueryRow(ctx, selectItems+` WHERE v.id = $2::uuid`, r.cycle, itemID), &item)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return newError(CodeNotFound, "")
 		}

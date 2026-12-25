@@ -12,7 +12,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
-import { hydrateControlStateFromApi } from "@/lib/admin/controlStore";
 import {
   changePasswordModule1,
   isUsingMockBackend,
@@ -322,7 +321,6 @@ export function ChangePasswordView({
               refresh_token: relogin.data.refresh_token,
             });
           }
-          await hydrateControlStateFromApi(relogin.data.access_token);
         }
         setNewPassword("");
         setConfirmPassword("");

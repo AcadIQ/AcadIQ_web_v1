@@ -466,10 +466,10 @@ func TestUpdateSubmissionStatusHandler(t *testing.T) {
 		}
 	})
 
-	t.Run("403 self-verify by reviewer (ErrSelfVerificationForbidden and P0403)", func(t *testing.T) {
+	t.Run("403 self-verify by reviewer (ErrSelfVerificationForbidden and a forbidden refusal)", func(t *testing.T) {
 		for _, repoErr := range []error{
 			ErrSelfVerificationForbidden,
-			&pgconn.PgError{Code: "P0403", Message: "cannot self-verify own submission"},
+			&pgconn.PgError{Code: "P0403", Detail: "forbidden", Message: "not allowed"},
 			&pgconn.PgError{Code: "42501"},
 		} {
 			h := NewHandler(&mockRepo{updateErr: repoErr})
@@ -485,7 +485,7 @@ func TestUpdateSubmissionStatusHandler(t *testing.T) {
 	})
 
 	t.Run("409 when the entry changed after it was opened", func(t *testing.T) {
-		router := newTestSubmissionsRouter(NewHandler(&mockRepo{updateErr: ErrValueChanged}))
+		router := newTestSubmissionsRouter(NewHandler(&mockRepo{updateErr: &pgconn.PgError{Code: "P0409", Detail: "value_changed", Message: "Changed."}}))
 		req := httptest.NewRequest(http.MethodPatch, "/api/v1/submissions/"+testSubID+"/status", strings.NewReader(`{"status":"verified","seen_at":"2026-12-10T12:00:00.123456Z"}`))
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req.WithContext(auth.WithClaims(req.Context(), reviewerClaims)))

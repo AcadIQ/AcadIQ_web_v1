@@ -15,7 +15,6 @@ import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import {
   DEFAULT_INSTITUTION_NAME,
   useAcadIQControlState,
-  useDashboardShellMeta,
 } from "@/lib/admin/controlStore";
 import { isUsingMockBackend, signOutModule1 } from "@/lib/api/module1";
 import { devSwitchMockUser } from "@/lib/mock/module1MockServer";
@@ -88,13 +87,6 @@ export function DashboardShell({
     me?.institution_name?.trim() ||
     institutionName.trim() ||
     DEFAULT_INSTITUTION_NAME;
-
-  const {
-    institutionName: controlInstitutionName,
-    dataLayerStatus: effectiveDataLayerStatus,
-  } = useDashboardShellMeta(preferredInstitutionName, dataLayerStatus);
-  const effectiveInstitutionName =
-    controlInstitutionName.trim() || preferredInstitutionName;
 
   const { state: controlState, commitState } = useAcadIQControlState();
   const previewUser = controlState.activePreviewUserId
@@ -183,7 +175,7 @@ export function DashboardShell({
     <div className="min-h-screen flex bg-[#F8FAFC] bg-[radial-gradient(ellipse_at_top_right,_rgba(21,76,179,0.05),_transparent_55%),radial-gradient(ellipse_at_bottom_left,_rgba(255,186,9,0.04),_transparent_50%)] text-[#0F172A]">
       <SidebarNav
         activeModuleId={activeModuleId}
-        institutionName={effectiveInstitutionName}
+        institutionName={preferredInstitutionName}
         briefLabel={briefLabel}
         showAdminLink={activeRole === "admin"}
         mobileOpen={mobileOpen}
@@ -255,7 +247,7 @@ export function DashboardShell({
                     aria-hidden="true"
                     className="h-1.5 w-1.5 rounded-full bg-[#FFBA09]"
                   />
-                  {effectiveDataLayerStatus}
+                  {dataLayerStatus}
                 </span>
 
                 {activeRoleLabel && (
@@ -334,9 +326,9 @@ export function DashboardShell({
               <div className="space-y-0.5">
                 <p
                   className="max-w-[280px] truncate text-xs font-semibold text-[#0F172A]"
-                  title={effectiveInstitutionName}
+                  title={preferredInstitutionName}
                 >
-                  {effectiveInstitutionName}
+                  {preferredInstitutionName}
                 </p>
                 <p className="text-xs text-[#64748B]">
                   Institutional Intelligence Platform — {briefLabel}

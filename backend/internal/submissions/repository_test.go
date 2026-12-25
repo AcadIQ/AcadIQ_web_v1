@@ -2,7 +2,6 @@ package submissions
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -366,274 +365,52 @@ func TestPGRepository_List(t *testing.T) {
 	})
 }
 
-func TestPGRepository_Create(t *testing.T) {
-	now := time.Date(2026, 12, 14, 11, 0, 0, 0, time.UTC)
-	uname := "owner.user"
-	expected := SubmissionRecord{
-		ID:                  testSubID,
-		SubmittedBy:         testOwnerID,
-		SubmittedByName:     "Dr. Owner",
-		SubmittedByUsername: &uname,
-		FrameworkCode:       "NAAC",
-		ElementCode:         "2.2.2",
-		MetricLabel:         "Student Teacher Ratio",
-		MetricValue:         "14.5",
-		Unit:                "ratio",
-		ReportingPeriod:     "2025-26",
-		EvidenceNote:        "HRMS verified",
-		Status:              "draft",
-		CreatedAt:           now,
-		UpdatedAt:           &now,
-	}
-
-	tx := &fakeTx{
-		queryRowFn: func(sql string, args ...any) pgx.Row {
-			if strings.Contains(sql, "current_user_role") {
-				return &fakeRow{values: []any{"admin"}}
-			}
-			return &fakeRow{values: submissionToRowValues(expected)}
+func TestPGRepository_ChangesRunOneFunctionAndReturnTheEntry(t *testing.T) {
+	seen := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	record := SubmissionRecord{ID: testSubID, SubmittedBy: testOwnerID, SubmittedByName: "Dr. Owner", FrameworkCode: "NAAC", Status: "draft", CreatedAt: seen}
+	refusal := &pgconn.PgError{Code: "P0403", Detail: "ownership_expired", Message: "Save refused."}
+	calls := map[string]struct {
+		function string
+		args     []any
+		run      func(*PGRepository) (SubmissionRecord, error)
+	}{
+		"create": {
+			"app.submit_entry(", []any{"NAAC", "2.2.2", "Ratio", "ratio", "2025-26", "14.5", "HRMS", "submitted"},
+			func(r *PGRepository) (SubmissionRecord, error) {
+				return r.Create(context.Background(), testOwnerID, ValidatedSubmission{
+					FrameworkCode: "NAAC", ElementCode: "2.2.2", MetricLabel: "Ratio", MetricValue: "14.5", Unit: "ratio",
+					ReportingPeriod: "2025-26", EvidenceNote: "HRMS",
+				})
+			},
+		},
+		"update status": {
+			"app.set_entry_status(", []any{testSubID, "verified", "ok", &seen},
+			func(r *PGRepository) (SubmissionRecord, error) {
+				return r.UpdateStatus(context.Background(), testOwnerID, UpdateStatusInput{ID: testSubID, Status: "verified", ReviewNote: "ok", SeenAt: &seen})
+			},
 		},
 	}
-	runner := &fakeTxRunner{tx: tx}
-	repo := NewPGRepository(runner)
-
-	got, err := repo.Create(context.Background(), testOwnerID, ValidatedSubmission{
-		FrameworkCode:   "NAAC",
-		ElementCode:     "2.2.2",
-		MetricLabel:     "Student Teacher Ratio",
-		MetricValue:     "14.5",
-		Unit:            "ratio",
-		ReportingPeriod: "2025-26",
-		EvidenceNote:    "HRMS verified",
-		Status:          "draft",
-	})
-	if err != nil {
-		t.Fatalf("Create failed: %v", err)
-	}
-	if got.ID != testSubID || got.SubmittedByName != "Dr. Owner" || got.Status != "draft" {
-		t.Fatalf("unexpected created record: %+v", got)
-	}
-	if len(tx.queries) != 2 || !strings.Contains(tx.queries[1].sql, "INSERT INTO public.submissions") {
-		t.Fatalf("expected role lookup then INSERT into public.submissions, got %+v", tx.queries)
-	}
-	if tx.queries[1].args[8] != "draft" {
-		t.Fatalf("expected status 'draft' param, got %v", tx.queries[1].args[8])
-	}
-	if len(tx.execCalls) != 2 || !strings.Contains(tx.execCalls[0].sql, "INSERT INTO public.ownership_items") {
-		t.Fatalf("expected the admin's element to be added to ownership_items, got %+v", tx.execCalls)
-	}
-	if want := []any{"NAAC", "2.2.2", "Student Teacher Ratio", "ratio"}; !slices.Equal(tx.execCalls[0].args, want) {
-		t.Fatalf("ownership_items args=%v, want %v", tx.execCalls[0].args, want)
-	}
-	audit := tx.execCalls[1]
-	if !strings.Contains(audit.sql, "INSERT INTO public.audit_log") || !strings.Contains(audit.sql, "submission.created") {
-		t.Fatalf("expected audit_log submission.created insert, got %+v", audit)
-	}
-	if audit.args[0] != testSubID {
-		t.Fatalf("audit target_id=%v, want %s", audit.args[0], testSubID)
-	}
-	var detail map[string]string
-	if err := json.Unmarshal([]byte(audit.args[1].(string)), &detail); err != nil {
-		t.Fatalf("unmarshal audit detail failed: %v", err)
-	}
-	if detail["framework_code"] != "NAAC" || detail["element_code"] != "2.2.2" || detail["status"] != "draft" {
-		t.Fatalf("unexpected audit detail: %+v", detail)
-	}
-}
-
-func TestPGRepository_CreateByOwner(t *testing.T) {
-	refusal := &pgconn.PgError{Code: "P0403", Detail: "ownership_expired", Message: "Save refused."}
-	for name, refused := range map[string]error{"may edit": nil, "may not edit": refusal} {
-		t.Run(name, func(t *testing.T) {
-			inserted := false
-			tx := &fakeTx{
-				queryRowFn: func(sql string, _ ...any) pgx.Row {
-					if strings.Contains(sql, "current_user_role") {
-						return &fakeRow{values: []any{"owner"}}
+	for name, call := range calls {
+		for _, refused := range []error{nil, refusal} {
+			t.Run(fmt.Sprintf("%s, refused %v", name, refused != nil), func(t *testing.T) {
+				tx := &fakeTx{queryRowFn: func(sql string, _ ...any) pgx.Row {
+					if strings.Contains(sql, call.function) {
+						return &fakeRow{values: []any{testSubID}, err: refused}
 					}
-					inserted = true
-					return &fakeRow{values: submissionToRowValues(SubmissionRecord{ID: testSubID})}
-				},
-				execFn: func(sql string, _ ...any) (pgconn.CommandTag, error) {
-					if strings.Contains(sql, "assert_can_edit_item") {
-						return pgconn.CommandTag{}, refused
-					}
-					return pgconn.CommandTag{}, nil
-				},
-			}
-			_, err := NewPGRepository(&fakeTxRunner{tx: tx}).Create(context.Background(), testOwnerID, ValidatedSubmission{
-				FrameworkCode: "NAAC", ElementCode: "2.2.2",
-			})
-			if !errors.Is(err, refused) || inserted != (refused == nil) {
-				t.Fatalf("err=%v inserted=%v, want err %v", err, inserted, refused)
-			}
-			if check := tx.execCalls[0]; !strings.Contains(check.sql, "assert_can_edit_item") || !slices.Equal(check.args, []any{"NAAC", "2.2.2"}) {
-				t.Fatalf("the right must be checked first, got %+v", check)
-			}
-			for _, call := range tx.execCalls {
-				if strings.Contains(call.sql, "ownership_items") {
-					t.Fatal("an owner must not extend the catalogue")
+					return &fakeRow{values: submissionToRowValues(record)}
+				}}
+				runner := &fakeTxRunner{tx: tx}
+				got, err := call.run(NewPGRepository(runner))
+				if !errors.Is(err, refused) || runner.gotUserID != testOwnerID || !slices.Equal(tx.queries[0].args, call.args) {
+					t.Fatalf("err=%v user=%q args=%v", err, runner.gotUserID, tx.queries[0].args)
 				}
-			}
-		})
+				if refused == nil && (got.ID != testSubID || got.SubmittedByName != "Dr. Owner" || len(tx.queries) != 2 || !slices.Equal(tx.queries[1].args, []any{testSubID})) {
+					t.Fatalf("got %+v after %+v", got, tx.queries)
+				}
+				if refused != nil && len(tx.queries) != 1 {
+					t.Fatal("a refused change must stop there")
+				}
+			})
+		}
 	}
-}
-
-func TestPGRepository_UpdateStatus(t *testing.T) {
-	t.Run("missing row returns ErrSubmissionNotFound", func(t *testing.T) {
-		tx := &fakeTx{
-			queryRowFn: func(sql string, args ...any) pgx.Row {
-				return &fakeRow{err: pgx.ErrNoRows}
-			},
-		}
-		repo := NewPGRepository(&fakeTxRunner{tx: tx})
-		_, err := repo.UpdateStatus(context.Background(), testReviewerID, UpdateStatusInput{
-			ID:        testSubID,
-			ActorID:   testReviewerID,
-			ActorRole: "reviewer",
-			Status:    "verified",
-		})
-		if !errors.Is(err, ErrSubmissionNotFound) {
-			t.Fatalf("expected ErrSubmissionNotFound, got %v", err)
-		}
-		if len(tx.queries) != 1 || !strings.Contains(tx.queries[0].sql, "FOR UPDATE") {
-			t.Fatalf("expected FOR UPDATE lock query, got %+v", tx.queries)
-		}
-	})
-
-	t.Run("reviewer self-verification returns ErrSelfVerificationForbidden before update", func(t *testing.T) {
-		tx := &fakeTx{
-			queryRowFn: func(sql string, args ...any) pgx.Row {
-				return &fakeRow{values: []any{"submitted", true, "reviewer", true}}
-			},
-		}
-		repo := NewPGRepository(&fakeTxRunner{tx: tx})
-		_, err := repo.UpdateStatus(context.Background(), testReviewerID, UpdateStatusInput{
-			ID:        testSubID,
-			ActorID:   testReviewerID,
-			ActorRole: "reviewer",
-			Status:    "verified",
-		})
-		if !errors.Is(err, ErrSelfVerificationForbidden) {
-			t.Fatalf("expected ErrSelfVerificationForbidden, got %v", err)
-		}
-		if len(tx.queries) != 1 || len(tx.execCalls) != 0 {
-			t.Fatalf("expected no update/audit after 4-eyes rejection; queries=%d execs=%d", len(tx.queries), len(tx.execCalls))
-		}
-	})
-
-	t.Run("admin self-verification succeeds and writes audit_log", func(t *testing.T) {
-		now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-		adminID := testAdminID
-		adminName := "Apex Admin"
-		updatedRec := SubmissionRecord{
-			ID:              testSubID,
-			SubmittedBy:     testAdminID,
-			SubmittedByName: "Apex Admin",
-			VerifiedBy:      &adminID,
-			VerifiedByName:  &adminName,
-			FrameworkCode:   "NAAC",
-			ElementCode:     "2.2.2",
-			MetricLabel:     "Student Teacher Ratio",
-			MetricValue:     "14.5",
-			ReportingPeriod: "2025-26",
-			ReviewNote:      "Admin verified",
-			Status:          "verified",
-			VerifiedAt:      &now,
-			CreatedAt:       now.Add(-time.Hour),
-			UpdatedAt:       &now,
-		}
-
-		call := 0
-		tx := &fakeTx{
-			queryRowFn: func(sql string, args ...any) pgx.Row {
-				call++
-				if call == 1 {
-					return &fakeRow{values: []any{"submitted", true, "admin", true}}
-				}
-				return &fakeRow{values: submissionToRowValues(updatedRec)}
-			},
-		}
-		repo := NewPGRepository(&fakeTxRunner{tx: tx})
-		got, err := repo.UpdateStatus(context.Background(), testAdminID, UpdateStatusInput{
-			ID:         testSubID,
-			ActorID:    testAdminID,
-			ActorRole:  "admin",
-			Status:     "verified",
-			ReviewNote: "Admin verified",
-		})
-		if err != nil {
-			t.Fatalf("admin UpdateStatus failed: %v", err)
-		}
-		if got.Status != "verified" || got.VerifiedBy == nil || *got.VerifiedBy != testAdminID {
-			t.Fatalf("unexpected updated record: %+v", got)
-		}
-		if len(tx.queries) != 2 || !strings.Contains(tx.queries[0].sql, "FOR UPDATE") || !strings.Contains(tx.queries[1].sql, "UPDATE public.submissions") {
-			t.Fatalf("expected FOR UPDATE then UPDATE query, got %+v", tx.queries)
-		}
-		if len(tx.execCalls) != 1 || !strings.Contains(tx.execCalls[0].sql, "submission.status_changed") {
-			t.Fatalf("expected audit_log submission.status_changed insert, got %+v", tx.execCalls)
-		}
-		var detail map[string]string
-		if err := json.Unmarshal([]byte(tx.execCalls[0].args[1].(string)), &detail); err != nil {
-			t.Fatalf("unmarshal audit detail failed: %v", err)
-		}
-		if detail["old_status"] != "submitted" || detail["new_status"] != "verified" || detail["review_note"] != "Admin verified" {
-			t.Fatalf("unexpected audit detail: %+v", detail)
-		}
-	})
-
-	t.Run("an entry that changed after it was opened is not verified", func(t *testing.T) {
-		tx := &fakeTx{queryRowFn: func(string, ...any) pgx.Row {
-			return &fakeRow{values: []any{"submitted", false, "admin", false}}
-		}}
-		seen := time.Now()
-		_, err := NewPGRepository(&fakeTxRunner{tx: tx}).UpdateStatus(context.Background(), testAdminID, UpdateStatusInput{
-			ID: testSubID, ActorID: testAdminID, Status: "verified", SeenAt: &seen,
-		})
-		if !errors.Is(err, ErrValueChanged) || len(tx.queries) != 1 || len(tx.execCalls) != 0 {
-			t.Fatalf("err=%v queries=%d execs=%d", err, len(tx.queries), len(tx.execCalls))
-		}
-	})
-
-	t.Run("role comes from the database, not from the token", func(t *testing.T) {
-		for role, want := range map[string]error{
-			"reviewer": ErrSelfVerificationForbidden,
-			"owner":    ErrActorNotPermitted,
-			"":         ErrActorNotPermitted,
-		} {
-			tx := &fakeTx{queryRowFn: func(string, ...any) pgx.Row {
-				return &fakeRow{values: []any{"submitted", true, role, true}}
-			}}
-			_, err := NewPGRepository(&fakeTxRunner{tx: tx}).UpdateStatus(context.Background(), testReviewerID, UpdateStatusInput{
-				ID: testSubID, ActorID: testReviewerID, ActorRole: "admin", Status: "verified",
-			})
-			if !errors.Is(err, want) || len(tx.queries) != 1 {
-				t.Fatalf("role=%q err=%v queries=%d, want %v before any update", role, err, len(tx.queries), want)
-			}
-		}
-	})
-
-	t.Run("SQLSTATE P0403 from trigger maps to ErrSelfVerificationForbidden", func(t *testing.T) {
-		call := 0
-		tx := &fakeTx{
-			queryRowFn: func(sql string, args ...any) pgx.Row {
-				call++
-				if call == 1 {
-					return &fakeRow{values: []any{"submitted", false, "reviewer", true}}
-				}
-				return &fakeRow{err: &pgconn.PgError{Code: "P0403", Message: "cannot self-verify own submission"}}
-			},
-		}
-		repo := NewPGRepository(&fakeTxRunner{tx: tx})
-		_, err := repo.UpdateStatus(context.Background(), testReviewerID, UpdateStatusInput{
-			ID:        testSubID,
-			ActorID:   testReviewerID,
-			ActorRole: "reviewer",
-			Status:    "verified",
-		})
-		if !errors.Is(err, ErrSelfVerificationForbidden) {
-			t.Fatalf("expected ErrSelfVerificationForbidden on P0403, got %v", err)
-		}
-	})
 }

@@ -517,7 +517,9 @@ export function InstitutionalOverviewView({
         </div>
       )}
 
-      <KeyObservationsCard observations={overview.keyObservations} />
+      {overview.keyObservations.length > 0 && (
+        <KeyObservationsCard observations={overview.keyObservations} />
+      )}
 
       <div ref={submissionSectionRef}>
         <DataSubmissionPanel

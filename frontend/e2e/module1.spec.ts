@@ -37,9 +37,6 @@ async function expectAccessible(page: Page) {
   expect(axe.violations).toEqual([]);
 }
 
-const openUsersTab = (page: Page) =>
-  page.getByRole("tab", { name: /Access & Users/ }).click();
-
 /** Next.js adds its own empty role="alert" element, so match on text. */
 const alertWith = (page: Page, text: string | RegExp) =>
   page.getByRole("alert").filter({ hasText: text });
@@ -97,7 +94,6 @@ test.describe("Module 1: identity, roles and ownership", () => {
       await expect(
         page.getByRole("heading", { name: heading }).first(),
       ).toBeVisible();
-      if (url === "/dashboard/admin") await openUsersTab(page);
       // The hand-over page has no table until a preview is requested.
       const content = url.endsWith("/handover")
         ? page.getByLabel("Leaving user")
@@ -112,7 +108,6 @@ test.describe("Module 1: identity, roles and ownership", () => {
   test("admin can invite only admins and owners", async ({ page }) => {
     await signInAs(page, "admin-a@christ.edu");
     await page.waitForURL("**/dashboard/admin**");
-    await openUsersTab(page);
     await page.getByRole("button", { name: "Invite user" }).click();
     const role = page.getByRole("dialog").getByRole("combobox");
     await expect(role).toHaveValue("owner");
@@ -166,7 +161,6 @@ test.describe("Module 1: identity, roles and ownership", () => {
   }) => {
     await signInAs(page, "admin-a@christ.edu");
     await page.waitForURL("**/dashboard/admin**");
-    await openUsersTab(page);
     await page.getByRole("button", { name: "Invite user" }).click();
     const invite = page.getByRole("dialog");
     await invite.getByLabel(/Full name/i).fill("New Owner");

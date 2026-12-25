@@ -345,7 +345,7 @@ func TestRequirePasswordChangedMiddleware(t *testing.T) {
 			{http.MethodGet, "/api/v1/submissions"},
 			{http.MethodPost, "/api/v1/submissions"},
 			{http.MethodGet, "/api/v1/admin/users"},
-			{http.MethodGet, "/api/v1/admin/control-state"},
+			{http.MethodGet, "/api/v1/admin/ownership"},
 		}
 		for _, route := range blocked {
 			assertErrCode(t, run(repo, route[0], route[1], true), http.StatusForbidden, "password_change_required")

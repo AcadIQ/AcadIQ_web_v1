@@ -1,4 +1,4 @@
-// Package ownershiptest gives integration tests a real PostgreSQL with the Module 1 migrations.
+// Package ownershiptest gives integration tests a real PostgreSQL with db/module1.sql applied.
 package ownershiptest
 
 import (
@@ -15,6 +15,9 @@ import (
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
 )
+
+// Cycle is the reporting cycle the tests work in.
+const Cycle = "AY 2025-26"
 
 // Env holds a privileged connection for fixtures and the application's own runner as ssdf_app.
 type Env struct {
@@ -80,15 +83,15 @@ func (e *Env) Text(query string, args ...any) string {
 	return out
 }
 
-// AddUser creates an active account that has finished onboarding.
+// AddUser creates an active account (role admin or owner) that has finished onboarding.
 func (e *Env) AddUser(name, role string) string {
 	e.t.Helper()
 	email := strings.ToLower(name) + "-" + Unique() + "@example.test"
 	id := e.Text(`INSERT INTO auth.users (id, email) VALUES (gen_random_uuid(), $1) RETURNING id::text`, email)
 	e.Exec(`
-		INSERT INTO public.users (id, full_name, email, role, active, must_change_password, invite_status)
-		VALUES ($1::text::uuid, $2, $3, $4::text::public.app_role, true, false, 'accepted')
-	`, id, name, email, role)
+		INSERT INTO public.users (id, full_name, email, is_admin, active, must_change_password, invite_status)
+		VALUES ($1::text::uuid, $2, $3, $4, true, false, 'accepted')
+	`, id, name, email, role == "admin")
 	return id
 }
 
@@ -97,7 +100,7 @@ func (e *Env) AddItem(title string) (id, code string) {
 	e.t.Helper()
 	code = "T-" + Unique()
 	id = e.Text(`
-		INSERT INTO public.ownership_items (framework_code, element_code, title, unit)
+		INSERT INTO public.data_items (framework, code, title, unit)
 		VALUES ('NAAC', $1, $2, '%') RETURNING id::text
 	`, code, title)
 	return id, code
@@ -107,9 +110,21 @@ func (e *Env) AddItem(title string) (id, code string) {
 func (e *Env) AddAssignment(itemID, userID, kind string, startsIn int, endsIn *int) {
 	e.t.Helper()
 	e.Exec(`
-		INSERT INTO public.item_owners (item_id, user_id, kind, starts_on, ends_on)
-		VALUES ($1::text::uuid, $2::text::uuid, $3::text::public.ownership_kind, app.today() + $4::int, app.today() + $5::int)
+		UPDATE public.data_items
+		SET owners = owners || jsonb_build_array(
+			app.new_assignment($2::text::uuid, $3::text, app.today() + $4::int, app.today() + $5::int))
+		WHERE id = $1::text::uuid
 	`, itemID, userID, kind, startsIn, endsIn)
+}
+
+// RevokeAssignments revokes every assignment of an item, now.
+func (e *Env) RevokeAssignments(itemID string) {
+	e.t.Helper()
+	e.Exec(`
+		UPDATE public.data_items
+		SET owners = (SELECT jsonb_agg(o || jsonb_build_object('revoked_at', now())) FROM jsonb_array_elements(owners) o)
+		WHERE id = $1::text::uuid
+	`, itemID)
 }
 
 // Day returns the institution's date offset by days, as YYYY-MM-DD.

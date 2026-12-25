@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/auth"
 )
@@ -18,6 +19,8 @@ const (
 	defaultEnv                = "production"
 	defaultAllowedOrigin      = "http://localhost:3000"
 	defaultInstitutionName    = "AcadIQ University"
+	defaultReportingCycle     = "AY 2025-26"
+	maxReportingCycleLength   = 40
 	defaultAppLoginURL        = "http://localhost:3000/login"
 	defaultDBQueryTimeout     = 5 * time.Second
 	maxDBQueryTimeout         = 60 * time.Second
@@ -37,6 +40,7 @@ type Config struct {
 	Env                    string
 	AllowedOrigins         []string
 	InstitutionName        string
+	ReportingCycle         string
 	DatabaseURL            string
 	SupabaseURL            string
 	SupabaseAnonKey        string
@@ -250,11 +254,21 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		cleanedInstitutionName = defaultInstitutionName
 	}
 
+	rawCycle, _ := lookup("REPORTING_CYCLE")
+	reportingCycle := strings.TrimSpace(rawCycle)
+	if reportingCycle == "" {
+		reportingCycle = defaultReportingCycle
+	}
+	if utf8.RuneCountInString(reportingCycle) > maxReportingCycleLength {
+		return Config{}, fmt.Errorf("invalid REPORTING_CYCLE: must be at most %d characters", maxReportingCycleLength)
+	}
+
 	return Config{
 		Port:                   port,
 		Env:                    env,
 		AllowedOrigins:         allowedOrigins,
 		InstitutionName:        cleanedInstitutionName,
+		ReportingCycle:         reportingCycle,
 		DatabaseURL:            strings.TrimSpace(dbURL),
 		SupabaseURL:            strings.TrimRight(strings.TrimSpace(supabaseURL), "/"),
 		SupabaseAnonKey:        strings.TrimSpace(anonKey),

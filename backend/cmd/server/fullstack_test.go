@@ -29,7 +29,7 @@ import (
 )
 
 // The full-stack test drives the real router, handlers and repositories against a real
-// PostgreSQL holding the real migrations. Only Supabase Auth and email are faked.
+// PostgreSQL with the real db/module1.sql. Only Supabase Auth and email are faked.
 // It runs when TEST_PG_ADMIN_URL names a local superuser connection, for example
 // postgres://postgres@localhost:5432/postgres, and uses its own throwaway database.
 
@@ -309,8 +309,7 @@ func newFullStack(t *testing.T) *fullStack {
 	}
 	t.Cleanup(func() { _ = conn.Close(ctx) })
 	for _, file := range []string{
-		"tests/01_stub_auth.sql", "0001_module1_supabase.sql", "0002_module1_overview.sql",
-		"0003_module1_access.sql", "0004_module1_ownership.sql",
+		"tests/01_stub_auth.sql", "module1.sql",
 	} {
 		b, err := os.ReadFile(filepath.Join("..", "..", "..", "db", file))
 		if err != nil {
@@ -421,16 +420,16 @@ func TestFullStackModule1(t *testing.T) {
 			{"GET", "/admin/users"}, {"POST", "/admin/users"}, {"GET", "/admin/users/" + benID}, {"PATCH", "/admin/users/" + annID},
 			{"PATCH", "/admin/users/bulk"}, {"POST", "/admin/users/" + benID + "/resend-invite"}, {"GET", "/admin/ownership"},
 			{"POST", "/admin/ownership/assign"}, {"POST", "/admin/ownership/" + x + "/end"}, {"POST", "/admin/handover/preview"},
-			{"POST", "/admin/handover/execute"}, {"PUT", "/admin/control-state"}, {"POST", "/admin/observations"},
+			{"POST", "/admin/handover/execute"},
 			{"POST", "/workspace/items/" + x + "/verify"},
 		} {
-			before := f.count(`SELECT count(*) FROM public.audit_log WHERE action = 'access.denied' AND actor_id = $1`, annID)
+			before := f.count(`SELECT count(*) FROM public.activity_log WHERE action = 'access.denied' AND actor_id = $1`, annID)
 			r := f.want(f.call(ann, c[0], c[1], map[string]string{}), 403, "forbidden")
 			ref := r.header.Get("X-Request-Id")
 			if ref == "" {
 				f.t.Errorf("%v: no reference code", c)
 			}
-			if n := f.count(`SELECT count(*) FROM public.audit_log WHERE action = 'access.denied' AND actor_id = $1`, annID); n != before+1 {
+			if n := f.count(`SELECT count(*) FROM public.activity_log WHERE action = 'access.denied' AND actor_id = $1`, annID); n != before+1 {
 				f.t.Errorf("%v: %d refusals recorded, want 1", c, n-before)
 			}
 		}
@@ -449,7 +448,7 @@ func TestFullStackModule1(t *testing.T) {
 		catID, cat := f.invite(admin, "cat@example.edu", "admin")
 		f.want(f.call(cat, "PATCH", "/admin/users/"+adminID, map[string]bool{"active": false}), 200, "")
 		f.want(f.call(admin, "GET", "/admin/users", nil), 403, "account_inactive")
-		if n := f.count(`SELECT count(*) FROM public.audit_log WHERE action = 'access.denied' AND actor_id = $1`, adminID); n != 1 {
+		if n := f.count(`SELECT count(*) FROM public.activity_log WHERE action = 'access.denied' AND actor_id = $1`, adminID); n != 1 {
 			f.t.Errorf("a disabled account's refusal was recorded %d times, want 1", n)
 		}
 		if r := f.call("", "POST", "/auth/login", map[string]string{"identifier": adminEmail, "password": fsPassword(adminEmail)}); r.code != 401 && r.code != 403 {
@@ -556,8 +555,13 @@ func TestFullStackModule1(t *testing.T) {
 		if item := r.body["item"].(map[string]any); item["verified"] != false {
 			f.t.Errorf("still verified: %s", r.raw)
 		}
-		if n := f.count(`SELECT count(*) FROM public.submissions WHERE metric_value = '43' AND status = 'verified'`); n != 1 {
+		if n := f.count(`SELECT count(*) FROM app.v_entries WHERE value = '43' AND status = 'verified'`); n != 1 {
 			f.t.Errorf("verified history rows: %d", n)
+		}
+		r = f.want(f.call(ann, "GET", "/institutional/overview", nil), 200, "")
+		confidence := r.body["data_confidence_mix"].([]any)[0].(map[string]any)
+		if confidence["element_count"] != 1.0 || r.body["reporting_cycle"] != "AY 2025-26" || len(r.body["framework_readiness"].([]any)) != 6 {
+			f.t.Errorf("overview: %s", r.raw)
 		}
 	})
 
@@ -730,7 +734,7 @@ func TestFullStackModule1(t *testing.T) {
 			if strings.Contains(f.logs.String(), m.TempPassword) {
 				f.t.Error("a one-time password is in the logs")
 			}
-			if n := f.count(`SELECT count(*) FROM public.audit_log a WHERE strpos(a::text, $1) > 0`, m.TempPassword); n != 0 {
+			if n := f.count(`SELECT count(*) FROM public.activity_log a WHERE strpos(a::text, $1) > 0`, m.TempPassword); n != 0 {
 				f.t.Error("a one-time password is in the audit log")
 			}
 		}

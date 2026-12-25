@@ -2,7 +2,6 @@ package submissions
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/ownership"
@@ -35,7 +34,7 @@ func TestIntegrationCreateRespectsOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	added := env.Text(`SELECT string_agg(title || '/' || unit, ',') FROM public.ownership_items WHERE framework_code = 'NAAC' AND element_code = $1`, unknown)
+	added := env.Text(`SELECT string_agg(title || '/' || unit, ',') FROM public.data_items WHERE framework = 'NAAC' AND code = $1`, unknown)
 	if added != "New metric/%" {
 		t.Fatalf("catalogue entry %q", added)
 	}
@@ -56,12 +55,12 @@ func TestIntegrationCreateRespectsOwnership(t *testing.T) {
 	}
 
 	// Both paths to a value must give the same answer for assignments that never began.
-	repoOwnership := ownership.NewPGRepository(env.Runner)
+	repoOwnership := ownership.NewPGRepository(env.Runner, ownershiptest.Cycle)
 	for name, revoke := range map[string]bool{"upcoming": false, "revoked before it began": true} {
 		item, code := env.AddItem(name)
 		env.AddAssignment(item, ann, "owner", 4, nil)
 		if revoke {
-			env.Exec(`UPDATE public.item_owners SET revoked_at = now() WHERE item_id = $1::text::uuid`, item)
+			env.RevokeAssignments(item)
 		}
 		_, saveErr := repoOwnership.SaveValue(ctx, ann, item, "1", "")
 		saved, ok := ownership.AsError(saveErr)
@@ -83,18 +82,32 @@ func TestIntegrationUpdateStatusUsesLiveRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify := func() (SubmissionRecord, error) {
-		return repo.UpdateStatus(ctx, actor, UpdateStatusInput{ID: created.ID, ActorID: actor, ActorRole: "admin", Status: "verified"})
+		return repo.UpdateStatus(ctx, actor, UpdateStatusInput{ID: created.ID, ActorID: actor, ActorRole: "admin", Status: "verified", SeenAt: created.UpdatedAt})
 	}
 	env.AddUser("Other", "admin") // so that the last-admin guard does not object to the demotion
-	for role, want := range map[string]error{"reviewer": ErrSelfVerificationForbidden, "owner": ErrActorNotPermitted} {
-		env.Exec(`UPDATE public.users SET role = $2::text::public.app_role WHERE id = $1::text::uuid`, actor, role)
-		if _, err := verify(); !errors.Is(err, want) {
-			t.Fatalf("role=%s err=%v, want %v", role, err, want)
-		}
+	env.Exec(`UPDATE public.users SET is_admin = false WHERE id = $1::text::uuid`, actor)
+	if _, err := verify(); err == nil {
+		t.Fatal("a demoted admin verified a value")
+	} else if apiErr, ok := ownership.AsError(err); !ok || apiErr.Code != "forbidden" {
+		t.Fatalf("err=%v, want forbidden", err)
 	}
-	env.Exec(`UPDATE public.users SET role = 'admin' WHERE id = $1::text::uuid`, actor)
+	env.Exec(`UPDATE public.users SET is_admin = true WHERE id = $1::text::uuid`, actor)
 	updated, err := verify()
 	if err != nil || updated.VerifiedBy == nil || *updated.VerifiedBy != actor || updated.Status != "verified" {
 		t.Fatalf("updated=%+v err=%v", updated, err)
+	}
+	if _, err := verify(); err == nil {
+		t.Fatal("a value that changed since it was opened was verified")
+	} else if apiErr, ok := ownership.AsError(err); !ok || apiErr.Code != "value_changed" {
+		t.Fatalf("err=%v, want value_changed", err)
+	}
+	if _, err := repo.UpdateStatus(ctx, actor, UpdateStatusInput{ID: "99999999-9999-4999-8999-999999999999", Status: "rejected"}); err == nil {
+		t.Fatal("an unknown entry was changed")
+	} else if apiErr, ok := ownership.AsError(err); !ok || apiErr.Code != "not_found" {
+		t.Fatalf("err=%v, want not_found", err)
+	}
+	found, err := repo.List(ctx, actor, ListFilter{Framework: "NAAC", Status: "verified", Query: created.ElementCode})
+	if err != nil || found.Total != 1 || found.Items[0].ID != created.ID || found.Items[0].SubmittedByName != "Demoted" {
+		t.Fatalf("found=%+v err=%v", found, err)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
 )
@@ -24,10 +22,6 @@ var (
 	ErrSubmissionNotFound = errors.New("submission not found")
 	// ErrInvalidCursor indicates a malformed pagination cursor.
 	ErrInvalidCursor = errors.New("invalid pagination cursor")
-	// ErrActorNotPermitted indicates the actor's stored role does not allow the operation.
-	ErrActorNotPermitted = errors.New("actor role does not permit this operation")
-	// ErrValueChanged means the entry was edited after the reviewer opened it.
-	ErrValueChanged = errors.New("submission changed after it was opened")
 )
 
 // Repository persists and retrieves institutional metric submissions.
@@ -220,6 +214,32 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+// selectEntries reads the columns expected by scanSubmissionRecord.
+const selectEntries = `
+	SELECT
+		s.id::text,
+		s.submitted_by::text,
+		COALESCE(sub_u.full_name, ''),
+		sub_u.username,
+		s.verified_by::text,
+		ver_u.full_name,
+		s.framework,
+		s.code,
+		s.title,
+		s.value,
+		s.unit,
+		s.period,
+		s.evidence,
+		s.review_note,
+		s.status,
+		s.verified_at,
+		s.created_at,
+		s.updated_at
+	FROM app.v_entries s
+	LEFT JOIN public.users sub_u ON sub_u.id = s.submitted_by
+	LEFT JOIN public.users ver_u ON ver_u.id = s.verified_by
+`
+
 func scanSubmissionRecord(s rowScanner, rec *SubmissionRecord) error {
 	return s.Scan(
 		&rec.ID,
@@ -269,18 +289,18 @@ func (r *PGRepository) List(ctx context.Context, userID string, filter ListFilte
 
 	if fw := strings.ToUpper(strings.TrimSpace(filter.Framework)); fw != "" {
 		filterArgs = append(filterArgs, fw)
-		filterConds = append(filterConds, fmt.Sprintf("s.framework_code = $%d", len(filterArgs)))
+		filterConds = append(filterConds, fmt.Sprintf("s.framework = $%d", len(filterArgs)))
 	}
 	if st := strings.ToLower(strings.TrimSpace(filter.Status)); st != "" {
 		filterArgs = append(filterArgs, st)
-		filterConds = append(filterConds, fmt.Sprintf("s.status = $%d::public.submission_status", len(filterArgs)))
+		filterConds = append(filterConds, fmt.Sprintf("s.status = $%d", len(filterArgs)))
 	}
 	if q := strings.TrimSpace(filter.Query); q != "" {
 		pattern := "%" + escapeILIKEPattern(q) + "%"
 		filterArgs = append(filterArgs, pattern)
 		argPos := len(filterArgs)
 		filterConds = append(filterConds, fmt.Sprintf(
-			`(s.element_code ILIKE $%d ESCAPE '\' OR s.metric_label ILIKE $%d ESCAPE '\' OR s.evidence_note ILIKE $%d ESCAPE '\')`,
+			`(s.code ILIKE $%d ESCAPE '\' OR s.title ILIKE $%d ESCAPE '\' OR s.evidence ILIKE $%d ESCAPE '\')`,
 			argPos, argPos, argPos,
 		))
 	}
@@ -310,30 +330,8 @@ func (r *PGRepository) List(ctx context.Context, userID string, filter ListFilte
 	pageArgs = append(pageArgs, limit+1)
 	limitPos := len(pageArgs)
 
-	countQuery := "SELECT COUNT(*)::int FROM public.submissions s " + baseWhere
-	listQuery := fmt.Sprintf(`
-		SELECT
-			s.id::text,
-			s.submitted_by::text,
-			COALESCE(sub_u.full_name, ''),
-			sub_u.username,
-			s.verified_by::text,
-			ver_u.full_name,
-			s.framework_code,
-			s.element_code,
-			s.metric_label,
-			s.metric_value,
-			s.unit,
-			s.reporting_period,
-			s.evidence_note,
-			s.review_note,
-			s.status::text,
-			s.verified_at,
-			s.created_at,
-			s.updated_at
-		FROM public.submissions s
-		LEFT JOIN public.users sub_u ON sub_u.id = s.submitted_by
-		LEFT JOIN public.users ver_u ON ver_u.id = s.verified_by
+	countQuery := "SELECT COUNT(*)::int FROM app.v_entries s " + baseWhere
+	listQuery := fmt.Sprintf(selectEntries+`
 		%s
 		ORDER BY s.created_at DESC, s.id DESC
 		LIMIT $%d
@@ -380,249 +378,50 @@ func (r *PGRepository) List(ctx context.Context, userID string, filter ListFilte
 	}, nil
 }
 
-// Create inserts a submission into public.submissions and logs submission.created in public.audit_log.
-// An owner needs a current assignment on the element; an element new to the catalogue is added to
-// public.ownership_items when an admin submits it. ownership.AsError explains a refusal.
+// Create adds an entry to the item with this framework and code. Only an admin or the item's current
+// owner or deputy may do that; an admin may also name an item that does not exist yet. The label and
+// unit of an existing item are kept. ownership.AsError explains a refusal.
 func (r *PGRepository) Create(ctx context.Context, userID string, input ValidatedSubmission) (SubmissionRecord, error) {
-	if r == nil || r.runner == nil {
-		return SubmissionRecord{}, db.ErrPoolUnavailable
-	}
-
 	status := strings.ToLower(strings.TrimSpace(input.Status))
 	if status == "" {
 		status = "submitted"
 	}
-
-	const insertQuery = `
-		WITH inserted AS (
-			INSERT INTO public.submissions (
-				submitted_by,
-				framework_code,
-				element_code,
-				metric_label,
-				metric_value,
-				unit,
-				reporting_period,
-				evidence_note,
-				status
-			)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9::public.submission_status)
-			RETURNING
-				id, submitted_by, verified_by, framework_code, element_code,
-				metric_label, metric_value, unit, reporting_period,
-				evidence_note, review_note, status, verified_at, created_at, updated_at
-		)
-		SELECT
-			s.id::text,
-			s.submitted_by::text,
-			COALESCE(sub_u.full_name, ''),
-			sub_u.username,
-			s.verified_by::text,
-			NULL::text,
-			s.framework_code,
-			s.element_code,
-			s.metric_label,
-			s.metric_value,
-			s.unit,
-			s.reporting_period,
-			s.evidence_note,
-			s.review_note,
-			s.status::text,
-			s.verified_at,
-			s.created_at,
-			s.updated_at
-		FROM inserted s
-		LEFT JOIN public.users sub_u ON sub_u.id = s.submitted_by
-	`
-
-	const auditQuery = `
-		INSERT INTO public.audit_log (actor_id, action, target_type, target_id, detail)
-		VALUES ((SELECT app.current_user_id()), 'submission.created', 'submission', $1, $2::jsonb)
-	`
-
-	const addItemQuery = `
-		INSERT INTO public.ownership_items (framework_code, element_code, title, unit)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (framework_code, element_code) DO NOTHING
-	`
-
-	var created SubmissionRecord
-	err := r.runner.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		var role *string
-		if err := tx.QueryRow(ctx, `SELECT app.current_user_role()::text`).Scan(&role); err != nil {
-			return err
-		}
-		if role != nil && *role == "admin" {
-			if _, err := tx.Exec(ctx, addItemQuery, input.FrameworkCode, input.ElementCode, input.MetricLabel, input.Unit); err != nil {
-				return err
-			}
-		} else if _, err := tx.Exec(ctx, `SELECT app.assert_can_edit_item($1::text, $2::text)`, input.FrameworkCode, input.ElementCode); err != nil {
-			return err
-		}
-
-		if err := scanSubmissionRecord(
-			tx.QueryRow(
-				ctx,
-				insertQuery,
-				userID,
-				input.FrameworkCode,
-				input.ElementCode,
-				input.MetricLabel,
-				input.MetricValue,
-				input.Unit,
-				input.ReportingPeriod,
-				input.EvidenceNote,
-				status,
-			),
-			&created,
-		); err != nil {
-			return err
-		}
-
-		detailBytes, err := json.Marshal(map[string]any{
-			"framework_code": created.FrameworkCode,
-			"element_code":   created.ElementCode,
-			"status":         created.Status,
-		})
-		if err != nil {
-			return err
-		}
-
-		_, err = tx.Exec(ctx, auditQuery, created.ID, string(detailBytes))
-		return err
-	})
-	if err != nil {
-		return SubmissionRecord{}, err
-	}
-	return created, nil
+	return r.changeEntry(
+		ctx, userID,
+		`SELECT app.submit_entry($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text)::text`,
+		input.FrameworkCode, input.ElementCode, input.MetricLabel, input.Unit,
+		input.ReportingPeriod, input.MetricValue, input.EvidenceNote, status,
+	)
 }
 
-// UpdateStatus locks the submission row FOR UPDATE, enforces the 4-eyes rule, updates workflow status,
-// and records submission.status_changed in public.audit_log. The actor and role come from the
-// database session; input.ActorID and input.ActorRole are ignored because a token may be out of date.
+// UpdateStatus records an admin's decision on one entry. The database decides whether the actor is an
+// admin; input.ActorID and input.ActorRole are ignored because a token may be out of date.
+// ownership.AsError explains a refusal, an unknown id and a value that changed since input.SeenAt.
 func (r *PGRepository) UpdateStatus(ctx context.Context, userID string, input UpdateStatusInput) (SubmissionRecord, error) {
+	return r.changeEntry(
+		ctx, userID,
+		`SELECT app.set_entry_status($1::uuid, $2::text, $3::text, $4::timestamptz)::text`,
+		input.ID, input.Status, input.ReviewNote, input.SeenAt,
+	)
+}
+
+// changeEntry runs a database function that returns an entry id, and returns that entry.
+func (r *PGRepository) changeEntry(ctx context.Context, userID, statement string, args ...any) (SubmissionRecord, error) {
 	if r == nil || r.runner == nil {
 		return SubmissionRecord{}, db.ErrPoolUnavailable
 	}
-
-	const lockQuery = `
-		SELECT
-			status::text,
-			submitted_by = (SELECT app.current_user_id()),
-			COALESCE((SELECT app.current_user_role())::text, ''),
-			($2::timestamptz IS NULL OR updated_at = $2::timestamptz)
-		FROM public.submissions
-		WHERE id = $1::uuid
-		FOR UPDATE
-	`
-
-	const updateQuery = `
-		WITH updated AS (
-			UPDATE public.submissions
-			SET
-				status      = $2::public.submission_status,
-				review_note = $3,
-				verified_by = CASE WHEN $2::text = 'submitted' THEN NULL::uuid ELSE (SELECT app.current_user_id()) END,
-				verified_at = CASE WHEN $2::text = 'submitted' THEN NULL::timestamptz ELSE now() END
-			WHERE id = $1::uuid
-			RETURNING
-				id, submitted_by, verified_by, framework_code, element_code,
-				metric_label, metric_value, unit, reporting_period,
-				evidence_note, review_note, status, verified_at, created_at, updated_at
-		)
-		SELECT
-			s.id::text,
-			s.submitted_by::text,
-			COALESCE(sub_u.full_name, ''),
-			sub_u.username,
-			s.verified_by::text,
-			ver_u.full_name,
-			s.framework_code,
-			s.element_code,
-			s.metric_label,
-			s.metric_value,
-			s.unit,
-			s.reporting_period,
-			s.evidence_note,
-			s.review_note,
-			s.status::text,
-			s.verified_at,
-			s.created_at,
-			s.updated_at
-		FROM updated s
-		LEFT JOIN public.users sub_u ON sub_u.id = s.submitted_by
-		LEFT JOIN public.users ver_u ON ver_u.id = s.verified_by
-	`
-
-	const auditQuery = `
-		INSERT INTO public.audit_log (actor_id, action, target_type, target_id, detail)
-		VALUES ((SELECT app.current_user_id()), 'submission.status_changed', 'submission', $1, $2::jsonb)
-	`
-
-	var updated SubmissionRecord
+	var rec SubmissionRecord
 	err := r.runner.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		var (
-			oldStatus string
-			isOwn     bool
-			actorRole string
-			unchanged bool
-		)
-		if err := tx.QueryRow(ctx, lockQuery, input.ID, input.SeenAt).Scan(&oldStatus, &isOwn, &actorRole, &unchanged); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrSubmissionNotFound
-			}
-			return mapSubmissionPGError(err)
-		}
-
-		if actorRole != "admin" && actorRole != "reviewer" {
-			return ErrActorNotPermitted
-		}
-		if input.Status == "verified" && isOwn && actorRole != "admin" {
-			return ErrSelfVerificationForbidden
-		}
-		if !unchanged {
-			return ErrValueChanged
-		}
-
-		if err := scanSubmissionRecord(
-			tx.QueryRow(ctx, updateQuery, input.ID, input.Status, input.ReviewNote),
-			&updated,
-		); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrSubmissionNotFound
-			}
-			return mapSubmissionPGError(err)
-		}
-
-		detailBytes, err := json.Marshal(map[string]any{
-			"framework_code": updated.FrameworkCode,
-			"element_code":   updated.ElementCode,
-			"old_status":     oldStatus,
-			"new_status":     updated.Status,
-			"review_note":    input.ReviewNote,
-		})
-		if err != nil {
+		var id string
+		if err := tx.QueryRow(ctx, statement, args...).Scan(&id); err != nil {
 			return err
 		}
-
-		_, err = tx.Exec(ctx, auditQuery, updated.ID, string(detailBytes))
-		return mapSubmissionPGError(err)
+		return scanSubmissionRecord(tx.QueryRow(ctx, selectEntries+` WHERE s.id = $1::uuid`, id), &rec)
 	})
 	if err != nil {
 		return SubmissionRecord{}, err
 	}
-	return updated, nil
-}
-
-func mapSubmissionPGError(err error) error {
-	if err == nil {
-		return nil
-	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "P0403" {
-		return ErrSelfVerificationForbidden
-	}
-	return err
+	return rec, nil
 }
 
 func normalizeLimit(limit int) int {

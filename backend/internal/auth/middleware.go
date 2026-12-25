@@ -22,7 +22,8 @@ type Permission struct {
 	Resource string
 }
 
-// canonicalRolePermissions mirrors the canonical RBAC matrix for the 5 public.app_role values.
+// canonicalRolePermissions says what each role may do. public.users.is_admin decides between admin and owner;
+// no account can hold the other three.
 var canonicalRolePermissions = buildCanonicalRolePermissions()
 
 func buildCanonicalRolePermissions() map[string]map[Permission]struct{} {
@@ -125,7 +126,7 @@ func (c *PGPermissionChecker) HasAnyPermission(ctx context.Context, claims Claim
 	var role string
 	err := c.runner.WithUserTx(ctx, claims.UserID, func(tx pgx.Tx) error {
 		const query = `
-			SELECT role::text
+			SELECT CASE WHEN is_admin THEN 'admin' ELSE 'owner' END
 			FROM public.users
 			WHERE id = app.current_user_id()
 			  AND active = true
@@ -204,7 +205,7 @@ func RequireRole(allowedRoles ...string) func(http.Handler) http.Handler {
 	}
 }
 
-// RequirePermission enforces a single (action, resource) permission via public.role_permissions.
+// RequirePermission enforces a single (action, resource) permission from the canonical RBAC matrix.
 func RequirePermission(checker PermissionChecker, action, resource string) func(http.Handler) http.Handler {
 	return RequireAnyPermission(checker, Permission{Action: action, Resource: resource})
 }

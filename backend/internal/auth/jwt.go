@@ -190,7 +190,7 @@ func (v *Verifier) Verify(ctx context.Context, tokenString string) (Claims, erro
 	return claims, nil
 }
 
-// IsValidRole checks whether role belongs to public.app_role.
+// IsValidRole checks whether role is a known role name. The sign-in hook only issues admin and owner.
 func IsValidRole(role string) bool {
 	switch role {
 	case "admin", "owner", "reviewer", "viewer", "guest":

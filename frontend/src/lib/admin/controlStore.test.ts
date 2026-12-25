@@ -13,14 +13,9 @@ import { DashboardShell } from "@/components/dashboard/DashboardShell";
 import {
   CONTROL_STORAGE_KEY,
   DEFAULT_INSTITUTION_NAME,
-  clearControlStateCache,
   clearControlStateOnAuthChange,
   clearStoredControlState,
   createDefaultControlState,
-  fetchControlStateFromApi,
-  getControlSyncState,
-  hydrateControlStateFromApi,
-  hydrateControlStateFromBackend,
   normalizeConfidenceMix,
   normalizeEsgPillars,
   normalizeNaacCriteria,
@@ -31,9 +26,7 @@ import {
   recomputeEsgKpis,
   recomputeRankingKpis,
   resetControlCache,
-  saveControlStateToApi,
   useAcadIQControlState,
-  useControlState,
   writeStoredControlState,
 } from "@/lib/admin/controlStore";
 import * as useRequireSessionMod from "@/lib/session/useRequireSession";
@@ -131,90 +124,7 @@ describe("controlStore", () => {
     expect(readStoredControlState()).toBeNull();
   });
 
-  it("hydrates and saves control state against Go API with Bearer token and no-store cache", async () => {
-    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
-    const defaults = createDefaultControlState();
-    defaults.overview.institutionName = "Remote Tenant College";
-
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify(defaults), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ error: "admin role required" }), {
-          status: 403,
-        }),
-      );
-
-    const fetched = await fetchControlStateFromApi("jwt-xyz");
-    expect(fetched.ok).toBe(true);
-    expect(fetched.state?.overview.institutionName).toBe("Remote Tenant College");
-    expect(fetchSpy).toHaveBeenNthCalledWith(
-      1,
-      "http://localhost:8080/api/v1/admin/control-state",
-      expect.objectContaining({
-        method: "GET",
-        cache: "no-store",
-        headers: expect.objectContaining({
-          Authorization: "Bearer jwt-xyz",
-        }),
-      }),
-    );
-
-    const saved = await saveControlStateToApi(defaults, "jwt-xyz");
-    expect(saved.ok).toBe(false);
-    expect(saved.status).toBe(403);
-    expect(saved.error).toBe("admin role required");
-    expect(fetchSpy).toHaveBeenNthCalledWith(
-      2,
-      "http://localhost:8080/api/v1/admin/control-state",
-      expect.objectContaining({
-        method: "PUT",
-        cache: "no-store",
-      }),
-    );
-  });
-
-  it("does not latch hydration when initial mount has no token, and re-hydrates once a token becomes available", async () => {
-    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
-    const remoteState = createDefaultControlState();
-    remoteState.overview.institutionName = "Post-Login Institution";
-
-    const tokenSpy = vi
-      .spyOn(supabaseClient, "getSupabaseAccessToken")
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce("jwt-after-login");
-
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(JSON.stringify(remoteState), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-
-    const { result, unmount } = renderHook(() => useAcadIQControlState());
-    await waitFor(() => {
-      expect(tokenSpy).toHaveBeenCalledTimes(1);
-    });
-    expect(fetchSpy).not.toHaveBeenCalled();
-
-    await hydrateControlStateFromApi();
-
-    await waitFor(() => {
-      expect(result.current.state.overview.institutionName).toBe(
-        "Post-Login Institution",
-      );
-    });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    unmount();
-  });
-
-  it("clearControlStateOnAuthChange clears localStorage, resets in-memory snapshot, and allows subsequent re-hydration", async () => {
-    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
+  it("clearControlStateOnAuthChange clears localStorage and resets the in-memory snapshot", async () => {
     const tenantAState = createDefaultControlState();
     tenantAState.overview.institutionName = "Tenant A";
     writeStoredControlState(tenantAState, false);
@@ -229,23 +139,6 @@ describe("controlStore", () => {
     });
     expect(window.localStorage.getItem(CONTROL_STORAGE_KEY)).toBeNull();
     expect(result.current.state.overview.institutionName).not.toBe("Tenant A");
-
-    const tenantBState = createDefaultControlState();
-    tenantBState.overview.institutionName = "Tenant B";
-    vi.spyOn(supabaseClient, "getSupabaseAccessToken").mockResolvedValueOnce(
-      "jwt-tenant-b",
-    );
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(JSON.stringify(tenantBState), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-
-    await hydrateControlStateFromApi();
-    await waitFor(() => {
-      expect(result.current.state.overview.institutionName).toBe("Tenant B");
-    });
     unmount();
   });
 
@@ -518,87 +411,7 @@ describe("controlStore", () => {
     );
   });
 
-  it("tracks isHydrating, lastSyncedAt, and error state during hydrateControlStateFromBackend", async () => {
-    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
-    vi.spyOn(supabaseClient, "getSupabaseAccessToken").mockResolvedValue(
-      "jwt-sync-test",
-    );
-
-    const remoteState = createDefaultControlState();
-    remoteState.overview.institutionName = "Synced Polytechnic";
-
-    let resolveFetch!: (value: Response) => void;
-    const pendingResponse = new Promise<Response>((resolve) => {
-      resolveFetch = resolve;
-    });
-
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockReturnValueOnce(pendingResponse)
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ message: "Database temporarily offline" }), {
-          status: 503,
-          headers: { "Content-Type": "application/json" },
-        }),
-      );
-
-    const { result, unmount } = renderHook(() => useControlState());
-
-    let hydrationPromise!: Promise<void>;
-    act(() => {
-      hydrationPromise = hydrateControlStateFromBackend("jwt-sync-test");
-    });
-
-    await waitFor(() => {
-      expect(result.current.isHydrating).toBe(true);
-    });
-    expect(getControlSyncState().isHydrating).toBe(true);
-
-    resolveFetch(
-      new Response(JSON.stringify(remoteState), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-
-    await act(async () => {
-      await hydrationPromise;
-    });
-
-    expect(result.current.isHydrating).toBe(false);
-    expect(result.current.syncStatus).toBe("synced");
-    expect(result.current.syncError).toBeNull();
-    expect(result.current.lastSyncedAt).not.toBeNull();
-    expect(result.current.state.overview.institutionName).toBe(
-      "Synced Polytechnic",
-    );
-
-    await act(async () => {
-      await hydrateControlStateFromBackend("jwt-sync-test");
-    });
-
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(result.current.isHydrating).toBe(false);
-    expect(result.current.syncStatus).toBe("error");
-    expect(result.current.syncError).toBe("Database temporarily offline");
-
-    act(() => {
-      clearControlStateCache();
-    });
-    expect(result.current.syncStatus).toBe("local-only");
-    expect(result.current.lastSyncedAt).toBeNull();
-    expect(result.current.hasPersistedOverrides).toBe(false);
-    expect(window.localStorage.getItem(CONTROL_STORAGE_KEY)).toBeNull();
-
-    unmount();
-  });
-
-  it("preserves server-computed empirical KPIs, decimal framework scores, and empty mix when autoDeriveKpis is true", async () => {
-    process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
-    vi.spyOn(supabaseClient, "getSupabaseAccessToken").mockResolvedValue(
-      "jwt-empirical",
-    );
-
+  it("preserves stored KPIs, decimal framework scores, and empty mix when autoDeriveKpis is true", async () => {
     const serverState = createDefaultControlState();
     serverState.autoDeriveKpis = true;
     serverState.overview = {
@@ -667,17 +480,8 @@ describe("controlStore", () => {
       ],
     };
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(JSON.stringify(serverState), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-
+    writeStoredControlState(serverState, false);
     const { result, unmount } = renderHook(() => useAcadIQControlState());
-    await act(async () => {
-      await hydrateControlStateFromApi("jwt-empirical");
-    });
 
     expect(
       result.current.state.overview.kpis.find(
@@ -697,7 +501,7 @@ describe("controlStore", () => {
       result.current.state.overview.dataConfidenceMix[0].percentage,
     ).toBe(0);
 
-    // Unrelated cycle edit must NOT overwrite server-computed empirical KPIs or confidence mix
+    // Unrelated cycle edit must NOT overwrite stored KPIs or confidence mix
     act(() => {
       result.current.commitState((prev) => ({
         ...prev,

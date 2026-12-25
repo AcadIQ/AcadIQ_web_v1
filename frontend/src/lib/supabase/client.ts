@@ -10,7 +10,6 @@ import {
 
 import {
   clearControlStateOnAuthChange,
-  hydrateControlStateFromApi,
 } from "@/lib/admin/controlStore";
 
 const PLACEHOLDER_URL = "https://YOUR_PROJECT_REF.supabase.co";
@@ -139,18 +138,12 @@ function handleAuthSessionTransition(
 
   if (trackedAuthUserId === undefined) {
     trackedAuthUserId = nextUserId;
-    if (session?.access_token) {
-      void hydrateControlStateFromApi(session.access_token);
-    }
     return;
   }
 
   if (trackedAuthUserId !== nextUserId) {
     trackedAuthUserId = nextUserId;
     clearControlStateOnAuthChange();
-    if (session?.access_token) {
-      void hydrateControlStateFromApi(session.access_token);
-    }
   }
 }
 

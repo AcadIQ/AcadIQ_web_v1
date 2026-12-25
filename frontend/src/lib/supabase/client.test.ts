@@ -100,7 +100,7 @@ describe("supabase browser client", () => {
     expect(window.localStorage.getItem(SESSION_IDENTITY_STORAGE_KEY)).toBeNull();
   });
 
-  it("clears control state and triggers re-hydration when active user ID changes on onAuthStateChange", async () => {
+  it("clears control state when active user ID changes on onAuthStateChange", async () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://demo-project.supabase.co";
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "fake-anon-key";
 
@@ -124,9 +124,6 @@ describe("supabase browser client", () => {
       },
     );
 
-    const hydrateSpy = vi
-      .spyOn(controlStore, "hydrateControlStateFromApi")
-      .mockResolvedValue(undefined);
     const clearSpy = vi.spyOn(controlStore, "clearControlStateOnAuthChange");
 
     const { result, unmount } = renderHook(() => useSupabaseAuthStatus());
@@ -134,7 +131,6 @@ describe("supabase browser client", () => {
     await waitFor(() => {
       expect(result.current.email).toBe("user1@example.edu");
     });
-    expect(hydrateSpy).toHaveBeenCalledWith("token-user-1");
 
     const staleState = createDefaultControlState();
     staleState.overview.institutionName = "User 1 Tenant";
@@ -152,7 +148,6 @@ describe("supabase browser client", () => {
     });
     expect(clearSpy).toHaveBeenCalled();
     expect(window.localStorage.getItem(CONTROL_STORAGE_KEY)).toBeNull();
-    expect(hydrateSpy).toHaveBeenCalledWith("token-user-2");
     unmount();
   });
 });

@@ -16,7 +16,6 @@ const mockSetSession = vi.fn();
 const mockClientSignOut = vi.fn();
 const mockGetSupabaseClient = vi.fn();
 const mockGetSupabaseAccessToken = vi.fn();
-const mockHydrateControlStateFromApi = vi.fn();
 
 let mockAuthStatusState = {
   configured: false,
@@ -50,17 +49,6 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-vi.mock("@/lib/admin/controlStore", async () => {
-  const actual = await vi.importActual<
-    typeof import("@/lib/admin/controlStore")
-  >("@/lib/admin/controlStore");
-  return {
-    ...actual,
-    hydrateControlStateFromApi: (...args: unknown[]) =>
-      mockHydrateControlStateFromApi(...args),
-  };
-});
-
 vi.mock("@/lib/supabase/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/supabase/client")>(
     "@/lib/supabase/client",
@@ -89,8 +77,6 @@ describe("LoginPage (/login)", () => {
     mockClientSignOut.mockResolvedValue({ error: null });
     mockGetSupabaseAccessToken.mockReset();
     mockGetSupabaseAccessToken.mockResolvedValue(null);
-    mockHydrateControlStateFromApi.mockReset();
-    mockHydrateControlStateFromApi.mockResolvedValue(undefined);
     mockGetSupabaseClient.mockReturnValue({
       auth: {
         setSession: mockSetSession,
@@ -304,7 +290,7 @@ describe("LoginPage (/login)", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(4);
   });
 
-  it("sets Supabase session, hydrates control state, and routes to /dashboard when must_change_password is false", async () => {
+  it("sets Supabase session, and routes to /dashboard when must_change_password is false", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -348,9 +334,6 @@ describe("LoginPage (/login)", () => {
         method: "POST",
         cache: "no-store",
       }),
-    );
-    expect(mockHydrateControlStateFromApi).toHaveBeenCalledWith(
-      "fake-access-token",
     );
     expect(mockPush).toHaveBeenCalledWith("/home");
   });

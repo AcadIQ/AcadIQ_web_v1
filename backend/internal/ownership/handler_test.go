@@ -237,7 +237,7 @@ func TestAsErrorTable(t *testing.T) {
 	}{
 		"invalid_dates": {"P0400", 400}, "inactive_user": {"P0400", 400}, "bad_request": {"P0400", 400},
 		"handover_failed": {"P0400", 400}, "no_value": {"P0400", 400},
-		"forbidden": {"P0403", 403}, "self_verification_forbidden": {"P0403", 403}, "ownership_expired": {"P0403", 403},
+		"forbidden": {"P0403", 403}, "ownership_expired": {"P0403", 403},
 		"not_found": {"P0404", 404}, "overlapping_ownership": {"P0409", 409}, "value_changed": {"P0409", 409},
 	}
 	if len(want) != len(errorDefinitions) {

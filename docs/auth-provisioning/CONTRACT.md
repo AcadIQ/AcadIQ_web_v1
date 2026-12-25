@@ -1,5 +1,7 @@
 # AcadIQ Auth & Admin-Provisioned User Onboarding Contract (Single-University 3-Table Schema)
 
+> **Database changed.** Module 1 now has three tables: `users` (with `is_admin`), `data_items` and `activity_log`. Where this document names `login_events`, `audit_log`, `password_reset_tokens`, `app_role`, `db/0001` or `/admin/control-state`, read [`db/CONTRACT.md`](../../db/CONTRACT.md) instead.
+
 **Canonical Spec:** `docs/auth-provisioning/CONTRACT.md`  
 **Status:** Active (Single-University / Users + Auth Security Core)  
 **Target Stack:** PostgreSQL 15+ / Supabase Auth (`db/0001_module1_supabase.sql`), Go 1.26+ (`chi`, `pgx`), Next.js 16 + React 19 + Tailwind CSS v4.

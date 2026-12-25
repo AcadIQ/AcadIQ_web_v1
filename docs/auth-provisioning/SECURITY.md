@@ -1,5 +1,7 @@
 # AcadIQ Auth & Admin-Provisioned User Onboarding — Security Architecture & Threat Model
 
+> **Database changed.** Module 1 now has three tables: `users` (with `is_admin`), `data_items` and `activity_log`. Where this document names `login_events`, `audit_log`, `password_reset_tokens`, `app_role`, `db/0001` or `/admin/control-state`, read [`db/CONTRACT.md`](../../db/CONTRACT.md) instead.
+
 **Canonical Contract:** `docs/auth-provisioning/CONTRACT.md`  
 **Status:** Normative Security Specification (Phases 1–6)  
 **Scope:** Admin-provisioned onboarding, Go login proxy, forced first-login password reset, Resend invite delivery, Turnstile + trusted-proxy IP extraction, and multi-tenant RLS/RBAC enforcement.

@@ -22,7 +22,7 @@ Instead of reconciling conflicting spreadsheets separately for NAAC, NIRF, AQAR,
 
 - Institutional authentication portal at `/login` (and `/`) backed by the Go API login proxy (`POST /api/v1/auth/login`), Cloudflare Turnstile human verification, brute-force lockout, and forced first-login password reset (`ChangePasswordView` / `POST /api/v1/auth/change-password`).
 - Executive single-pane dashboard (Module 01: Institutional Overview) at `/dashboard` and 15 registered platform modules at `/dashboard/[module]`.
-- Platform Admin Control Center & User Management at `/dashboard/admin` inside `DashboardShell`, managing single-university user provisioning against PostgreSQL/Supabase (`public.users`, `public.login_events`, `public.audit_log`) while Module 1 overview, control-state, and submissions serve baseline/in-memory defaults until Module 1 domain tables are added.
+- Platform Admin Control Center & User Management at `/dashboard/admin` inside `DashboardShell`, managing single-university user provisioning against PostgreSQL/Supabase (`public.users`, `public.data_items`, `public.activity_log`). Overview, ownership and submissions use the same database.
 
 ## Capabilities and Constraints
 
@@ -30,7 +30,7 @@ Instead of reconciling conflicting spreadsheets separately for NAAC, NIRF, AQAR,
 - 5-level sequential validation pipeline (Format, Plausibility, Cross-System Agreement, Historical Consistency, Evidence Sufficiency) and 7 institutional intake channels.
 - Admin-provisioned user onboarding: no public self-signup; admins invite users with CSPRNG 16-character temporary passwords delivered via Resend (with 24h TTL and forced first-login password change), while initial apex-admin setup uses `backend/cmd/bootstrap-admin`.
 - RBAC and PostgreSQL Row-Level Security (RLS): 5 roles (`admin`, `owner`, `reviewer`, `viewer`, `guest`) enforced via live database checks on `public.users` (`PGPermissionChecker`) and transaction-local `app.user_id` under least-privilege role `ssdf_app`.
-- Next.js 16 App Router + React 19 frontend (`frontend/`) with TypeScript, Tailwind CSS v4, and Vitest unit/component tests; Go `1.26+` REST API (`backend/`) with `chi`, `pgx`, and PostgreSQL 15+ / Supabase Auth (`db/0001_module1_supabase.sql`).
+- Next.js 16 App Router + React 19 frontend (`frontend/`) with TypeScript, Tailwind CSS v4, and Vitest unit/component tests; Go `1.26+` REST API (`backend/`) with `chi`, `pgx`, and PostgreSQL 15+ / Supabase Auth (`db/module1.sql`).
 - Operational caveats: before verifying custom domain SPF/DKIM/DMARC records in Resend, `onboarding@resend.dev` only delivers to the Resend account owner's verified email address (`invite_status = 'failed'` surfaces a non-fatal warning until resent); self-service "forgot password" is out of scope (admin "Resend invite" handles pending/expired invites).
 
 ## Brand Commitments

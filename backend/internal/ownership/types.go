@@ -27,7 +27,7 @@ const (
 	malformedBodyMessage = "request body must be a single valid JSON object with only the documented fields"
 )
 
-// Item mirrors one row of public.v_ownership_items. Dates are YYYY-MM-DD.
+// Item mirrors one row of app.items. Dates are YYYY-MM-DD.
 type Item struct {
 	ID           string     `json:"id"`
 	Code         string     `json:"code"`

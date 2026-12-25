@@ -16,7 +16,6 @@ const mockReplace = vi.fn();
 const mockGetSupabaseSession = vi.fn();
 const mockGetSupabaseClient = vi.fn();
 const mockSignOutSupabaseSession = vi.fn();
-const mockHydrateControlStateFromApi = vi.fn();
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({
@@ -25,17 +24,6 @@ vi.mock("next/navigation", () => ({
     refresh: vi.fn(),
   }),
 }));
-
-vi.mock("@/lib/admin/controlStore", async () => {
-  const actual = await vi.importActual<
-    typeof import("@/lib/admin/controlStore")
-  >("@/lib/admin/controlStore");
-  return {
-    ...actual,
-    hydrateControlStateFromApi: (...args: unknown[]) =>
-      mockHydrateControlStateFromApi(...args),
-  };
-});
 
 vi.mock("@/lib/supabase/client", async () => {
   const actual = await vi.importActual<typeof import("@/lib/supabase/client")>(
@@ -59,8 +47,6 @@ describe("useRequireSession", () => {
     mockGetSupabaseClient.mockReturnValue(null);
     mockSignOutSupabaseSession.mockReset();
     mockSignOutSupabaseSession.mockResolvedValue(undefined);
-    mockHydrateControlStateFromApi.mockReset();
-    mockHydrateControlStateFromApi.mockResolvedValue(undefined);
     process.env.NEXT_PUBLIC_API_BASE_URL = "http://localhost:8080";
   });
 
@@ -216,7 +202,7 @@ describe("useRequireSession", () => {
     );
   });
 
-  it("clears acadiq_control_state_v1 and re-hydrates when user identity changes", async () => {
+  it("clears acadiq_control_state_v1 when user identity changes", async () => {
     const prevState = createDefaultControlState();
     prevState.overview.institutionName = "Old University";
     writeStoredControlState(prevState, false);
@@ -257,9 +243,6 @@ describe("useRequireSession", () => {
     expect(readSessionIdentity()).toBe("new-user");
     expect(window.localStorage.getItem(SESSION_IDENTITY_STORAGE_KEY)).toBe(
       "new-user",
-    );
-    expect(mockHydrateControlStateFromApi).toHaveBeenCalledWith(
-      "new-user-jwt",
     );
   });
 

@@ -10,13 +10,14 @@
 \set pgpassword ''
 \endif
 
-CREATE EXTENSION IF NOT EXISTS dblink;
+CREATE EXTENSION IF NOT EXISTS dblink SCHEMA t;
+SET search_path = public, t;
 CREATE TABLE t.cfg AS
 SELECT format('host=%s port=%s user=%s dbname=%s', :'HOST', :'PORT', current_user, current_database())
        || CASE WHEN :'pgpassword' <> '' THEN format(' password=''%s''', replace(replace(:'pgpassword', '\', '\\'), '''', '\''')) ELSE '' END AS conn;
 
 SELECT t.make_people() \g (format=unaligned tuples_only=on)
-INSERT INTO public.ownership_items (id, framework_code, element_code, title)
+INSERT INTO public.data_items (id, framework, code, title)
 SELECT ('bbbbbbbb-0000-4000-8000-00000000000' || g)::uuid, 'NAAC', 'Z-' || g, 'Item ' || g FROM generate_series(1, 9) g;
 CREATE FUNCTION t.i(p int) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$ SELECT ('bbbbbbbb-0000-4000-8000-00000000000' || p)::uuid $$;
 CREATE FUNCTION t.h(p text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT encode(sha256(p::bytea), 'hex') $$;
@@ -60,7 +61,7 @@ BEGIN
     r := t.race(t.u('a'), 'SELECT app.assign_item_owners(ARRAY[t.i(1), t.i(2)], t.u(''c''), NULL, app.today(), NULL)',
                 t.u('b'), 'SELECT app.assign_item_owners(ARRAY[t.i(2), t.i(1)], t.u(''d''), t.u(''c''), app.today(), NULL)', true);
     PERFORM t.ok(r.one = '2' AND r.two = '2', 'both assignments succeed: ' || r::text);
-    PERFORM t.ok((SELECT count(*) = 2 AND bool_and(user_id = t.u('d')) FROM public.item_owners WHERE kind = 'owner' AND revoked_at IS NULL), 'one owner each, the later one');
+    PERFORM t.ok((SELECT count(*) = 2 AND bool_and(user_id = t.u('d')) FROM app.v_assignments WHERE kind = 'owner' AND revoked_at IS NULL), 'one owner each, the later one');
 END $$;
 
 DO $$
@@ -68,7 +69,7 @@ DECLARE r record;
 BEGIN
     r := t.race(t.u('a'), 'SELECT app.handover_ownership(t.u(''d''), t.u(''e''))', t.u('b'), 'SELECT app.handover_ownership(t.u(''d''), t.u(''c''))', true);
     PERFORM t.ok(r.one = '2' AND r.two = '0', 'only one hand-over moves the items: ' || r::text);
-    PERFORM t.ok((SELECT count(*) = 2 AND bool_and(user_id = t.u('e')) FROM public.item_owners WHERE kind = 'owner' AND revoked_at IS NULL), 'they went to the first successor');
+    PERFORM t.ok((SELECT count(*) = 2 AND bool_and(user_id = t.u('e')) FROM app.v_assignments WHERE kind = 'owner' AND revoked_at IS NULL), 'they went to the first successor');
 END $$;
 
 DO $$
@@ -82,9 +83,9 @@ END $$;
 DO $$
 DECLARE r record;
 BEGIN
-    r := t.race(t.u('d'), 'SELECT app.save_item_value(t.i(1), ''first'', '''')', t.u('a'), 'SELECT app.save_item_value(t.i(1), ''second'', '''')', true);
-    PERFORM t.ok(r.one = r.two AND (SELECT count(*) = 1 AND min(metric_value) = 'second' FROM public.submissions WHERE element_code = 'Z-1'), 'two saves share one row: ' || r::text);
-    r := t.race(t.u('a'), 'SELECT app.end_item_ownership(t.i(1))', t.u('d'), 'SELECT app.save_item_value(t.i(1), ''late'', '''')', true);
+    r := t.race(t.u('d'), 'SELECT app.save_item_value(t.i(1), ''NOW'', ''first'', '''')', t.u('a'), 'SELECT app.save_item_value(t.i(1), ''NOW'', ''second'', '''')', true);
+    PERFORM t.ok(r.one = r.two AND (SELECT count(*) = 1 AND min(value) = 'second' FROM app.v_entries WHERE code = 'Z-1'), 'two saves share one row: ' || r::text);
+    r := t.race(t.u('a'), 'SELECT app.end_item_ownership(t.i(1))', t.u('d'), 'SELECT app.save_item_value(t.i(1), ''NOW'', ''late'', '''')', true);
     PERFORM t.ok(r.two = 'P0403', 'a save waiting for the end of ownership is refused: ' || r::text);
 END $$;
 

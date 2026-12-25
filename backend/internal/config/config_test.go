@@ -347,3 +347,15 @@ func TestLoadFromResetURLAndIPLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadFromReportingCycleDefaultsTrimsAndLimitsLength(t *testing.T) {
+	for raw, want := range map[string]string{"": "AY 2025-26", "  AY 2026-27 ": "AY 2026-27", strings.Repeat("é", 40): strings.Repeat("é", 40)} {
+		cfg, err := LoadFrom(mapLookup(map[string]string{"ENV": "development", "REPORTING_CYCLE": raw}))
+		if err != nil || cfg.ReportingCycle != want {
+			t.Errorf("REPORTING_CYCLE %q -> %q, %v; want %q", raw, cfg.ReportingCycle, err, want)
+		}
+	}
+	if _, err := LoadFrom(mapLookup(map[string]string{"ENV": "development", "REPORTING_CYCLE": strings.Repeat("x", 41)})); err == nil || !strings.Contains(err.Error(), "REPORTING_CYCLE") {
+		t.Errorf("41 characters: err = %v, want a REPORTING_CYCLE error", err)
+	}
+}

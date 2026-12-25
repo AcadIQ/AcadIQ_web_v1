@@ -10,7 +10,6 @@ import {
 import { useRouter } from "next/navigation";
 import {
   clearControlStateOnAuthChange,
-  hydrateControlStateFromApi,
 } from "@/lib/admin/controlStore";
 import { fetchAuthMe, type AuthMeResponse } from "@/lib/api/auth";
 import { isUsingMockBackend } from "@/lib/api/module1";
@@ -98,14 +97,13 @@ export function resolveModule1Role(me: AuthMeResponse | null): Module1Role {
 }
 
 /** Records who is signed in and drops data cached for the previous user. */
-function rememberIdentity(userId: string): boolean {
+function rememberIdentity(userId: string): void {
   const previous = readSessionIdentity();
-  if (previous === userId) return false;
+  if (previous === userId) return;
   if (previous !== null) {
     clearControlStateOnAuthChange();
   }
   writeSessionIdentity(userId);
-  return true;
 }
 
 /**
@@ -213,9 +211,7 @@ export function useRequireSession(
 
     const me = meResult.data;
     const role = resolveModule1Role(me);
-    if (rememberIdentity(me.user_id) && !isMock) {
-      void hydrateControlStateFromApi(accessToken);
-    }
+    rememberIdentity(me.user_id);
 
     const verified: RequireSessionState = {
       status: "authenticated",

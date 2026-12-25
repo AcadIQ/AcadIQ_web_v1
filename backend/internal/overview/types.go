@@ -3,8 +3,8 @@ package overview
 // DefaultInstitutionName is the fallback institution name when no custom name is configured.
 const DefaultInstitutionName = "AcadIQ University"
 
-// Payload mirrors frontend InstitutionalOverviewPayload (camelCase, stored in
-// public.module1_control_states.state -> 'overview').
+// Payload mirrors frontend InstitutionalOverviewPayload (camelCase). Its numbers are
+// computed from public.data_items.
 type Payload struct {
 	InstitutionName    string                   `json:"institutionName"`
 	BriefLabel         string                   `json:"briefLabel"`

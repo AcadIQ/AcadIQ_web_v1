@@ -24,7 +24,7 @@ var (
 
 var usernamePattern = regexp.MustCompile(`^[a-z0-9_.-]{3,32}$`)
 
-// LoginResult corresponds to public.login_result enum values.
+// LoginResult is the outcome of a sign-in, stored as action 'login.<result>' in public.activity_log.
 type LoginResult string
 
 const (
@@ -193,7 +193,7 @@ func (r *PGRepository) RecordLoginEvent(ctx context.Context, userID *string, ema
 	return r.runner.WithTx(ctx, func(tx pgx.Tx) error {
 		_, err := tx.Exec(
 			ctx,
-			`SELECT app.record_login_event($1::uuid, $2, $3::inet, $4::public.login_result)`,
+			`SELECT app.record_login_event($1::uuid, $2, $3::inet, $4)`,
 			userID,
 			email,
 			ipPtr,
@@ -323,7 +323,7 @@ func (r *PGRepository) ChangePassword(ctx context.Context, userID string, onLock
 
 		_, err = tx.Exec(
 			ctx,
-			`INSERT INTO public.audit_log (actor_id, action, target_type, target_id, detail)
+			`INSERT INTO public.activity_log (actor_id, action, target_type, target_id, detail)
 			 VALUES (
 			     (SELECT app.current_user_id()),
 			     'user.password_changed',
@@ -412,7 +412,7 @@ func (r *PGRepository) RecordDenial(ctx context.Context, userID, route, requestI
 	return r.runner.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(
 			ctx,
-			`INSERT INTO public.audit_log (actor_id, action, target_type, target_id, detail)
+			`INSERT INTO public.activity_log (actor_id, action, target_type, target_id, detail)
 			 VALUES (
 			     (SELECT app.current_user_id()),
 			     'access.denied',

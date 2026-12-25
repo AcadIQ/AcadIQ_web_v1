@@ -504,7 +504,7 @@ func TestListUsersHandlerFilters(t *testing.T) {
 			http.StatusOK,
 			ListUsersFilter{Limit: 10, Cursor: "abc", Query: "Asha 50%_\\", Role: "owner", Status: "pending"},
 		},
-		{"dormant role can be filtered", url.Values{"role": {"reviewer"}}, http.StatusOK, ListUsersFilter{Limit: defaultListLimit, Role: "reviewer"}},
+		{"former role cannot be filtered", url.Values{"role": {"reviewer"}}, http.StatusBadRequest, ListUsersFilter{}},
 		{"disabled", url.Values{"status": {"disabled"}}, http.StatusOK, ListUsersFilter{Limit: defaultListLimit, Status: "disabled"}},
 		{"q of 200 characters", url.Values{"q": {strings.Repeat("é", 200)}}, http.StatusOK, ListUsersFilter{Limit: defaultListLimit, Query: strings.Repeat("é", 200)}},
 		{"q too long", url.Values{"q": {strings.Repeat("a", 201)}}, http.StatusBadRequest, ListUsersFilter{}},

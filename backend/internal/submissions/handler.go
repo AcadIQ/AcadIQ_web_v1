@@ -10,7 +10,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/auth"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
@@ -190,10 +189,6 @@ func writeSubmissionsError(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
-	case errors.Is(err, ErrActorNotPermitted):
-		httpx.WriteError(w, http.StatusForbidden, "forbidden", "missing required permission or inactive account")
-	case errors.Is(err, ErrValueChanged):
-		httpx.WriteError(w, http.StatusConflict, "value_changed", "The value changed after you opened it. Check the new value, then verify it.")
 	case errors.Is(err, ErrSelfVerificationForbidden):
 		httpx.WriteError(w, http.StatusForbidden, "forbidden", "reviewers cannot self-verify their own submissions")
 	case errors.Is(err, ErrSubmissionNotFound), errors.Is(err, pgx.ErrNoRows):
@@ -201,11 +196,6 @@ func writeSubmissionsError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrInvalidCursor):
 		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "invalid pagination cursor")
 	default:
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "P0403" {
-			httpx.WriteError(w, http.StatusForbidden, "forbidden", "reviewers cannot self-verify their own submissions")
-			return
-		}
 		httpx.WriteRepoError(w, err)
 	}
 }

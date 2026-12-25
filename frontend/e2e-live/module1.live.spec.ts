@@ -80,7 +80,6 @@ test.describe("Module 1 on the real API", () => {
 
   test("invite, one-time password, popup, home", async ({ page }) => {
     await signInAdmin(page);
-    await page.getByRole("tab", { name: /Access & Users/ }).click();
     await invite(page, "Olive Owner", OWNER);
     await invite(page, "Peter Other", OTHER);
     await page.getByLabel(/search/i).first().fill("olive");
@@ -167,7 +166,6 @@ test.describe("Module 1 on the real API", () => {
     await expect(other.getByLabel(`Value for ${item}`)).toBeVisible();
 
     await signInAdmin(page);
-    await page.getByRole("tab", { name: /Access & Users/ }).click();
     const row = page.getByRole("row").filter({ hasText: OTHER });
     await row.getByRole("button", { name: /Disable|Deactivate/i }).click();
     const confirm = page.getByRole("dialog");

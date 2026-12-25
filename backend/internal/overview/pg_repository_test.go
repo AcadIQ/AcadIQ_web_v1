@@ -179,342 +179,79 @@ func TestPGRepositoryNilGuards(t *testing.T) {
 		t.Fatalf("nil repo error = %v, want ErrPoolUnavailable", err)
 	}
 
-	noRunnerRepo := NewPGRepository(nil, "AcadIQ University")
+	noRunnerRepo := NewPGRepository(nil, "AcadIQ University", "")
 	if _, err := noRunnerRepo.GetOverview(context.Background(), "user-1"); !errors.Is(err, db.ErrPoolUnavailable) {
 		t.Fatalf("nil runner error = %v, want ErrPoolUnavailable", err)
 	}
 }
 
-func TestPGRepositoryGetOverviewEmptyWorkspace(t *testing.T) {
-	settingsUpdated := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
+func TestSummarizeEmptyWorkspace(t *testing.T) {
+	now := time.Date(2026, 4, 10, 12, 0, 0, 0, time.UTC)
 
-	tx := &fakeOverviewTx{
-		queryRowFn: func(sql string) pgx.Row {
-			switch {
-			case strings.Contains(sql, "GREATEST("):
-				return fakeRow{values: []any{settingsUpdated}}
-			case strings.Contains(sql, "FROM public.institution_settings"):
-				return fakeRow{values: []any{
-					"AcadIQ University",
-					"Executive Brief",
-					"AY 2025-26",
-					"SSDF LIVE",
-					true,
-					settingsUpdated,
-				}}
-			case strings.Contains(sql, "FROM public.v_overview_kpis"):
-				return fakeRow{values: []any{
-					0.0,
-					int64(0),
-					int64(0),
-					int64(0),
-					int64(0),
-					int64(0),
-					int64(6),
-				}}
-			default:
-				return fakeRow{err: fmt.Errorf("unexpected QueryRow SQL: %s", sql)}
-			}
-		},
-		queryFn: func(sql string) (pgx.Rows, error) {
-			switch {
-			case strings.Contains(sql, "FROM public.v_framework_readiness"):
-				return &fakeRows{records: [][]any{
-					{
-						"11111111-1111-1111-1111-111111111111",
-						"NAAC",
-						"NAAC Accreditation",
-						"IQAC & Academic Affairs",
-						12,
-						int64(0),
-						int64(0),
-						int64(0),
-						int64(0),
-						12,
-						0.0,
-						"at_risk",
-						(*time.Time)(nil),
-					},
-				}}, nil
-			case strings.Contains(sql, "FROM public.v_data_confidence_mix"):
-				return &fakeRows{records: [][]any{
-					{"verified", "Verified Data", 0.0, "#10B981", int64(0)},
-					{"submitted", "Submitted Pending Review", 0.0, "#154CB3", int64(0)},
-					{"needs_review", "Needs Review", 0.0, "#F59E0B", int64(0)},
-					{"draft", "Draft / Unsubmitted", 0.0, "#64748B", int64(0)},
-				}}, nil
-			case strings.Contains(sql, "FROM public.executive_observations"):
-				return &fakeRows{records: nil}, nil
-			default:
-				return nil, fmt.Errorf("unexpected Query SQL: %s", sql)
-			}
-		},
-	}
+	got := summarize(nil, now)
 
-	runner := &fakeTxRunner{tx: tx}
-	repo := NewPGRepository(runner, "Northbridge Institute")
-
-	got, err := repo.GetOverview(context.Background(), "22222222-2222-2222-2222-222222222222")
-	if err != nil {
-		t.Fatalf("GetOverview failed: %v", err)
+	if got.LastUpdated != "2026-04-10T12:00:00Z" || got.KeyObservations == nil || len(got.KeyObservations) != 0 {
+		t.Errorf("LastUpdated=%q KeyObservations=%#v", got.LastUpdated, got.KeyObservations)
 	}
-	if runner.gotUser != "22222222-2222-2222-2222-222222222222" {
-		t.Fatalf("WithUserTx userID = %q", runner.gotUser)
+	if len(got.KPIs) != 3 || got.KPIs[0].Value != 0.0 || got.KPIs[0].DeltaTone != "neutral" || got.KPIs[1].Value != int64(0) || got.KPIs[2].Value != int64(0) {
+		t.Errorf("KPIs=%+v", got.KPIs)
 	}
-	if got.InstitutionName != "Northbridge Institute" {
-		t.Errorf("InstitutionName = %q, want Northbridge Institute", got.InstitutionName)
+	if len(got.FrameworkReadiness) != 6 || len(got.DataConfidenceMix) != 4 {
+		t.Fatalf("%d frameworks, %d segments", len(got.FrameworkReadiness), len(got.DataConfidenceMix))
 	}
-	if got.LastUpdated != "2026-04-10T12:00:00Z" {
-		t.Errorf("LastUpdated = %q, want 2026-04-10T12:00:00Z", got.LastUpdated)
+	for _, segment := range got.DataConfidenceMix {
+		if segment.Percentage != 0 {
+			t.Errorf("segment=%+v", segment)
+		}
 	}
-	if len(got.KPIs) != 4 {
-		t.Fatalf("len(KPIs) = %d, want 4", len(got.KPIs))
+	naac := got.FrameworkReadiness[0]
+	if naac.ShortCode != "NAAC" || naac.OpenGapsCount != 12 || naac.Status != "at_risk" || naac.LastSyncedAt != "" {
+		t.Errorf("naac=%+v", naac)
 	}
-	if got.KPIs[0].Value != 0.0 || got.KPIs[1].Value != int64(0) || got.KPIs[2].Value != int64(0) || got.KPIs[3].Value != int64(0) {
-		t.Errorf("unexpected zero-workspace KPI values: %+v", got.KPIs)
-	}
-	if got.KeyObservations == nil || len(got.KeyObservations) != 0 {
-		t.Errorf("expected non-nil empty KeyObservations, got %#v", got.KeyObservations)
-	}
-	if len(got.FrameworkReadiness) != 1 {
-		t.Fatalf("len(FrameworkReadiness) = %d, want 1", len(got.FrameworkReadiness))
-	}
-	fw := got.FrameworkReadiness[0]
-	if fw.TargetElements == nil || *fw.TargetElements != 12 {
-		t.Errorf("TargetElements = %v, want 12", fw.TargetElements)
-	}
-	if fw.VerifiedCount == nil || *fw.VerifiedCount != 0 {
-		t.Errorf("VerifiedCount = %v, want 0", fw.VerifiedCount)
-	}
-	if fw.PendingCount == nil || *fw.PendingCount != 0 {
-		t.Errorf("PendingCount = %v, want 0", fw.PendingCount)
-	}
-	if fw.LastSyncedAt != "" {
-		t.Errorf("LastSyncedAt = %q, want empty when DB NULL", fw.LastSyncedAt)
-	}
-
-	// Ensure zero provenance counts survive JSON serialization on DTO.
 	raw, err := json.Marshal(got.ToDTO())
-	if err != nil {
-		t.Fatalf("json.Marshal failed: %v", err)
-	}
-	if !strings.Contains(string(raw), `"verified_count":0`) || !strings.Contains(string(raw), `"pending_count":0`) || !strings.Contains(string(raw), `"target_elements":12`) {
-		t.Errorf("expected zero provenance fields in JSON, got %s", string(raw))
+	if err != nil || !strings.Contains(string(raw), `"verified_count":0`) || !strings.Contains(string(raw), `"target_elements":12`) {
+		t.Errorf("zero counts must stay in the JSON: %s (%v)", raw, err)
 	}
 }
 
-func TestPGRepositoryGetOverviewAutoDerivedEmpiricalKPIs(t *testing.T) {
-	synced := time.Date(2026, 4, 12, 9, 30, 0, 0, time.UTC)
-	obsCreated := time.Date(2026, 4, 11, 14, 15, 0, 0, time.UTC)
-	latestUpdate := time.Date(2026, 4, 12, 10, 45, 0, 0, time.UTC)
+func TestSummarizeCounts(t *testing.T) {
+	at := func(hour int) time.Time { return time.Date(2026, 4, 12, hour, 0, 0, 0, time.UTC) }
 
-	tx := &fakeOverviewTx{
-		queryRowFn: func(sql string) pgx.Row {
-			switch {
-			case strings.Contains(sql, "GREATEST("):
-				return fakeRow{values: []any{latestUpdate}}
-			case strings.Contains(sql, "FROM public.institution_settings"):
-				return fakeRow{values: []any{
-					"Custom Research University",
-					"Executive Brief",
-					"AY 2025-26",
-					"SSDF LIVE",
-					true,
-					time.Date(2026, 4, 1, 8, 0, 0, 0, time.UTC),
-				}}
-			case strings.Contains(sql, "FROM public.v_overview_kpis"):
-				return fakeRow{values: []any{
-					82.5,
-					int64(10),
-					int64(17),
-					int64(6),
-					int64(3),
-					int64(1),
-					int64(6),
-				}}
-			default:
-				return fakeRow{err: fmt.Errorf("unexpected QueryRow SQL: %s", sql)}
-			}
-		},
-		queryFn: func(sql string) (pgx.Rows, error) {
-			switch {
-			case strings.Contains(sql, "FROM public.v_framework_readiness"):
-				return &fakeRows{records: [][]any{
-					{
-						"fw-naac-uuid",
-						"NAAC",
-						"NAAC Accreditation",
-						"IQAC & Academic Affairs",
-						12,
-						int64(10),
-						int64(1),
-						int64(1),
-						int64(12),
-						2,
-						83.3,
-						"on_track",
-						&synced,
-					},
-				}}, nil
-			case strings.Contains(sql, "FROM public.v_data_confidence_mix"):
-				return &fakeRows{records: [][]any{
-					{"verified", "Verified Data", 58.8, "#10B981", int64(10)},
-					{"submitted", "Submitted Pending Review", 23.5, "#154CB3", int64(4)},
-					{"needs_review", "Needs Review", 11.8, "#F59E0B", int64(2)},
-					{"draft", "Draft / Unsubmitted", 5.9, "#64748B", int64(1)},
-				}}, nil
-			case strings.Contains(sql, "FROM public.executive_observations"):
-				return &fakeRows{records: [][]any{
-					{
-						"obs-1",
-						"critical",
-						"Criterion 3 grant proofs awaiting sign-off",
-						"Sanction letters pending verification.",
-						[]string{"NAAC", "AQAR"},
-						"Office of Research",
-						"open",
-						obsCreated,
-					},
-				}}, nil
-			default:
-				return nil, fmt.Errorf("unexpected Query SQL: %s", sql)
-			}
-		},
-	}
+	got := summarize([]entryCount{
+		{"NAAC", "verified", 12, 10, at(9), at(9)}, // two of the twelve are newer versions of the same item
+		{"NAAC", "submitted", 4, 4, at(8), at(11)},
+		{"NAAC", "rejected", 1, 1, at(7), at(7)},
+		{"NIRF", "verified", 11, 11, at(6), at(6)}, // more than the target of 10
+		{"ESG", "needs_review", 3, 3, at(5), at(5)},
+	}, at(23))
 
-	repo := NewPGRepository(&fakeTxRunner{tx: tx}, "Ignored Default Name")
-	got, err := repo.GetOverview(context.Background(), "22222222-2222-2222-2222-222222222222")
-	if err != nil {
-		t.Fatalf("GetOverview failed: %v", err)
+	naac, nirf, esg := got.FrameworkReadiness[0], got.FrameworkReadiness[1], got.FrameworkReadiness[2]
+	if naac.ScorePct != 83.3 || naac.Status != "on_track" || naac.OpenGapsCount != 2 || naac.SharedElementsCount != 17 ||
+		*naac.VerifiedCount != 12 || *naac.PendingCount != 4 || naac.LastSyncedAt != "2026-04-12T09:00:00Z" {
+		t.Errorf("naac=%+v", naac)
 	}
-
-	if got.InstitutionName != "Custom Research University" {
-		t.Errorf("InstitutionName = %q, want Custom Research University", got.InstitutionName)
+	if nirf.ScorePct != 100 || nirf.OpenGapsCount != 0 {
+		t.Errorf("nirf=%+v", nirf)
 	}
-	if got.LastUpdated != "2026-04-12T10:45:00Z" {
-		t.Errorf("LastUpdated = %q, want 2026-04-12T10:45:00Z", got.LastUpdated)
+	if esg.ScorePct != 0 || *esg.PendingCount != 3 {
+		t.Errorf("esg=%+v", esg)
 	}
-
-	if len(got.KPIs) != 4 {
-		t.Fatalf("len(KPIs) = %d, want 4", len(got.KPIs))
+	// (83.3*25 + 100*20) / 100
+	if got.KPIs[0].Value != 40.8 || got.KPIs[0].DeltaTone != "negative" {
+		t.Errorf("readiness=%+v", got.KPIs[0])
 	}
-	wantIDs := []string{"overall-readiness", "verified-records", "pending-review", "open-observations"}
-	for i, wantID := range wantIDs {
-		if got.KPIs[i].ID != wantID {
-			t.Errorf("KPIs[%d].ID = %q, want %q", i, got.KPIs[i].ID, wantID)
+	if got.KPIs[1].Value != int64(23) || got.KPIs[1].Unit != "/ 31" || got.KPIs[2].Value != int64(7) || got.KPIs[2].DeltaTone != "negative" {
+		t.Errorf("KPIs=%+v", got.KPIs)
+	}
+	// 23, 4, 3 and 0 of the 30 that are not rejected
+	for i, want := range []float64{76.7, 13.3, 10, 0} {
+		if got.DataConfidenceMix[i].Percentage != want {
+			t.Errorf("segment %d=%+v, want %v%%", i, got.DataConfidenceMix[i], want)
 		}
 	}
-	if got.KPIs[0].Value != 82.5 || got.KPIs[0].DeltaTone != "positive" {
-		t.Errorf("overall-readiness = %+v", got.KPIs[0])
+	if got.LastUpdated != "2026-04-12T11:00:00Z" {
+		t.Errorf("LastUpdated=%q", got.LastUpdated)
 	}
-	if got.KPIs[1].Value != int64(10) || got.KPIs[1].Unit != "/ 17" || got.KPIs[1].DeltaTone != "positive" {
-		t.Errorf("verified-records = %+v", got.KPIs[1])
-	}
-	if got.KPIs[2].Value != int64(6) || got.KPIs[2].DeltaTone != "negative" {
-		t.Errorf("pending-review = %+v", got.KPIs[2])
-	}
-	if got.KPIs[3].Value != int64(3) || got.KPIs[3].Delta != "1 critical" || got.KPIs[3].DeltaTone != "negative" {
-		t.Errorf("open-observations = %+v", got.KPIs[3])
-	}
-
-	fw := got.FrameworkReadiness[0]
-	if fw.SharedElementsCount != 12 || fw.OpenGapsCount != 2 || fw.ScorePct != 83.3 || fw.Status != "on_track" {
-		t.Errorf("unexpected FrameworkReadiness: %+v", fw)
-	}
-	if *fw.VerifiedCount != 10 || *fw.PendingCount != 2 || *fw.TargetElements != 12 {
-		t.Errorf("unexpected FrameworkReadiness provenance: verified=%d pending=%d target=%d", *fw.VerifiedCount, *fw.PendingCount, *fw.TargetElements)
-	}
-	if fw.LastSyncedAt != "2026-04-12T09:30:00Z" {
-		t.Errorf("fw.LastSyncedAt = %q", fw.LastSyncedAt)
-	}
-
-	if len(got.DataConfidenceMix) != 4 || got.DataConfidenceMix[0].ID != "verified" || *got.DataConfidenceMix[0].ElementCount != 10 {
-		t.Errorf("unexpected DataConfidenceMix: %+v", got.DataConfidenceMix)
-	}
-	if len(got.KeyObservations) != 1 || got.KeyObservations[0].Status != "open" || got.KeyObservations[0].CreatedAt != "2026-04-11T14:15:00Z" {
-		t.Errorf("unexpected KeyObservations: %+v", got.KeyObservations)
-	}
-}
-
-func TestPGRepositoryGetOverviewKPIOverrideAndFallback(t *testing.T) {
-	t.Run("uses kpis_override when auto_derive_kpis is false and override is non-empty", func(t *testing.T) {
-		overrideJSON, _ := json.Marshal([]KpiMetric{
-			{ID: "custom-kpi", Label: "Custom Override", Value: 99, Accent: "primary"},
-		})
-
-		vOverviewCalled := false
-		tx := &fakeOverviewTx{
-			queryRowFn: func(sql string) pgx.Row {
-				switch {
-				case strings.Contains(sql, "GREATEST("):
-					return fakeRow{values: []any{time.Date(2026, 4, 12, 8, 0, 0, 0, time.UTC)}}
-				case strings.Contains(sql, "FROM public.institution_settings"):
-					return fakeRow{values: []any{
-						"AcadIQ University",
-						"Executive Brief",
-						"AY 2025-26",
-						"SSDF LIVE",
-						false,
-						time.Date(2026, 4, 12, 8, 0, 0, 0, time.UTC),
-					}}
-				case strings.Contains(sql, "FROM public.control_state_extensions"):
-					return fakeRow{values: []any{overrideJSON}}
-				case strings.Contains(sql, "FROM public.v_overview_kpis"):
-					vOverviewCalled = true
-					return fakeRow{err: errors.New("should not query v_overview_kpis")}
-				default:
-					return fakeRow{err: pgx.ErrNoRows}
-				}
-			},
-		}
-
-		repo := NewPGRepository(&fakeTxRunner{tx: tx}, "")
-		got, err := repo.GetOverview(context.Background(), "user-1")
-		if err != nil {
-			t.Fatalf("GetOverview failed: %v", err)
-		}
-		if vOverviewCalled {
-			t.Fatal("expected v_overview_kpis not to be queried when override is present")
-		}
-		if len(got.KPIs) != 1 || got.KPIs[0].ID != "custom-kpi" {
-			t.Fatalf("KPIs = %+v, want custom-kpi override", got.KPIs)
-		}
-	})
-
-	t.Run("falls back to derived KPIs when auto_derive_kpis is false and override is empty", func(t *testing.T) {
-		tx := &fakeOverviewTx{
-			queryRowFn: func(sql string) pgx.Row {
-				switch {
-				case strings.Contains(sql, "GREATEST("):
-					return fakeRow{values: []any{time.Date(2026, 4, 12, 8, 0, 0, 0, time.UTC)}}
-				case strings.Contains(sql, "FROM public.institution_settings"):
-					return fakeRow{values: []any{
-						"AcadIQ University",
-						"Executive Brief",
-						"AY 2025-26",
-						"SSDF LIVE",
-						false,
-						time.Date(2026, 4, 12, 8, 0, 0, 0, time.UTC),
-					}}
-				case strings.Contains(sql, "FROM public.control_state_extensions"):
-					return fakeRow{values: []any{[]byte(`[]`)}}
-				case strings.Contains(sql, "FROM public.v_overview_kpis"):
-					return fakeRow{values: []any{75.0, int64(3), int64(5), int64(2), int64(1), int64(0), int64(6)}}
-				default:
-					return fakeRow{err: pgx.ErrNoRows}
-				}
-			},
-		}
-
-		repo := NewPGRepository(&fakeTxRunner{tx: tx}, "")
-		got, err := repo.GetOverview(context.Background(), "user-1")
-		if err != nil {
-			t.Fatalf("GetOverview failed: %v", err)
-		}
-		if len(got.KPIs) != 4 || got.KPIs[0].ID != "overall-readiness" || got.KPIs[0].Value != 75.0 {
-			t.Fatalf("expected fallback empirical KPIs, got %+v", got.KPIs)
-		}
-	})
 }
 
 func TestHandlerGetOverviewWithPGRepositoryErrorsAndSuccess(t *testing.T) {
@@ -549,14 +286,9 @@ func TestHandlerGetOverviewWithPGRepositoryErrorsAndSuccess(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			tx := &fakeOverviewTx{
-				queryRowFn: func(sql string) pgx.Row {
-					if tc.queryErr != nil {
-						return fakeRow{err: tc.queryErr}
-					}
-					return fakeRow{err: pgx.ErrNoRows}
-				},
+				queryFn: func(string) (pgx.Rows, error) { return nil, tc.queryErr },
 			}
-			repo := NewPGRepository(&fakeTxRunner{tx: tx, err: tc.runnerErr}, "AcadIQ University")
+			repo := NewPGRepository(&fakeTxRunner{tx: tx, err: tc.runnerErr}, "AcadIQ University", "AY 2025-26")
 			h := NewHandler(repo)
 
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/institutional/overview", nil)
@@ -573,43 +305,11 @@ func TestHandlerGetOverviewWithPGRepositoryErrorsAndSuccess(t *testing.T) {
 
 	t.Run("200 returns live PGRepository DTO with provenance fields", func(t *testing.T) {
 		now := time.Date(2026, 4, 12, 11, 0, 0, 0, time.UTC)
-		tx := &fakeOverviewTx{
-			queryRowFn: func(sql string) pgx.Row {
-				switch {
-				case strings.Contains(sql, "GREATEST("):
-					return fakeRow{values: []any{now}}
-				case strings.Contains(sql, "FROM public.institution_settings"):
-					return fakeRow{values: []any{"AcadIQ University", "Executive Brief", "AY 2025-26", "SSDF LIVE", true, now}}
-				case strings.Contains(sql, "FROM public.v_overview_kpis"):
-					return fakeRow{values: []any{90.0, int64(9), int64(10), int64(1), int64(1), int64(0), int64(1)}}
-				default:
-					return fakeRow{err: pgx.ErrNoRows}
-				}
-			},
-			queryFn: func(sql string) (pgx.Rows, error) {
-				switch {
-				case strings.Contains(sql, "FROM public.v_framework_readiness"):
-					return &fakeRows{records: [][]any{
-						{"fw-1", "NAAC", "NAAC Accreditation", "IQAC", 10, int64(9), int64(1), int64(0), int64(10), 1, 90.0, "on_track", &now},
-					}}, nil
-				case strings.Contains(sql, "FROM public.v_data_confidence_mix"):
-					return &fakeRows{records: [][]any{
-						{"verified", "Verified Data", 90.0, "#10B981", int64(9)},
-						{"submitted", "Submitted Pending Review", 10.0, "#154CB3", int64(1)},
-						{"needs_review", "Needs Review", 0.0, "#F59E0B", int64(0)},
-						{"draft", "Draft / Unsubmitted", 0.0, "#64748B", int64(0)},
-					}}, nil
-				case strings.Contains(sql, "FROM public.executive_observations"):
-					return &fakeRows{records: [][]any{
-						{"obs-1", "info", "All good", "Details", []string{"NAAC"}, "IQAC", "acknowledged", now},
-					}}, nil
-				default:
-					return &fakeRows{}, nil
-				}
-			},
-		}
+		tx := &fakeOverviewTx{queryFn: func(string) (pgx.Rows, error) {
+			return &fakeRows{records: [][]any{{"NAAC", "verified", int64(9), int64(9), now, now}}}, nil
+		}}
 
-		h := NewHandler(NewPGRepository(&fakeTxRunner{tx: tx}, ""))
+		h := NewHandler(NewPGRepository(&fakeTxRunner{tx: tx}, "", "AY 2026-27"))
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/institutional/overview", nil)
 		req = req.WithContext(auth.WithClaims(req.Context(), claims))
 		rec := httptest.NewRecorder()
@@ -623,11 +323,11 @@ func TestHandlerGetOverviewWithPGRepositoryErrorsAndSuccess(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &dto); err != nil {
 			t.Fatalf("unmarshal failed: %v", err)
 		}
-		if len(dto.FrameworkReadiness) != 1 || dto.FrameworkReadiness[0].VerifiedCount == nil || *dto.FrameworkReadiness[0].VerifiedCount != 9 {
-			t.Fatalf("unexpected FrameworkReadiness provenance: %+v", dto.FrameworkReadiness)
+		if dto.InstitutionName != DefaultInstitutionName || dto.ReportingCycle != "AY 2026-27" || dto.LastUpdated != "2026-04-12T11:00:00Z" {
+			t.Fatalf("unexpected header: %+v", dto)
 		}
-		if len(dto.KeyObservations) != 1 || dto.KeyObservations[0].Status != "acknowledged" || dto.KeyObservations[0].CreatedAt != "2026-04-12T11:00:00Z" {
-			t.Fatalf("unexpected KeyObservations provenance: %+v", dto.KeyObservations)
+		if len(dto.FrameworkReadiness) != 6 || *dto.FrameworkReadiness[0].VerifiedCount != 9 || dto.FrameworkReadiness[0].ScorePct != 75 {
+			t.Fatalf("unexpected FrameworkReadiness: %+v", dto.FrameworkReadiness)
 		}
 	})
 }

@@ -1,10 +1,7 @@
 package overview
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -17,7 +14,6 @@ import (
 
 const (
 	defaultBriefLabel      = "Executive Brief"
-	defaultReportingCycle  = "AY 2025-26"
 	defaultDataLayerStatus = "SSDF LIVE"
 )
 
@@ -47,189 +43,194 @@ func (r *MemoryRepository) GetOverview(_ context.Context, _ string) (Payload, er
 	return payload, nil
 }
 
-// PGRepository loads live institutional overview snapshots from PostgreSQL via RLS-scoped transactions.
+// framework is one report the institution prepares: how many verified items it needs and how much
+// it weighs in the overall readiness.
+type framework struct {
+	code, name, owningUnit string
+	target                 int
+	weight                 float64
+}
+
+var frameworks = []framework{
+	{"NAAC", "NAAC Accreditation", "IQAC & Academic Affairs", 12, 25},
+	{"NIRF", "NIRF Rankings", "Institutional Ranking Cell", 10, 20},
+	{"ESG", "ESG & SDG Disclosures", "Centre for Sustainability & Operations", 10, 15},
+	{"AQAR", "AQAR Annual Quality Assurance", "IQAC Quality Secretariat", 8, 15},
+	{"IQAC", "IQAC Internal Quality Cell", "IQAC Executive Cell", 8, 15},
+	{"GOVERNANCE", "Statutory & Governance", "Registrar & Statutory Compliance", 8, 10},
+}
+
+var confidenceBuckets = []struct{ status, label, color string }{
+	{"verified", "Verified Data", "#10B981"},
+	{"submitted", "Submitted Pending Review", "#154CB3"},
+	{"needs_review", "Needs Review", "#F59E0B"},
+	{"draft", "Draft / Unsubmitted", "#64748B"},
+}
+
+// PGRepository computes the overview from the entered values, inside an RLS-scoped transaction.
 type PGRepository struct {
-	runner                 db.TxRunner
-	defaultInstitutionName string
+	runner          db.TxRunner
+	institutionName string
+	cycle           string
 }
 
 // NewPGRepository constructs a PostgreSQL-backed overview Repository.
-func NewPGRepository(runner db.TxRunner, defaultInstitutionName string) *PGRepository {
-	return &PGRepository{
-		runner:                 runner,
-		defaultInstitutionName: strings.TrimSpace(defaultInstitutionName),
+func NewPGRepository(runner db.TxRunner, institutionName, cycle string) *PGRepository {
+	name := strings.TrimSpace(institutionName)
+	if name == "" {
+		name = DefaultInstitutionName
 	}
+	return &PGRepository{runner: runner, institutionName: name, cycle: cycle}
 }
 
-type overviewKPIsRow struct {
-	OverallReadinessPct       float64
-	VerifiedSubmissions       int64
-	TotalSubmissions          int64
-	PendingReviewCount        int64
-	OpenObservationsCount     int64
-	CriticalObservationsCount int64
-	ActiveFrameworksCount     int64
+// entryCount summarises the entries of one framework that have one status.
+type entryCount struct {
+	framework, status string
+	entries, items    int64
+	lastActivity      time.Time
+	lastUpdate        time.Time
 }
 
-// GetOverview queries Module 01 settings, views, and observations inside an RLS-scoped transaction.
+// GetOverview counts the entered values and derives every figure from those counts.
 func (r *PGRepository) GetOverview(ctx context.Context, userID string) (Payload, error) {
 	if r == nil || r.runner == nil {
 		return Payload{}, db.ErrPoolUnavailable
 	}
-
-	out := Payload{
-		KPIs:               make([]KpiMetric, 0),
-		FrameworkReadiness: make([]FrameworkReadinessItem, 0),
-		KeyObservations:    make([]KeyObservationItem, 0),
-		DataConfidenceMix:  make([]DataConfidenceSegment, 0),
-	}
-
+	const query = `
+		SELECT framework, status, count(*), count(DISTINCT item_id),
+		       max(COALESCE(verified_at, created_at)), max(updated_at)
+		FROM app.v_entries
+		GROUP BY framework, status
+	`
+	var counts []entryCount
 	err := r.runner.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
-		autoDeriveKPIs, err := r.loadInstitutionSettings(ctx, tx, &out)
+		rows, err := tx.Query(ctx, query)
 		if err != nil {
 			return err
 		}
-
-		kpis, err := r.loadKPIs(ctx, tx, autoDeriveKPIs)
-		if err != nil {
-			return err
+		defer rows.Close()
+		for rows.Next() {
+			var c entryCount
+			if err := rows.Scan(&c.framework, &c.status, &c.entries, &c.items, &c.lastActivity, &c.lastUpdate); err != nil {
+				return err
+			}
+			counts = append(counts, c)
 		}
-		out.KPIs = kpis
-
-		frameworks, err := loadFrameworkReadiness(ctx, tx)
-		if err != nil {
-			return err
-		}
-		out.FrameworkReadiness = frameworks
-
-		mix, err := loadDataConfidenceMix(ctx, tx)
-		if err != nil {
-			return err
-		}
-		out.DataConfidenceMix = mix
-
-		observations, err := loadExecutiveObservations(ctx, tx)
-		if err != nil {
-			return err
-		}
-		out.KeyObservations = observations
-
-		lastUpdated, err := loadLastUpdated(ctx, tx)
-		if err != nil {
-			return err
-		}
-		out.LastUpdated = lastUpdated.UTC().Format(time.RFC3339)
-
-		return nil
+		return rows.Err()
 	})
 	if err != nil {
 		return Payload{}, err
 	}
 
+	out := summarize(counts, time.Now())
+	out.InstitutionName = r.institutionName
+	out.BriefLabel = defaultBriefLabel
+	out.ReportingCycle = r.cycle
+	out.DataLayerStatus = defaultDataLayerStatus
 	return out, nil
 }
 
-func (r *PGRepository) loadInstitutionSettings(ctx context.Context, tx pgx.Tx, out *Payload) (bool, error) {
-	var (
-		instName        = DefaultInstitutionName
-		briefLabel      = defaultBriefLabel
-		reportingCycle  = defaultReportingCycle
-		dataLayerStatus = defaultDataLayerStatus
-		autoDeriveKPIs  = true
-		updatedAt       time.Time
-	)
+// summarize turns the counts into the figures on the overview page. now is used as the last update
+// while nothing has been entered.
+func summarize(counts []entryCount, now time.Time) Payload {
+	readiness := make([]FrameworkReadinessItem, 0, len(frameworks))
+	byStatus := map[string]int64{}
+	var kpis overviewKPIsRow
+	var weighted, weights float64
+	var lastUpdate time.Time
 
-	const settingsQuery = `
-		SELECT
-			institution_name,
-			brief_label,
-			reporting_cycle,
-			data_layer_status,
-			auto_derive_kpis,
-			updated_at
-		FROM public.institution_settings
-		WHERE id = 1
-	`
-	err := tx.QueryRow(ctx, settingsQuery).Scan(
-		&instName,
-		&briefLabel,
-		&reportingCycle,
-		&dataLayerStatus,
-		&autoDeriveKPIs,
-		&updatedAt,
-	)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return false, err
-	}
-
-	out.InstitutionName = r.resolveInstitutionName(instName)
-	out.BriefLabel = briefLabel
-	out.ReportingCycle = reportingCycle
-	out.DataLayerStatus = dataLayerStatus
-	return autoDeriveKPIs, nil
-}
-
-func (r *PGRepository) resolveInstitutionName(dbName string) string {
-	trimmed := strings.TrimSpace(dbName)
-	if (trimmed == "" || trimmed == DefaultInstitutionName) && r.defaultInstitutionName != "" {
-		return r.defaultInstitutionName
-	}
-	if trimmed != "" {
-		return trimmed
-	}
-	return DefaultInstitutionName
-}
-
-func (r *PGRepository) loadKPIs(ctx context.Context, tx pgx.Tx, autoDeriveKPIs bool) ([]KpiMetric, error) {
-	if !autoDeriveKPIs {
-		const overrideQuery = `
-			SELECT kpis_override
-			FROM public.control_state_extensions
-			WHERE id = 1
-		`
-		var rawOverride []byte
-		err := tx.QueryRow(ctx, overrideQuery).Scan(&rawOverride)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return nil, err
+	for _, c := range counts {
+		byStatus[c.status] += c.entries
+		kpis.TotalSubmissions += c.entries
+		if c.lastUpdate.After(lastUpdate) {
+			lastUpdate = c.lastUpdate
 		}
-		if trimmed := bytes.TrimSpace(rawOverride); len(trimmed) > 0 {
-			var overrides []KpiMetric
-			if err := json.Unmarshal(trimmed, &overrides); err == nil && len(overrides) > 0 {
-				return overrides, nil
+	}
+	kpis.VerifiedSubmissions = byStatus["verified"]
+	kpis.PendingReviewCount = byStatus["submitted"] + byStatus["needs_review"]
+
+	for _, f := range frameworks {
+		var total, verified, pending, verifiedItems int
+		var lastActivity time.Time
+		for _, c := range counts {
+			if c.framework != f.code {
+				continue
+			}
+			total += int(c.entries)
+			switch c.status {
+			case "verified":
+				verified, verifiedItems = int(c.entries), int(c.items)
+			case "submitted", "needs_review":
+				pending += int(c.entries)
+			}
+			if c.lastActivity.After(lastActivity) {
+				lastActivity = c.lastActivity
 			}
 		}
+		score := roundTenth(min(100, float64(verifiedItems)*100/float64(f.target)))
+		weighted += score * f.weight
+		weights += f.weight
+		lastSynced := ""
+		if !lastActivity.IsZero() {
+			lastSynced = lastActivity.UTC().Format(time.RFC3339)
+		}
+		readiness = append(readiness, FrameworkReadinessItem{
+			ID:                  strings.ToLower(f.code),
+			Name:                f.name,
+			ShortCode:           f.code,
+			ScorePct:            score,
+			Status:              DeriveReadinessStatus(score),
+			SharedElementsCount: total,
+			OpenGapsCount:       max(0, f.target-verifiedItems),
+			OwningUnit:          f.owningUnit,
+			LastSyncedAt:        lastSynced,
+			TargetElements:      intPtr(f.target),
+			VerifiedCount:       intPtr(verified),
+			PendingCount:        intPtr(pending),
+		})
+	}
+	kpis.OverallReadinessPct = weighted / weights
+
+	var counted int64
+	for _, b := range confidenceBuckets {
+		counted += byStatus[b.status]
+	}
+	mix := make([]DataConfidenceSegment, 0, len(confidenceBuckets))
+	for _, b := range confidenceBuckets {
+		share := 0.0
+		if counted > 0 {
+			share = roundTenth(float64(byStatus[b.status]) * 100 / float64(counted))
+		}
+		mix = append(mix, DataConfidenceSegment{
+			ID: b.status, Label: b.label, Percentage: share, Color: b.color, ElementCount: intPtr(int(byStatus[b.status])),
+		})
 	}
 
-	const kpisQuery = `
-		SELECT
-			overall_readiness_pct,
-			verified_submissions,
-			total_submissions,
-			pending_review_count,
-			open_observations_count,
-			critical_observations_count,
-			active_frameworks_count
-		FROM public.v_overview_kpis
-	`
-	var row overviewKPIsRow
-	err := tx.QueryRow(ctx, kpisQuery).Scan(
-		&row.OverallReadinessPct,
-		&row.VerifiedSubmissions,
-		&row.TotalSubmissions,
-		&row.PendingReviewCount,
-		&row.OpenObservationsCount,
-		&row.CriticalObservationsCount,
-		&row.ActiveFrameworksCount,
-	)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
+	if lastUpdate.IsZero() {
+		lastUpdate = now
 	}
+	return Payload{
+		KPIs:               buildEmpiricalKPIs(kpis),
+		FrameworkReadiness: readiness,
+		KeyObservations:    []KeyObservationItem{},
+		DataConfidenceMix:  mix,
+		LastUpdated:        lastUpdate.UTC().Format(time.RFC3339),
+	}
+}
 
-	return buildEmpiricalKPIs(row), nil
+func roundTenth(v float64) float64 {
+	return math.Round(v*10) / 10
+}
+
+type overviewKPIsRow struct {
+	OverallReadinessPct float64
+	VerifiedSubmissions int64
+	TotalSubmissions    int64
+	PendingReviewCount  int64
 }
 
 func buildEmpiricalKPIs(row overviewKPIsRow) []KpiMetric {
-	readinessPct := math.Round(row.OverallReadinessPct*10) / 10
+	readinessPct := roundTenth(row.OverallReadinessPct)
 	readinessTone := "neutral"
 	if row.TotalSubmissions > 0 {
 		if readinessPct >= 80 {
@@ -257,25 +258,13 @@ func buildEmpiricalKPIs(row overviewKPIsRow) []KpiMetric {
 		pendingTone = "negative"
 	}
 
-	obsSubtext := "No critical flags"
-	obsDelta := ""
-	obsTone := "positive"
-	if row.CriticalObservationsCount > 0 {
-		obsSubtext = fmt.Sprintf("%d critical", row.CriticalObservationsCount)
-		obsDelta = obsSubtext
-		obsTone = "negative"
-	} else if row.OpenObservationsCount > 0 {
-		obsSubtext = "Active executive brief items"
-		obsTone = "neutral"
-	}
-
 	return []KpiMetric{
 		{
 			ID:        "overall-readiness",
 			Label:     "Overall Readiness",
 			Value:     readinessPct,
 			Unit:      "%",
-			Subtext:   fmt.Sprintf("Across %d active frameworks", row.ActiveFrameworksCount),
+			Subtext:   fmt.Sprintf("Across %d frameworks", len(frameworks)),
 			DeltaTone: readinessTone,
 			Accent:    "primary",
 		},
@@ -296,240 +285,5 @@ func buildEmpiricalKPIs(row overviewKPIsRow) []KpiMetric {
 			DeltaTone: pendingTone,
 			Accent:    "gold",
 		},
-		{
-			ID:        "open-observations",
-			Label:     "Open Observations",
-			Value:     row.OpenObservationsCount,
-			Subtext:   obsSubtext,
-			Delta:     obsDelta,
-			DeltaTone: obsTone,
-			Accent:    "gold",
-		},
 	}
-}
-
-func loadFrameworkReadiness(ctx context.Context, tx pgx.Tx) ([]FrameworkReadinessItem, error) {
-	const query = `
-		SELECT
-			id::text,
-			code,
-			name,
-			owning_unit,
-			target_elements,
-			verified_count,
-			submitted_count,
-			needs_review_count,
-			total_count,
-			open_gaps_count,
-			score_pct,
-			status::text,
-			last_synced_at
-		FROM public.v_framework_readiness
-		WHERE is_active = true
-		ORDER BY display_order ASC, code ASC
-	`
-	rows, err := tx.Query(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	items := make([]FrameworkReadinessItem, 0)
-	for rows.Next() {
-		var (
-			id, code, name, owningUnit, status string
-			targetElements, openGapsCount      int
-			verifiedCount, submittedCount      int64
-			needsReviewCount, totalCount       int64
-			scorePct                           float64
-			lastSyncedAt                       *time.Time
-		)
-		if err := rows.Scan(
-			&id,
-			&code,
-			&name,
-			&owningUnit,
-			&targetElements,
-			&verifiedCount,
-			&submittedCount,
-			&needsReviewCount,
-			&totalCount,
-			&openGapsCount,
-			&scorePct,
-			&status,
-			&lastSyncedAt,
-		); err != nil {
-			return nil, err
-		}
-
-		if status == "" {
-			status = DeriveReadinessStatus(scorePct)
-		}
-		lastSyncedStr := ""
-		if lastSyncedAt != nil && !lastSyncedAt.IsZero() {
-			lastSyncedStr = lastSyncedAt.UTC().Format(time.RFC3339)
-		}
-
-		items = append(items, FrameworkReadinessItem{
-			ID:                  id,
-			Name:                name,
-			ShortCode:           code,
-			ScorePct:            scorePct,
-			Status:              status,
-			SharedElementsCount: int(totalCount),
-			OpenGapsCount:       openGapsCount,
-			OwningUnit:          owningUnit,
-			LastSyncedAt:        lastSyncedStr,
-			TargetElements:      intPtr(targetElements),
-			VerifiedCount:       intPtr(int(verifiedCount)),
-			PendingCount:        intPtr(int(submittedCount + needsReviewCount)),
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-func loadDataConfidenceMix(ctx context.Context, tx pgx.Tx) ([]DataConfidenceSegment, error) {
-	const query = `
-		SELECT
-			id,
-			label,
-			percentage,
-			color,
-			element_count
-		FROM public.v_data_confidence_mix
-		ORDER BY CASE id
-			WHEN 'verified' THEN 1
-			WHEN 'submitted' THEN 2
-			WHEN 'needs_review' THEN 3
-			WHEN 'draft' THEN 4
-			ELSE 5
-		END ASC
-	`
-	rows, err := tx.Query(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	segments := make([]DataConfidenceSegment, 0)
-	for rows.Next() {
-		var (
-			id, label, color string
-			percentage       float64
-			elementCount     int64
-		)
-		if err := rows.Scan(&id, &label, &percentage, &color, &elementCount); err != nil {
-			return nil, err
-		}
-		segments = append(segments, DataConfidenceSegment{
-			ID:           id,
-			Label:        label,
-			Percentage:   percentage,
-			Color:        color,
-			ElementCount: intPtr(int(elementCount)),
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return segments, nil
-}
-
-func loadExecutiveObservations(ctx context.Context, tx pgx.Tx) ([]KeyObservationItem, error) {
-	const query = `
-		SELECT
-			id::text,
-			severity::text,
-			title,
-			description,
-			framework_tags,
-			owning_unit,
-			status::text,
-			created_at
-		FROM public.executive_observations
-		WHERE status IN ('open', 'acknowledged')
-		ORDER BY CASE severity
-			WHEN 'critical' THEN 1
-			WHEN 'warning' THEN 2
-			WHEN 'info' THEN 3
-			ELSE 4
-		END ASC, created_at DESC
-		LIMIT 20
-	`
-	rows, err := tx.Query(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	items := make([]KeyObservationItem, 0)
-	for rows.Next() {
-		var (
-			id, severity, title, description, owningUnit, status string
-			tags                                                 []string
-			createdAt                                            time.Time
-		)
-		if err := rows.Scan(
-			&id,
-			&severity,
-			&title,
-			&description,
-			&tags,
-			&owningUnit,
-			&status,
-			&createdAt,
-		); err != nil {
-			return nil, err
-		}
-
-		createdAtStr := ""
-		if !createdAt.IsZero() {
-			createdAtStr = createdAt.UTC().Format(time.RFC3339)
-		}
-
-		var copiedTags []string
-		if len(tags) > 0 {
-			copiedTags = make([]string, len(tags))
-			copy(copiedTags, tags)
-		}
-
-		items = append(items, KeyObservationItem{
-			ID:            id,
-			Severity:      severity,
-			Title:         title,
-			Description:   description,
-			FrameworkTags: copiedTags,
-			OwningUnit:    owningUnit,
-			Status:        status,
-			CreatedAt:     createdAtStr,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-func loadLastUpdated(ctx context.Context, tx pgx.Tx) (time.Time, error) {
-	const query = `
-		SELECT COALESCE(
-			GREATEST(
-				(SELECT MAX(updated_at) FROM public.institution_settings WHERE id = 1),
-				(SELECT MAX(updated_at) FROM public.submissions),
-				(SELECT MAX(updated_at) FROM public.executive_observations)
-			),
-			now()
-		)
-	`
-	var lastUpdated time.Time
-	if err := tx.QueryRow(ctx, query).Scan(&lastUpdated); err != nil {
-		return time.Time{}, err
-	}
-	if lastUpdated.IsZero() {
-		return time.Now().UTC(), nil
-	}
-	return lastUpdated, nil
 }

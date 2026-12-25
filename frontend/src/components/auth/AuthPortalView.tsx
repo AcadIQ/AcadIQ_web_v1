@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import { ChangePasswordView } from "@/components/auth/ChangePasswordView";
 import { TurnstileWidget } from "@/components/auth/TurnstileWidget";
-import { hydrateControlStateFromApi } from "@/lib/admin/controlStore";
 import { type AuthMeResponse } from "@/lib/api/auth";
 import {
   getMeModule1,
@@ -372,9 +371,6 @@ export function AuthPortalView() {
 
     setPassword("");
     setUiState("idle");
-    if (!isUsingMockBackend()) {
-      void hydrateControlStateFromApi(loginData.access_token);
-    }
     const role = (loginData.user.role as Module1Role) ?? "viewer";
     router.push(resolvePostLoginPath(role, readNextPath()));
     router.refresh();

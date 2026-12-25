@@ -1,5 +1,5 @@
 -- =============================================================================
--- Helpers for 04..06 (schema t, scratch databases only). Included with \ir.
+-- Helpers for 02..05 (schema t, scratch databases only). Included with \ir.
 -- =============================================================================
 \set ON_ERROR_STOP on
 
@@ -39,8 +39,8 @@ BEGIN
     END IF;
 END $$;
 
--- Test people, created as the table owner. Letters: a,b admin; c,d,e owner; f inactive
--- owner; 1 reviewer; 2 viewer; 3 owner who still has a one-time password.
+-- Test people, created as the table owner. Letters: a,b admin; c,d,e,1,2 other user;
+-- f disabled; 3 still has a one-time password.
 CREATE OR REPLACE FUNCTION t.u(p_letter text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
     SELECT ('aaaaaaaa-0000-4000-8000-00000000000' || p_letter)::uuid;
 $$;
@@ -49,9 +49,8 @@ CREATE OR REPLACE FUNCTION t.make_people() RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO auth.users (id, email)
     SELECT t.u(x), 'person-' || x || '@test.example' FROM unnest(string_to_array('a,b,c,d,e,f,1,2,3', ',')) x;
-    INSERT INTO public.users (id, full_name, username, email, role, active, must_change_password, temp_password_expires_at, invite_status)
-    SELECT t.u(x), 'Person ' || x, 'person-' || x, 'person-' || x || '@test.example', r::public.app_role, x <> 'f', x = '3',
+    INSERT INTO public.users (id, full_name, username, email, is_admin, active, must_change_password, temp_password_expires_at, invite_status)
+    SELECT t.u(x), 'Person ' || x, 'person-' || x, 'person-' || x || '@test.example', x IN ('a', 'b'), x <> 'f', x = '3',
            CASE WHEN x = '3' THEN now() + interval '1 day' END, CASE WHEN x = '3' THEN 'sent' ELSE 'accepted' END
-      FROM (VALUES ('a','admin'),('b','admin'),('c','owner'),('d','owner'),('e','owner'),('f','owner'),
-                   ('1','reviewer'),('2','viewer'),('3','owner')) p (x, r);
+      FROM unnest(string_to_array('a,b,c,d,e,f,1,2,3', ',')) x;
 END $$;

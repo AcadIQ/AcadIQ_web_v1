@@ -5,7 +5,7 @@ import { AdminControlCenterView } from "@/components/dashboard/admin/AdminContro
 export const metadata: Metadata = {
   title: "Platform Control Center | AcadIQ Admin",
   description:
-    "Unified administration console for institutional settings, overview KPIs, framework readiness, observations, modules, domain owners, and 5-level validation gates.",
+    "Add people, choose who is an admin, and enable or disable accounts.",
 };
 
 export default function AdminControlCenterPage() {
@@ -14,7 +14,7 @@ export default function AdminControlCenterPage() {
       activeModuleId={0}
       moduleEyebrow="ADMINISTRATION"
       title="Platform Control Center"
-      subtitle="Manage institutional cycle settings, executive KPIs, framework readiness, observations, module rollouts, domain owners, and 5-level validation gates."
+      subtitle="Add people, choose who is an admin, and enable or disable accounts."
       requireAdmin
     >
       <AdminControlCenterView />

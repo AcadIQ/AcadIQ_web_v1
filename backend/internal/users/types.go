@@ -32,7 +32,7 @@ const (
 	// UserStatusPending selects enabled accounts that still have to change their one-time password.
 	UserStatusPending = "pending"
 
-	// SignInMethodPassword is the only sign-in method recorded in login_events.
+	// SignInMethodPassword is the only sign-in method recorded in activity_log.
 	SignInMethodPassword = "password"
 	// SignInResultSuccess marks an accepted sign-in.
 	SignInResultSuccess = "success"
@@ -111,7 +111,7 @@ type ListUsersFilter struct {
 	Cursor string
 	// Query matches a substring of full_name, email or username, ignoring case.
 	Query string
-	// Role is any of the five public.app_role values.
+	// Role is admin or owner.
 	Role string
 	// Status is UserStatusActive, UserStatusDisabled or UserStatusPending.
 	Status string
@@ -164,20 +164,9 @@ type ResendInviteResponse struct {
 	Warnings []string   `json:"warnings,omitempty"`
 }
 
-// IsValidRole reports whether role can be assigned to an account. Accounts that already hold
-// reviewer, viewer or guest keep working, but those roles cannot be newly assigned.
+// IsValidRole reports whether role is one an account can have: admin (is_admin) or owner (everyone else).
 func IsValidRole(role string) bool {
 	return role == "admin" || role == "owner"
-}
-
-// isKnownRole reports whether role is one of the five public.app_role values.
-func isKnownRole(role string) bool {
-	switch role {
-	case "admin", "owner", "reviewer", "viewer", "guest":
-		return true
-	default:
-		return false
-	}
 }
 
 func isKnownStatus(status string) bool {
@@ -327,7 +316,7 @@ func normalizeListFilter(filter ListUsersFilter) (ListUsersFilter, error) {
 		return ListUsersFilter{}, fmt.Errorf("%w: q must be at most %d characters", ErrInvalidFilter, MaxListQueryLength)
 	}
 	filter.Role = strings.ToLower(strings.TrimSpace(filter.Role))
-	if filter.Role != "" && !isKnownRole(filter.Role) {
+	if filter.Role != "" && !IsValidRole(filter.Role) {
 		return ListUsersFilter{}, fmt.Errorf("%w: role must be one of admin, owner, reviewer, viewer, guest", ErrInvalidFilter)
 	}
 	filter.Status = strings.ToLower(strings.TrimSpace(filter.Status))

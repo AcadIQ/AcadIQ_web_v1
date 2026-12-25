@@ -92,7 +92,11 @@ export function KpiSummaryStrip({ kpis, className }: KpiSummaryStripProps) {
   }
 
   const colClass =
-    kpiCards.length <= 4 ? "lg:grid-cols-4" : "lg:grid-cols-5";
+    kpiCards.length <= 3
+      ? "lg:grid-cols-3"
+      : kpiCards.length === 4
+        ? "lg:grid-cols-4"
+        : "lg:grid-cols-5";
 
   const gridClasses = [
     "grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch",

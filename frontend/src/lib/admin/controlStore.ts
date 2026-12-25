@@ -31,12 +31,7 @@ import {
   type SdgCoverageRow,
   type SustainabilityNoteItem,
 } from "@/data/esgMock";
-import {
-  buildAuthHeaders,
-  deriveReadinessStatus,
-  getApiBaseUrl,
-} from "@/lib/api/overview";
-import { getSupabaseAccessToken } from "@/lib/supabase/client";
+import { deriveReadinessStatus } from "@/lib/api/overview";
 import { clearSessionIdentity } from "@/lib/session/sessionIdentity";
 import type {
   DataConfidenceSegment,
@@ -50,13 +45,10 @@ import type {
 export const DEFAULT_INSTITUTION_NAME = "AcadIQ University";
 export const CONTROL_STORAGE_KEY = "acadiq_control_state_v1";
 const CONTROL_EVENT_NAME = "acadiq-control-state-changed";
-const CONTROL_STATE_ENDPOINT_PATH = "/api/v1/admin/control-state";
-const API_PUT_DEBOUNCE_MS = 450;
 
 export type ModuleRolloutStatus = "live" | "queued" | "maintenance";
 export type ValidationGateMode = "blocking" | "advisory";
 export type ConnectorStatus = "connected" | "syncing" | "attention";
-export type ControlSyncStatus = "synced" | "saving" | "local-only" | "error";
 
 export type ManagedUserRole = "admin" | "owner" | "reviewer" | "viewer" | "guest";
 export type ManagedUserStatus = "active" | "invited" | "suspended";
@@ -188,10 +180,6 @@ export interface AcadIQControlState {
 export interface ControlStoreSnapshot {
   state: AcadIQControlState;
   hasPersistedOverrides: boolean;
-  syncStatus: ControlSyncStatus;
-  syncError: string | null;
-  isHydrating: boolean;
-  lastSyncedAt: string | null;
 }
 
 const DEFAULT_CONNECTORS: DataConnectorControl[] = [
@@ -1128,10 +1116,6 @@ export function writeStoredControlState(
 }
 
 export function clearStoredControlState(emitEvent = true): void {
-  hydratedForToken = null;
-  inFlightHydrationToken = null;
-  inFlightHydrationPromise = null;
-
   if (typeof window === "undefined") {
     return;
   }
@@ -1163,121 +1147,6 @@ export function appendAuditEntry(
 }
 
 // ---------------------------------------------------------------------------
-// Go API Integration Helpers (GET / PUT /api/v1/admin/control-state)
-// ---------------------------------------------------------------------------
-
-export interface ControlApiResult {
-  ok: boolean;
-  state?: AcadIQControlState;
-  status?: number;
-  error?: string;
-}
-
-async function extractApiError(response: Response): Promise<string> {
-  try {
-    const payload = (await response.json()) as {
-      error?: unknown;
-      message?: unknown;
-    };
-    if (typeof payload.error === "string" && payload.error.trim()) {
-      return payload.error;
-    }
-    if (typeof payload.message === "string" && payload.message.trim()) {
-      return payload.message;
-    }
-  } catch {
-    // Ignore malformed JSON error bodies.
-  }
-  return response.statusText || `HTTP ${response.status}`;
-}
-
-export async function fetchControlStateFromApi(
-  accessToken: string,
-): Promise<ControlApiResult> {
-  const baseUrl = getApiBaseUrl();
-  if (!baseUrl) {
-    return { ok: false, error: "API base URL not configured." };
-  }
-
-  try {
-    const response = await fetch(`${baseUrl}${CONTROL_STATE_ENDPOINT_PATH}`, {
-      method: "GET",
-      headers: buildAuthHeaders(accessToken),
-      cache: "no-store",
-    });
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        status: response.status,
-        error: await extractApiError(response),
-      };
-    }
-
-    const raw: unknown = await response.json();
-    const normalized = normalizeParsedControlState(
-      raw as Partial<AcadIQControlState>,
-    );
-    if (!normalized) {
-      return {
-        ok: false,
-        status: response.status,
-        error: "Invalid control state payload returned by API.",
-      };
-    }
-
-    return { ok: true, state: normalized, status: response.status };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Network error",
-    };
-  }
-}
-
-export async function saveControlStateToApi(
-  state: AcadIQControlState,
-  accessToken: string,
-): Promise<ControlApiResult> {
-  const baseUrl = getApiBaseUrl();
-  if (!baseUrl) {
-    return { ok: false, error: "API base URL not configured." };
-  }
-
-  try {
-    const response = await fetch(`${baseUrl}${CONTROL_STATE_ENDPOINT_PATH}`, {
-      method: "PUT",
-      headers: buildAuthHeaders(accessToken, true),
-      cache: "no-store",
-      body: JSON.stringify(state),
-    });
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        status: response.status,
-        error: await extractApiError(response),
-      };
-    }
-
-    const raw: unknown = await response.json();
-    const normalized = normalizeParsedControlState(
-      raw as Partial<AcadIQControlState>,
-    );
-    return {
-      ok: true,
-      state: normalized ?? state,
-      status: response.status,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : "Network error",
-    };
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Shared External Store Singleton (eliminates per-hook duplicate parsing &
 // side-effects inside React setState updaters)
 // ---------------------------------------------------------------------------
@@ -1285,113 +1154,43 @@ export async function saveControlStateToApi(
 const SERVER_SNAPSHOT: ControlStoreSnapshot = {
   state: createDefaultControlState(),
   hasPersistedOverrides: false,
-  syncStatus: "local-only",
-  syncError: null,
-  isHydrating: false,
-  lastSyncedAt: null,
 };
 
 let storeSnapshot: ControlStoreSnapshot = SERVER_SNAPSHOT;
 let lastKnownStorageRaw: string | null | undefined = undefined;
-const fullListeners = new Set<() => void>();
-const overviewListeners = new Set<() => void>();
-const shellMetaListeners = new Set<() => void>();
-
+const listeners = new Set<() => void>();
 let windowListenersAttached = false;
-let hydratedForToken: string | null = null;
-let inFlightHydrationToken: string | null = null;
-let inFlightHydrationPromise: Promise<void> | null = null;
-let apiPutTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingRemoteState: AcadIQControlState | null = null;
-let revisionCounter = 0;
-
-function totalSubscribers(): number {
-  return (
-    fullListeners.size + overviewListeners.size + shellMetaListeners.size
-  );
-}
-
 function getServerSnapshot(): ControlStoreSnapshot {
   return SERVER_SNAPSHOT;
 }
 
 function updateSnapshot(next: ControlStoreSnapshot): void {
-  const prev = storeSnapshot;
   storeSnapshot = next;
-
-  for (const listener of fullListeners) {
+  for (const listener of listeners) {
     listener();
   }
+}
 
-  if (
-    prev.hasPersistedOverrides !== next.hasPersistedOverrides ||
-    prev.state.overview !== next.state.overview
-  ) {
-    for (const listener of overviewListeners) {
-      listener();
-    }
-  }
-
-  if (
-    prev.hasPersistedOverrides !== next.hasPersistedOverrides ||
-    prev.state.overview.institutionName !==
-      next.state.overview.institutionName ||
-    prev.state.overview.dataLayerStatus !== next.state.overview.dataLayerStatus
-  ) {
-    for (const listener of shellMetaListeners) {
-      listener();
-    }
-  }
+function snapshotFromRaw(raw: string | null): ControlStoreSnapshot {
+  const parsed = parseControlStateRaw(raw);
+  return {
+    state: parsed ?? createDefaultControlState(),
+    hasPersistedOverrides: parsed !== null,
+  };
 }
 
 function syncSnapshotFromStorage(raw: string | null): void {
   lastKnownStorageRaw = raw;
-  const parsed = parseControlStateRaw(raw);
-  if (parsed) {
-    updateSnapshot({
-      state: parsed,
-      hasPersistedOverrides: true,
-      syncStatus: storeSnapshot.syncStatus === "synced" ? "synced" : "local-only",
-      syncError: null,
-      isHydrating: storeSnapshot.isHydrating,
-      lastSyncedAt: storeSnapshot.lastSyncedAt,
-    });
-  } else {
-    updateSnapshot({
-      state: createDefaultControlState(),
-      hasPersistedOverrides: false,
-      syncStatus: "local-only",
-      syncError: null,
-      isHydrating: false,
-      lastSyncedAt: null,
-    });
-  }
+  updateSnapshot(snapshotFromRaw(raw));
 }
 
 function getClientSnapshot(): ControlStoreSnapshot {
   // Detect external localStorage changes/clears while unmounted (e.g. test cleanup).
-  if (totalSubscribers() === 0 && typeof window !== "undefined") {
+  if (listeners.size === 0 && typeof window !== "undefined") {
     const raw = safeReadRawStorage();
     if (raw !== lastKnownStorageRaw) {
       lastKnownStorageRaw = raw;
-      const parsed = parseControlStateRaw(raw);
-      storeSnapshot = parsed
-        ? {
-            state: parsed,
-            hasPersistedOverrides: true,
-            syncStatus: "local-only",
-            syncError: null,
-            isHydrating: false,
-            lastSyncedAt: null,
-          }
-        : {
-            state: createDefaultControlState(),
-            hasPersistedOverrides: false,
-            syncStatus: "local-only",
-            syncError: null,
-            isHydrating: false,
-            lastSyncedAt: null,
-          };
+      storeSnapshot = snapshotFromRaw(raw);
     }
   }
   return storeSnapshot;
@@ -1419,7 +1218,7 @@ function attachWindowListenersIfNeeded(): void {
 function detachWindowListenersIfIdle(): void {
   if (
     !windowListenersAttached ||
-    totalSubscribers() > 0 ||
+    listeners.size > 0 ||
     typeof window === "undefined"
   ) {
     return;
@@ -1429,229 +1228,19 @@ function detachWindowListenersIfIdle(): void {
   window.removeEventListener("storage", handleStorageEvent);
 }
 
-export async function hydrateControlStateFromApi(
-  explicitToken?: string | null,
-): Promise<void> {
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  const baseUrl = getApiBaseUrl();
-  if (!baseUrl) {
-    return;
-  }
-
-  const token = explicitToken ?? (await getSupabaseAccessToken());
-  if (!token) {
-    return;
-  }
-
-  if (inFlightHydrationToken === token && inFlightHydrationPromise) {
-    return inFlightHydrationPromise;
-  }
-
-  inFlightHydrationToken = token;
-  const startRevision = revisionCounter;
-  updateSnapshot({
-    ...storeSnapshot,
-    isHydrating: true,
-    syncError: null,
-  });
-
-  const runHydration = (async () => {
-    try {
-      const result = await fetchControlStateFromApi(token);
-      if (revisionCounter !== startRevision) {
-        // User already made newer local edits or auth state changed while GET was in flight.
-        if (storeSnapshot.isHydrating) {
-          updateSnapshot({
-            ...storeSnapshot,
-            isHydrating: false,
-          });
-        }
-        return;
-      }
-
-      if (result.ok && result.state) {
-        hydratedForToken = token;
-        const serialized = writeStoredControlState(result.state, false);
-        lastKnownStorageRaw = serialized;
-        updateSnapshot({
-          state: result.state,
-          hasPersistedOverrides: true,
-          syncStatus: "synced",
-          syncError: null,
-          isHydrating: false,
-          lastSyncedAt: new Date().toISOString(),
-        });
-        return;
-      }
-
-      if (result.status === 401 || result.status === 403) {
-        hydratedForToken = null;
-      }
-      updateSnapshot({
-        ...storeSnapshot,
-        syncStatus: "error",
-        syncError:
-          result.error ??
-          (result.status === 401 || result.status === 403
-            ? "Authentication required to sync with API."
-            : "Failed to load control state from API."),
-        isHydrating: false,
-      });
-    } finally {
-      if (inFlightHydrationToken === token) {
-        inFlightHydrationToken = null;
-        inFlightHydrationPromise = null;
-      }
-    }
-  })();
-
-  inFlightHydrationPromise = runHydration;
-  return runHydration;
-}
-
-function ensureApiHydrationStarted(): void {
-  if (typeof window === "undefined" || !getApiBaseUrl()) {
-    return;
-  }
-  void getSupabaseAccessToken().then((token) => {
-    if (!token) {
-      return;
-    }
-    if (hydratedForToken === token || inFlightHydrationToken === token) {
-      return;
-    }
-    void hydrateControlStateFromApi(token);
-  });
-}
-
-async function flushRemoteSave(targetRevision: number): Promise<void> {
-  const stateToSave = pendingRemoteState;
-  if (!stateToSave) {
-    return;
-  }
-
-  const baseUrl = getApiBaseUrl();
-  if (!baseUrl) {
-    pendingRemoteState = null;
-    updateSnapshot({
-      ...storeSnapshot,
-      syncStatus: "local-only",
-      syncError: null,
-    });
-    return;
-  }
-
-  const token = await getSupabaseAccessToken();
-  if (!token) {
-    pendingRemoteState = null;
-    updateSnapshot({
-      ...storeSnapshot,
-      syncStatus: "local-only",
-      syncError: null,
-    });
-    return;
-  }
-
-  updateSnapshot({
-    ...storeSnapshot,
-    syncStatus: "saving",
-    syncError: null,
-  });
-
-  const result = await saveControlStateToApi(stateToSave, token);
-  if (revisionCounter !== targetRevision) {
-    // Newer mutation queued; let the newer flush determine final sync status.
-    return;
-  }
-
-  pendingRemoteState = null;
-
-  if (result.ok) {
-    const nextState = result.state ?? storeSnapshot.state;
-    const serialized = writeStoredControlState(nextState, false);
-    lastKnownStorageRaw = serialized;
-    updateSnapshot({
-      state: nextState,
-      hasPersistedOverrides: true,
-      syncStatus: "synced",
-      syncError: null,
-      isHydrating: storeSnapshot.isHydrating,
-      lastSyncedAt: new Date().toISOString(),
-    });
-    return;
-  }
-
-  const errorMessage =
-    result.status === 403
-      ? "Admin role required to save server overrides (kept locally)."
-      : result.status === 401
-        ? "Session expired — sign in to persist overrides to server."
-        : (result.error ?? "Failed to sync control state to API.");
-
-  updateSnapshot({
-    ...storeSnapshot,
-    syncStatus: "error",
-    syncError: errorMessage,
-  });
-}
-
-function scheduleRemoteSave(nextState: AcadIQControlState, immediate = false): void {
-  if (typeof window === "undefined" || !getApiBaseUrl()) {
-    return;
-  }
-
-  pendingRemoteState = nextState;
-  const targetRevision = revisionCounter;
-
-  if (apiPutTimer !== null) {
-    clearTimeout(apiPutTimer);
-    apiPutTimer = null;
-  }
-
-  if (immediate) {
-    void flushRemoteSave(targetRevision);
-    return;
-  }
-
-  apiPutTimer = setTimeout(() => {
-    apiPutTimer = null;
-    void flushRemoteSave(targetRevision);
-  }, API_PUT_DEBOUNCE_MS);
-}
-
-function subscribeChannel(
-  channel: Set<() => void>,
-  listener: () => void,
-): () => void {
+function subscribe(listener: () => void): () => void {
   attachWindowListenersIfNeeded();
-  channel.add(listener);
-  ensureApiHydrationStarted();
+  listeners.add(listener);
 
   return () => {
-    channel.delete(listener);
+    listeners.delete(listener);
     detachWindowListenersIfIdle();
   };
-}
-
-function subscribeFull(listener: () => void): () => void {
-  return subscribeChannel(fullListeners, listener);
-}
-
-function subscribeOverview(listener: () => void): () => void {
-  return subscribeChannel(overviewListeners, listener);
-}
-
-function subscribeShellMeta(listener: () => void): () => void {
-  return subscribeChannel(shellMetaListeners, listener);
 }
 
 function commitStoreState(
   updater: (prev: AcadIQControlState) => AcadIQControlState,
   audit?: { action: string; target: string },
-  options?: { immediateSync?: boolean },
 ): void {
   const prev = storeSnapshot.state;
   const nextBase = updater(prev);
@@ -1675,13 +1264,10 @@ function commitStoreState(
     lastUpdated: new Date().toISOString(),
   };
 
-  // Preserve server-computed empirical KPIs when unrelated control fields change,
-  // or when toggling auto-derive back on against a live backend API.
+  // Edits to unrelated fields keep the KPI values as they are.
   if (
     nextBase.autoDeriveKpis &&
-    (frameworksChanged ||
-      confidenceMixChanged ||
-      (autoDeriveToggledOn && !getApiBaseUrl()))
+    (frameworksChanged || confidenceMixChanged || autoDeriveToggledOn)
   ) {
     nextOverview = {
       ...nextOverview,
@@ -1733,30 +1319,16 @@ function commitStoreState(
       : nextBase.auditLog,
   };
 
-  revisionCounter += 1;
   const serialized = writeStoredControlState(nextState, false);
   lastKnownStorageRaw = serialized;
 
   updateSnapshot({
     state: nextState,
     hasPersistedOverrides: true,
-    syncStatus: getApiBaseUrl() ? storeSnapshot.syncStatus : "local-only",
-    syncError: null,
-    isHydrating: storeSnapshot.isHydrating,
-    lastSyncedAt: storeSnapshot.lastSyncedAt,
   });
-
-  scheduleRemoteSave(nextState, options?.immediateSync ?? false);
 }
 
 function resetStoreState(): void {
-  if (apiPutTimer !== null) {
-    clearTimeout(apiPutTimer);
-    apiPutTimer = null;
-  }
-  pendingRemoteState = null;
-  revisionCounter += 1;
-
   clearStoredControlState(false);
   lastKnownStorageRaw = null;
 
@@ -1764,16 +1336,12 @@ function resetStoreState(): void {
   updateSnapshot({
     state: defaultState,
     hasPersistedOverrides: false,
-    syncStatus: "local-only",
-    syncError: null,
-    isHydrating: false,
-    lastSyncedAt: null,
   });
 }
 
 /**
- * Resets the in-memory control store cache, localStorage overrides, and
- * API hydration latch.
+ * Resets the in-memory control store cache, and localStorage
+ * overrides.
  */
 export function resetControlCache(): void {
   resetStoreState();
@@ -1789,12 +1357,12 @@ export function clearControlStateOnAuthChange(): void {
 }
 
 /**
- * Hydration-safe hook syncing AcadIQ admin state via a shared external store,
- * localStorage cache, and authenticated Go API (`GET` / `PUT /api/v1/admin/control-state`).
+ * Hydration-safe hook over the browser-local settings store. Nothing here is
+ * sent to the server: it drives the module previews only.
  */
 export function useAcadIQControlState() {
   const snapshot = useSyncExternalStore(
-    subscribeFull,
+    subscribe,
     getClientSnapshot,
     getServerSnapshot,
   );
@@ -1813,144 +1381,11 @@ export function useAcadIQControlState() {
     resetStoreState();
   }, []);
 
-  const runValidationSweep = useCallback(() => {
-    commitStoreState(
-      (prev) => ({
-        ...prev,
-        overview: {
-          ...prev.overview,
-          dataLayerStatus: "Live Data Layer",
-        },
-        connectors: prev.connectors.map((conn) => ({
-          ...conn,
-          status: "connected",
-          lastSyncedAt: new Date().toISOString(),
-        })),
-        validationGates: prev.validationGates.map((gate) => ({
-          ...gate,
-          passRatePct: gate.enabled
-            ? Math.min(100, gate.passRatePct + (gate.passRatePct < 98 ? 1 : 0))
-            : gate.passRatePct,
-        })),
-      }),
-      {
-        action: "Executed 5-level validation sweep & connector sync",
-        target: "All 7 Intake Channels",
-      },
-      { immediateSync: true },
-    );
-  }, []);
-
-  const syncConnector = useCallback((connectorId: string) => {
-    commitStoreState(
-      (prev) => {
-        const targetConn = prev.connectors.find((c) => c.id === connectorId);
-        return {
-          ...prev,
-          connectors: prev.connectors.map((conn) =>
-            conn.id === connectorId
-              ? {
-                  ...conn,
-                  status: "connected",
-                  lastSyncedAt: new Date().toISOString(),
-                  recordsSynced: conn.recordsSynced + 12,
-                }
-              : conn,
-          ),
-          auditLog: targetConn
-            ? appendAuditEntry(
-                prev.auditLog,
-                "Synced institutional connector",
-                targetConn.name,
-              )
-            : prev.auditLog,
-        };
-      },
-      undefined,
-      { immediateSync: true },
-    );
-  }, []);
-
-  const refreshFromApi = useCallback(async () => {
-    await hydrateControlStateFromApi();
-  }, []);
-
   return {
     state: snapshot.state,
     hasPersistedOverrides: snapshot.hasPersistedOverrides,
-    syncStatus: snapshot.syncStatus,
-    syncError: snapshot.syncError,
-    isHydrating: snapshot.isHydrating,
-    lastSyncedAt: snapshot.lastSyncedAt,
     commitState,
     resetState,
-    runValidationSweep,
-    syncConnector,
-    refreshFromApi,
-  };
-}
-
-/**
- * Returns the current non-state synchronization status and hydration metadata.
- */
-export function getControlSyncState(): {
-  syncStatus: ControlSyncStatus;
-  syncError: string | null;
-  isHydrating: boolean;
-  lastSyncedAt: string | null;
-  hasPersistedOverrides: boolean;
-} {
-  return {
-    syncStatus: storeSnapshot.syncStatus,
-    syncError: storeSnapshot.syncError,
-    isHydrating: storeSnapshot.isHydrating,
-    lastSyncedAt: storeSnapshot.lastSyncedAt,
-    hasPersistedOverrides: storeSnapshot.hasPersistedOverrides,
-  };
-}
-
-export const hydrateControlStateFromBackend = hydrateControlStateFromApi;
-export const clearControlStateCache = clearControlStateOnAuthChange;
-export const useControlState = useAcadIQControlState;
-
-/**
- * Narrow subscription returning the live synced overview payload when persisted
- * overrides exist, avoiding re-renders when unrelated admin tabs change.
- */
-export function useSyncedOverviewData(
-  fallbackData: InstitutionalOverviewPayload,
-): InstitutionalOverviewPayload {
-  const snapshot = useSyncExternalStore(
-    subscribeOverview,
-    getClientSnapshot,
-    getServerSnapshot,
-  );
-  return snapshot.hasPersistedOverrides ? snapshot.state.overview : fallbackData;
-}
-
-/**
- * Narrow subscription for DashboardShell header/sidebar institution metadata.
- */
-export function useDashboardShellMeta(
-  defaultInstitutionName: string,
-  defaultDataLayerStatus: string,
-): { institutionName: string; dataLayerStatus: string } {
-  const snapshot = useSyncExternalStore(
-    subscribeShellMeta,
-    getClientSnapshot,
-    getServerSnapshot,
-  );
-
-  if (snapshot.hasPersistedOverrides) {
-    return {
-      institutionName: snapshot.state.overview.institutionName,
-      dataLayerStatus: snapshot.state.overview.dataLayerStatus,
-    };
-  }
-
-  return {
-    institutionName: defaultInstitutionName,
-    dataLayerStatus: defaultDataLayerStatus,
   };
 }
 
@@ -1987,13 +1422,4 @@ export function useSyncedRankingData(): RankingControlSlice {
 export function useSyncedEsgData(): EsgControlSlice {
   const { state, hasPersistedOverrides } = useAcadIQControlState();
   return hasPersistedOverrides ? state.esg : DEFAULT_ESG_FALLBACK;
-}
-
-export function createNewObservation(
-  partial: Omit<KeyObservationItem, "id">,
-): KeyObservationItem {
-  return {
-    ...partial,
-    id: `obs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-  };
 }
