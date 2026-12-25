@@ -151,6 +151,13 @@ function formatDateLabel(value: string | null, emptyLabel: string): string {
   });
 }
 
+function emailFailureMessage(email: string, warnings?: string[]): string {
+  const reason =
+    warnings?.find((warning) => warning !== "email_delivery_failed") ??
+    "email_delivery_failed";
+  return `Email delivery failed for ${email} (${reason}). Retry sending their invitation.`;
+}
+
 function formatUsersApiError(
   result: {
     status?: number;
@@ -447,7 +454,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     if (emailFailed) {
       setDeliveryWarning({
         user: created.user,
-        message: `Email delivery failed for ${created.user.email} (email_delivery_failed). Retry sending their invitation.`,
+        message: emailFailureMessage(created.user.email, created.warnings),
       });
     } else {
       setDeliveryWarning(null);
@@ -493,7 +500,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       if (emailFailed) {
         setDeliveryWarning({
           user: updatedUser,
-          message: `Email delivery failed for ${updatedUser.email} (email_delivery_failed). Retry sending their invitation.`,
+          message: emailFailureMessage(updatedUser.email, result.data.warnings),
         });
       } else {
         setDeliveryWarning((prev) =>

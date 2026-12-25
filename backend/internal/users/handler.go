@@ -461,8 +461,18 @@ func (h *Handler) sendInviteEmail(ctx context.Context, user UserRecord, tempPass
 		ExpiresAt:       expiresAt,
 	})
 	if err != nil {
-		h.logWarn("invite email delivery failed", "user_id", user.ID, "invite_seq", user.InviteSeq)
-		return "failed", []string{"email_delivery_failed"}
+		warnings := []string{"email_delivery_failed"}
+		// Only errors that offer a fixed, secret-free reason are repeated to the admin and the log.
+		var why interface{ DeliveryReason() string }
+		reason := ""
+		if errors.As(err, &why) {
+			reason = why.DeliveryReason()
+		}
+		if reason != "" {
+			warnings = append(warnings, reason)
+		}
+		h.logWarn("invite email delivery failed", "user_id", user.ID, "invite_seq", user.InviteSeq, "reason", reason)
+		return "failed", warnings
 	}
 	return "sent", nil
 }

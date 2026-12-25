@@ -115,6 +115,17 @@ func (e *DeliveryError) Error() string {
 	return "resend delivery failed"
 }
 
+// DeliveryReason is a short fixed phrase saying why delivery failed, safe to show an admin.
+func (e *DeliveryError) DeliveryReason() string {
+	if e == nil {
+		return ""
+	}
+	if e.StatusCode > 0 {
+		return fmt.Sprintf("resend: status %d", e.StatusCode)
+	}
+	return e.Reason
+}
+
 // Unwrap allows matching against ErrEmailDeliveryFailed via errors.Is.
 func (e *DeliveryError) Unwrap() error {
 	return ErrEmailDeliveryFailed
