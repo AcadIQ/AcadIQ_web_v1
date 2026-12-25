@@ -332,6 +332,8 @@ describe("UsersTab", () => {
 
     const alertBanner = await screen.findByRole("alert");
     expect(alertBanner).toHaveTextContent("email_delivery_failed");
+    expect(screen.getByText(/^Account created for /)).toBeInTheDocument();
+    expect(screen.queryByText(/^Invitation sent to /)).not.toBeInTheDocument();
 
     const retryButton = within(alertBanner).getByRole("button", {
       name: "Resend invite",

@@ -445,7 +445,11 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       created.invite.status === "failed" ||
       created.user.invite_status === "failed";
 
-    setStatusMessage(`Invitation sent to ${created.user.email}`);
+    setStatusMessage(
+      emailFailed
+        ? `Account created for ${created.user.email}`
+        : `Invitation sent to ${created.user.email}`,
+    );
     if (emailFailed) {
       setDeliveryWarning({
         user: created.user,
