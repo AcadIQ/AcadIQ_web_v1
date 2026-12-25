@@ -58,6 +58,8 @@ type Config struct {
 	AppResetURL            string
 	LoginLockoutWindow     time.Duration
 	DBQueryTimeout         time.Duration
+	// OnVercel is true when Vercel runs the server (it sets VERCEL=1 itself).
+	OnVercel bool
 }
 
 // Load reads configuration from process environment variables, falling back to a local
@@ -214,6 +216,7 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("invalid TRUSTED_PROXY_CIDRS: %w", err)
 	}
 
+	vercel, _ := lookup("VERCEL")
 	dbURL, _ := lookup("DATABASE_URL")
 	institutionName, _ := lookup("INSTITUTION_NAME")
 	supabaseURL, _ := lookup("SUPABASE_URL")
@@ -286,6 +289,7 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		AppResetURL:            resetURL,
 		LoginLockoutWindow:     loginLockoutWindow,
 		DBQueryTimeout:         queryTimeout,
+		OnVercel:               strings.TrimSpace(vercel) == "1",
 	}, nil
 }
 

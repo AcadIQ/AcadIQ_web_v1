@@ -37,13 +37,22 @@ Canonical specification:
 
 ---
 
+## Deploying on Vercel
+
+[`vercel.json`](./vercel.json) selects Vercel's Go server preset and runs it in Tokyo (`hnd1`), next to the database. In the Vercel project:
+
+1. **Root Directory** `backend`, and a **Production Branch** that contains this code.
+2. Add the settings from `.env.example`. Leave out `PORT` and `TRUSTED_PROXY_CIDRS`. `ENV=production` needs `TURNSTILE_SECRET_KEY` and `https` addresses in `APP_LOGIN_URL`.
+3. Keep "Automatically expose System Environment Variables" on. The server uses `VERCEL=1` to read the client address from `X-Vercel-Forwarded-For`, and to finish the password reset email before it replies.
+4. After changing a setting, redeploy, then open `/healthz`; it should show `"status":"ok"`.
+
 ## Environment Setup
 
 Copy [`backend/.env.example`](./.env.example) to `backend/.env` and replace placeholder values (never commit `.env` or real secrets):
 
 - **`DATABASE_URL`**: Connect as least-privilege role `ssdf_app` via Supavisor transaction-mode pooler (port `6543`).
 - **`ENV`**: `development` | `staging` | `production`. When `ENV != "development"`, `TURNSTILE_SECRET_KEY` is required (fail-closed) and wildcard `*` in `ALLOWED_ORIGIN` is rejected.
-- **`TRUSTED_PROXY_CIDRS`**: Comma-separated trusted proxy CIDRs for `X-Forwarded-For` parsing; leave empty to use `RemoteAddr` only.
+- **`TRUSTED_PROXY_CIDRS`**: Comma-separated trusted proxy CIDRs for `X-Forwarded-For` parsing; leave empty to use `RemoteAddr` only. Not used on Vercel (see below).
 - **`RESEND_API_KEY` & `RESEND_FROM_EMAIL`**: Used for invite emails. **Caveat:** Before custom domain SPF/DKIM/DMARC verification in Resend, `onboarding@resend.dev` only delivers to the Resend account owner's own verified email address; non-owner recipients fail delivery non-fatally (`invite_status = 'failed'`, `"warnings": ["email_delivery_failed"]`) until domain verification is complete and the admin triggers `resend-invite`.
 
 ---

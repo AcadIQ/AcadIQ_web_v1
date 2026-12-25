@@ -100,6 +100,23 @@ func ClientIPMiddleware(trustedCIDRs []*net.IPNet) func(http.Handler) http.Handl
 	}
 }
 
+// VercelClientIPMiddleware stores the client IP that Vercel reports. Use it only when the
+// server runs on Vercel, which overwrites this header; anywhere else a client could forge it.
+func VercelClientIPMiddleware() func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := ""
+			if parsed := parseIPOrHostPort(r.Header.Get("X-Vercel-Forwarded-For")); parsed != nil {
+				ip = parsed.String()
+			} else {
+				ip = ExtractClientIP(r, nil)
+			}
+			ctx := context.WithValue(r.Context(), clientIPContextKey{}, ip)
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
 // ClientIPFromContext retrieves the trusted client IP stored by ClientIPMiddleware.
 func ClientIPFromContext(ctx context.Context) (string, bool) {
 	ip, ok := ctx.Value(clientIPContextKey{}).(string)

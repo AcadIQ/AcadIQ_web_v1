@@ -43,6 +43,9 @@ type HandlerOptions struct {
 	// for ForgotPassword, which answers 503 without them.
 	ResetMailer ResetMailer
 	ResetURL    string
+	// ResetHold, when positive, makes forgot-password wait for its work and reply no sooner
+	// than this. Set it only where the host may pause the process after the response.
+	ResetHold time.Duration
 	// ResetTTL is the lifetime of a reset link (default 30 minutes).
 	ResetTTL time.Duration
 	// ResetMaxPerHour limits reset links per account (default 3).
@@ -66,6 +69,7 @@ type Handler struct {
 	resetMailer     ResetMailer
 	resetURL        *url.URL
 	resetTTL        time.Duration
+	resetHold       time.Duration
 	resetMaxPerHour int
 	resetLimiter    *ipLimiter
 	background      *backgroundTasks
@@ -162,6 +166,7 @@ func NewHandler(opts HandlerOptions) *Handler {
 		resetMailer:     opts.ResetMailer,
 		resetURL:        parseResetURL(opts.ResetURL),
 		resetTTL:        resetTTL,
+		resetHold:       opts.ResetHold,
 		resetMaxPerHour: resetMaxPerHour,
 		resetLimiter:    newIPLimiter(maxFailuresIP, lockoutWindow),
 		background:      newBackgroundTasks(logger),

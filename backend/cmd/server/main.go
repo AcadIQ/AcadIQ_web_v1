@@ -31,6 +31,10 @@ import (
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/users"
 )
 
+// vercelResetHold is how long every forgot-password reply takes on Vercel, which may pause
+// the process once it has replied. It covers the usual time to store and email a link.
+const vercelResetHold = 3 * time.Second
+
 // DBPinger checks database readiness for /healthz.
 type DBPinger interface {
 	Ping(ctx context.Context) error
@@ -41,6 +45,7 @@ type Dependencies struct {
 	Logger             *slog.Logger
 	AllowedOrigins     []string
 	TrustedCIDRs       []*net.IPNet
+	OnVercel           bool
 	Pinger             DBPinger
 	Verifier           auth.TokenVerifier
 	GateRepo           auth.GateRepository
@@ -140,7 +145,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	if cfg.Env != "development" && len(cfg.TrustedProxyCIDRs) == 0 {
+	if cfg.Env != "development" && !cfg.OnVercel && len(cfg.TrustedProxyCIDRs) == 0 {
 		logger.Warn("TRUSTED_PROXY_CIDRS is empty: behind a proxy, all users would share one address and one sign-in limit")
 	}
 
@@ -223,6 +228,10 @@ func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Maile
 	authRepo := auth.NewPGRepository(runner)
 	authProvisioner := auth.NewSupabaseAuthProvisioner(cfg.SupabaseURL, cfg.SupabaseServiceRoleKey, cfg.SupabaseAnonKey, nil)
 
+	var resetHold time.Duration
+	if cfg.OnVercel {
+		resetHold = vercelResetHold
+	}
 	authHandler := auth.NewHandler(auth.HandlerOptions{
 		Repo:          authRepo,
 		Turnstile:     turnstileVerifier,
@@ -233,6 +242,7 @@ func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Maile
 		LockoutWindow: cfg.LoginLockoutWindow,
 		ResetMailer:   resetMailerAdapter{client: mail, institutionName: cfg.InstitutionName},
 		ResetURL:      cfg.AppResetURL,
+		ResetHold:     resetHold,
 		Logger:        logger,
 	})
 	overviewHandler := overview.NewHandler(overview.NewPGRepository(runner, cfg.InstitutionName, cfg.ReportingCycle))
@@ -258,6 +268,7 @@ func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Maile
 		Logger:             logger,
 		AllowedOrigins:     cfg.AllowedOrigins,
 		TrustedCIDRs:       cfg.TrustedProxyCIDRs,
+		OnVercel:           cfg.OnVercel,
 		Pinger:             runner,
 		Verifier:           verifier,
 		GateRepo:           authRepo,
@@ -277,13 +288,20 @@ func NewRouter(deps Dependencies) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(requestID)
-	r.Use(auth.ClientIPMiddleware(deps.TrustedCIDRs))
+	if deps.OnVercel {
+		r.Use(auth.VercelClientIPMiddleware())
+	} else {
+		r.Use(auth.ClientIPMiddleware(deps.TrustedCIDRs))
+	}
 	r.Use(auth.SecurityHeaders())
 	r.Use(requestLogger(deps.Logger))
 	r.Use(middleware.Recoverer)
 	r.Use(corsMiddleware(deps.AllowedOrigins))
 	r.Use(middleware.Compress(5))
 
+	r.Get("/", func(w http.ResponseWriter, _ *http.Request) {
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"service": "AcadIQ API", "health": "/healthz"})
+	})
 	r.Get("/healthz", healthzHandler(deps.Pinger))
 
 	r.Route("/api/v1", func(api chi.Router) {

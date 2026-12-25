@@ -359,3 +359,15 @@ func TestLoadFromReportingCycleDefaultsTrimsAndLimitsLength(t *testing.T) {
 		t.Errorf("41 characters: err = %v, want a REPORTING_CYCLE error", err)
 	}
 }
+
+func TestLoadFromDetectsVercel(t *testing.T) {
+	for value, want := range map[string]bool{"1": true, "": false, "0": false} {
+		cfg, err := LoadFrom(mapLookup(map[string]string{"ENV": "development", "VERCEL": value}))
+		if err != nil {
+			t.Fatalf("LoadFrom: %v", err)
+		}
+		if cfg.OnVercel != want {
+			t.Errorf("VERCEL=%q: OnVercel = %v, want %v", value, cfg.OnVercel, want)
+		}
+	}
+}

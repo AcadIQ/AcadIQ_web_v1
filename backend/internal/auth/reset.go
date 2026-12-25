@@ -64,7 +64,9 @@ func (*weakPasswordError) Error() string { return "password does not meet policy
 // ForgotPassword handles POST /api/v1/auth/forgot-password.
 //
 // Everything that depends on the account runs after the response, so neither status, body
-// nor timing tells whether the account exists.
+// nor timing tells whether the account exists. Where the host may pause the process after
+// the response (resetHold > 0), the response waits for the work instead, and never comes
+// sooner than resetHold, so that timing still says nothing.
 func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.repo == nil || h.resetMailer == nil || h.resetURL == nil {
 		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "password reset is unavailable")
@@ -87,14 +89,26 @@ func (h *Handler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var hold <-chan time.Time
+	if h.resetHold > 0 {
+		hold = time.After(h.resetHold)
+	}
+	done := make(chan struct{})
 	if !h.resetLimiter.allow(clientIP) {
+		close(done)
 		h.logger.Warn("password reset request dropped", "reason", "too many requests from one IP", "ip", clientIP)
 	} else if !h.background.start(r.Context(), "password_reset", func(ctx context.Context) {
+		defer close(done)
 		h.sendPasswordReset(ctx, email, clientIP)
 	}) {
+		close(done)
 		h.logger.Warn("password reset request dropped", "reason", "too many pending requests")
 	}
 
+	if hold != nil {
+		<-hold
+		<-done
+	}
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]string{"message": forgotPasswordMessage})
 }
 
