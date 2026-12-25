@@ -233,9 +233,19 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		return Config{}, err
 	}
 
+	// The sign-in page is on the frontend, so its address follows from ALLOWED_ORIGIN.
 	cleanedLoginURL := strings.TrimSpace(appLoginURL)
 	if cleanedLoginURL == "" {
 		cleanedLoginURL = defaultAppLoginURL
+		if allowedOrigins[0] != "*" {
+			cleanedLoginURL = allowedOrigins[0] + "/login"
+		}
+	}
+
+	cleanedSupabaseURL := strings.TrimRight(strings.TrimSpace(supabaseURL), "/")
+	cleanedJWKSURL := strings.TrimSpace(jwksURL)
+	if cleanedJWKSURL == "" && cleanedSupabaseURL != "" {
+		cleanedJWKSURL = cleanedSupabaseURL + "/auth/v1/.well-known/jwks.json"
 	}
 
 	rawResetURL, _ := lookup("APP_RESET_URL")
@@ -273,9 +283,9 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		InstitutionName:        cleanedInstitutionName,
 		ReportingCycle:         reportingCycle,
 		DatabaseURL:            strings.TrimSpace(dbURL),
-		SupabaseURL:            strings.TrimRight(strings.TrimSpace(supabaseURL), "/"),
+		SupabaseURL:            cleanedSupabaseURL,
 		SupabaseAnonKey:        strings.TrimSpace(anonKey),
-		SupabaseJWKSURL:        strings.TrimSpace(jwksURL),
+		SupabaseJWKSURL:        cleanedJWKSURL,
 		SupabaseJWTSecret:      jwtSecret,
 		SupabaseServiceRoleKey: strings.TrimSpace(serviceRoleKey),
 		TurnstileSecretKey:     strings.TrimSpace(turnstileSecret),

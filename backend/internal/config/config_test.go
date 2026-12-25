@@ -371,3 +371,35 @@ func TestLoadFromDetectsVercel(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadFromDerivesAddresses(t *testing.T) {
+	base := map[string]string{
+		"ALLOWED_ORIGIN":       "https://app.example.test/, https://other.example.test",
+		"SUPABASE_URL":         "https://ref.supabase.co/",
+		"TURNSTILE_SECRET_KEY": "secret",
+	}
+	cfg, err := LoadFrom(mapLookup(base))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	for name, pair := range map[string][2]string{
+		"Env":             {cfg.Env, "production"},
+		"AppLoginURL":     {cfg.AppLoginURL, "https://app.example.test/login"},
+		"AppResetURL":     {cfg.AppResetURL, "https://app.example.test/auth/reset-password"},
+		"SupabaseJWKSURL": {cfg.SupabaseJWKSURL, "https://ref.supabase.co/auth/v1/.well-known/jwks.json"},
+	} {
+		if pair[0] != pair[1] {
+			t.Errorf("%s = %q, want %q", name, pair[0], pair[1])
+		}
+	}
+
+	base["APP_LOGIN_URL"] = "https://sign-in.example.test/login"
+	base["SUPABASE_JWKS_URL"] = "https://keys.example.test/jwks"
+	cfg, err = LoadFrom(mapLookup(base))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.AppLoginURL != base["APP_LOGIN_URL"] || cfg.SupabaseJWKSURL != base["SUPABASE_JWKS_URL"] {
+		t.Errorf("explicit addresses were not kept: %q, %q", cfg.AppLoginURL, cfg.SupabaseJWKSURL)
+	}
+}

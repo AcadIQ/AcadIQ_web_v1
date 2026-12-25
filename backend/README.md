@@ -42,7 +42,7 @@ Canonical specification:
 [`vercel.json`](./vercel.json) selects Vercel's Go server preset and runs it in Tokyo (`hnd1`), next to the database. In the Vercel project:
 
 1. **Root Directory** `backend`, and a **Production Branch** that contains this code.
-2. Add the settings from `.env.example`. Leave out `PORT` and `TRUSTED_PROXY_CIDRS`. `ENV=production` needs `TURNSTILE_SECRET_KEY` and `https` addresses in `APP_LOGIN_URL`.
+2. Add the settings from `.env.example`, except `ENV` (production is the default). `TURNSTILE_SECRET_KEY` is required, and `ALLOWED_ORIGIN` must start with `https://`.
 3. Keep "Automatically expose System Environment Variables" on. The server uses `VERCEL=1` to read the client address from `X-Vercel-Forwarded-For`, and to finish the password reset email before it replies.
 4. After changing a setting, redeploy, then open `/healthz`; it should show `"status":"ok"`.
 
@@ -54,6 +54,26 @@ Copy [`backend/.env.example`](./.env.example) to `backend/.env` and replace plac
 - **`ENV`**: `development` | `staging` | `production`. When `ENV != "development"`, `TURNSTILE_SECRET_KEY` is required (fail-closed) and wildcard `*` in `ALLOWED_ORIGIN` is rejected.
 - **`TRUSTED_PROXY_CIDRS`**: Comma-separated trusted proxy CIDRs for `X-Forwarded-For` parsing; leave empty to use `RemoteAddr` only. Not used on Vercel (see below).
 - **`RESEND_API_KEY` & `RESEND_FROM_EMAIL`**: Used for invite emails. **Caveat:** Before custom domain SPF/DKIM/DMARC verification in Resend, `onboarding@resend.dev` only delivers to the Resend account owner's own verified email address; non-owner recipients fail delivery non-fatally (`invite_status = 'failed'`, `"warnings": ["email_delivery_failed"]`) until domain verification is complete and the admin triggers `resend-invite`.
+
+### Optional settings
+
+Set one only to change its default.
+
+| Setting | Default |
+|---|---|
+| `PORT` | `8080` (Vercel sets its own) |
+| `INSTITUTION_NAME` | `AcadIQ University` |
+| `REPORTING_CYCLE` | `AY 2025-26`; the cycle values are shown and saved for |
+| `APP_LOGIN_URL` | `/login` on the first `ALLOWED_ORIGIN` |
+| `APP_RESET_URL` | `/auth/reset-password` on the `APP_LOGIN_URL` site |
+| `SUPABASE_JWKS_URL` | worked out from `SUPABASE_URL` |
+| `SUPABASE_JWT_SECRET` | empty; only for projects that still sign with HS256 |
+| `TEMP_PASSWORD_TTL` | `24h` |
+| `LOGIN_MAX_FAILURES` / `LOGIN_MAX_FAILURES_IP` | `5` per email / `50` per address |
+| `LOGIN_LOCKOUT_WINDOW` | `10m` |
+| `DB_QUERY_TIMEOUT` | `5s` |
+| `TRUSTED_PROXY_CIDRS` | empty; for hosting behind your own proxy, not Vercel |
+| `BOOTSTRAP_ADMIN_*` | only for `go run ./cmd/bootstrap-admin`; pass them when you run it |
 
 ---
 
