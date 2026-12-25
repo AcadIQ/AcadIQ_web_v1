@@ -32,6 +32,7 @@ import {
 import { sessionEndedResult, type ApiResult } from "@/lib/api/request";
 import {
   createAdminUser,
+  deleteAdminUser,
   listAdminUsers,
   resendAdminUserInvite,
   updateAdminUser,
@@ -47,6 +48,7 @@ import {
   IS_MOCK_ENABLED,
   mockAssignOwnership,
   mockBulkUpdateUsers,
+  mockDeleteUser,
   mockChangePassword,
   mockCreateGuest,
   mockCreateUser,
@@ -205,7 +207,7 @@ export async function listUsersModule1(
     );
   }
   if (!IS_MOCK_ENABLED) return unconfiguredResponse();
-  return mockListUsers(filters);
+  return mockListUsers(filters, limit, cursor);
 }
 
 export async function getUserDetailModule1(
@@ -252,6 +254,18 @@ export async function bulkUpdateUsersModule1(
   }
   if (!IS_MOCK_ENABLED) return unconfiguredResponse();
   return mockBulkUpdateUsers(userIds, patch);
+}
+
+export async function deleteUserModule1(
+  userId: string,
+): Promise<MockApiResponse<undefined>> {
+  if (getApiBaseUrl()) {
+    const token = await getSupabaseAccessToken();
+    if (!token) return sessionEndedResult();
+    return withStatus(await deleteAdminUser(token, userId));
+  }
+  if (!IS_MOCK_ENABLED) return unconfiguredResponse();
+  return mockDeleteUser(userId);
 }
 
 export async function resendInviteModule1(

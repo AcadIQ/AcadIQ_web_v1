@@ -61,6 +61,21 @@ type fakeRepo struct {
 
 	resendUser UserRecord
 	resendErr  error
+
+	deletableErr    error
+	recordedDeletes []string
+}
+
+func (f *fakeRepo) CheckUserDeletable(_ context.Context, _, userID string) (UserRecord, error) {
+	if f.deletableErr != nil {
+		return UserRecord{}, f.deletableErr
+	}
+	return UserRecord{ID: userID}, nil
+}
+
+func (f *fakeRepo) RecordUserDeleted(_ context.Context, _ string, user UserRecord) error {
+	f.recordedDeletes = append(f.recordedDeletes, user.ID)
+	return nil
 }
 
 func (f *fakeRepo) CheckUserAvailable(_ context.Context, _, _ string, _ *string) error {
@@ -227,6 +242,7 @@ func newTestRouter(h *Handler) http.Handler {
 	r.Get("/api/v1/admin/users", h.ListUsers)
 	r.Patch("/api/v1/admin/users/bulk", h.BulkUpdateUsers)
 	r.Patch("/api/v1/admin/users/{id}", h.UpdateUser)
+	r.Delete("/api/v1/admin/users/{id}", h.DeleteUser)
 	r.Post("/api/v1/admin/users/{id}/resend-invite", h.ResendInvite)
 	return r
 }
@@ -237,6 +253,41 @@ func serveAsAdmin(h *Handler, method, target, body string) *httptest.ResponseRec
 	rec := httptest.NewRecorder()
 	newTestRouter(h).ServeHTTP(rec, req)
 	return rec
+}
+
+func TestDeleteUserHandler(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		target   string
+		checkErr error
+		authErr  error
+		status   int
+		deletes  int
+		recorded int
+	}{
+		{name: "deletes and records", target: testTargetID, status: 204, deletes: 1, recorded: 1},
+		{name: "not yourself", target: adminClaims().UserID, status: 400},
+		{name: "bad id", target: "nope", status: 400},
+		{name: "unknown", target: testTargetID, checkErr: ErrUserNotFound, status: 404},
+		{name: "last admin", target: testTargetID, checkErr: ErrLastAdmin, status: 409},
+		{name: "has history", target: testTargetID, checkErr: ErrUserHasHistory, status: 409},
+		{name: "auth provider down", target: testTargetID, authErr: ErrAuthUpstream, status: 502, deletes: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeRepo{deletableErr: tc.checkErr}
+			authAdmin := &fakeAuthAdmin{deleteErr: tc.authErr}
+			h := NewHandler(HandlerOptions{Repo: repo, AuthAdmin: authAdmin})
+
+			rec := serveAsAdmin(h, http.MethodDelete, "/api/v1/admin/users/"+tc.target, "")
+
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.status, rec.Body.String())
+			}
+			if len(authAdmin.deletedIDs) != tc.deletes || len(repo.recordedDeletes) != tc.recorded {
+				t.Fatalf("deleted %v, recorded %v", authAdmin.deletedIDs, repo.recordedDeletes)
+			}
+		})
+	}
 }
 
 func TestCreateUserHandler(t *testing.T) {

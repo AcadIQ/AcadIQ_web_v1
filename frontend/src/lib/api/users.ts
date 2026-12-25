@@ -337,3 +337,50 @@ export async function resendAdminUserInvite(
     };
   }
 }
+
+export async function deleteAdminUser(
+  accessToken: string,
+  userId: string,
+): Promise<UsersApiResult<undefined>> {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    return {
+      ok: false,
+      error: "Go API URL (NEXT_PUBLIC_API_BASE_URL) is not configured.",
+    };
+  }
+
+  try {
+    const response = await fetch(
+      `${baseUrl}${ADMIN_USERS_BASE_PATH}/${encodeURIComponent(userId)}`,
+      {
+        method: "DELETE",
+        headers: buildAuthHeaders(accessToken),
+        cache: "no-store",
+      },
+    );
+
+    if (!response.ok) {
+      const parsed = await parseErrorDetails(response);
+      return {
+        ok: false,
+        status: response.status,
+        errorCode: parsed.errorCode,
+        error: parsed.error,
+        referenceCode: parsed.referenceCode,
+      };
+    }
+
+    return {
+      ok: true,
+      status: response.status,
+      referenceCode: readReferenceCode(response),
+    };
+  } catch {
+    return {
+      ok: false,
+      errorCode: "network_error",
+      error: NETWORK_ERROR_MESSAGE,
+    };
+  }
+}

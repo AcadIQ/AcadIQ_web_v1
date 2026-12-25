@@ -1198,6 +1198,8 @@ function requireAdminActor(): MockApiResponse<MockUserInternal> {
 
 export async function mockListUsers(
   filters: ListUsersFilters = {},
+  limit?: number,
+  cursor?: string,
 ): Promise<MockApiResponse<ListAdminUsersResponse>> {
   assertMockAllowed();
   const admin = requireAdminActor();
@@ -1223,11 +1225,72 @@ export async function mockListUsers(
       value.toLowerCase().includes(search),
     );
   });
+  // The cursor is the id of the last user on the previous page.
+  const start = cursor ? collegeUsers.findIndex((u) => u.id === cursor) + 1 : 0;
+  const end = limit ? start + limit : collegeUsers.length;
+  const items = collegeUsers.slice(start, end);
   return {
     ok: true,
     status: 200,
-    data: { items: collegeUsers },
+    data: {
+      items,
+      ...(end < collegeUsers.length
+        ? { next_cursor: items[items.length - 1].id }
+        : {}),
+    },
   };
+}
+
+export async function mockDeleteUser(
+  userId: string,
+): Promise<MockApiResponse<undefined>> {
+  assertMockAllowed();
+  const admin = requireAdminActor();
+  if (!admin.ok || !admin.data) {
+    return {
+      ok: false,
+      status: admin.status,
+      error: admin.error,
+      errorCode: admin.errorCode,
+      referenceCode: admin.referenceCode,
+    };
+  }
+  const index = db.users.findIndex(
+    (u) => u.id === userId && u.college_id === admin.data!.college_id,
+  );
+  if (index < 0) {
+    return {
+      ok: false,
+      status: 404,
+      errorCode: "not_found",
+      error: "User not found.",
+    };
+  }
+  if (userId === admin.data.id) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "bad_request",
+      error: "cannot delete your own account",
+    };
+  }
+  const hasHistory = db.items.some(
+    (i) =>
+      i.owner_id === userId ||
+      i.deputy_id === userId ||
+      i.last_edited_by === userId,
+  );
+  if (hasHistory) {
+    return {
+      ok: false,
+      status: 409,
+      errorCode: "user_has_history",
+      error:
+        "This person owns items or entered values. Deactivate the account instead.",
+    };
+  }
+  db.users.splice(index, 1);
+  return { ok: true, status: 204 };
 }
 
 export async function mockGetUserDetail(

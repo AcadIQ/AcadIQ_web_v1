@@ -24,6 +24,7 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Trash2,
   UserCheck,
   UserPlus,
   Users,
@@ -43,6 +44,7 @@ import {
 import {
   bulkUpdateUsersModule1,
   createUserModule1,
+  deleteUserModule1,
   isUsingMockBackend,
   listUsersModule1,
   resendInviteModule1,
@@ -117,7 +119,8 @@ const INVITE_STATUS_STYLE: Record<
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_PATTERN = /^[a-z0-9_.-]{3,32}$/;
-const DEFAULT_PAGE_LIMIT = 50;
+const PAGE_SIZE_OPTIONS = [10, 25, 50];
+const DEFAULT_PAGE_SIZE = PAGE_SIZE_OPTIONS[0];
 const FILTER_DELAY_MS = 300;
 const MAX_BULK_USERS = 100;
 
@@ -165,21 +168,6 @@ function formatUsersApiError(
   return reference ? `${message} Reference: ${reference}` : message;
 }
 
-function mergeUniqueUsers(
-  existing: AdminUserRecord[],
-  incoming: AdminUserRecord[],
-): AdminUserRecord[] {
-  const seen = new Set(existing.map((user) => user.id));
-  const next = [...existing];
-  for (const item of incoming) {
-    if (!seen.has(item.id)) {
-      seen.add(item.id);
-      next.push(item);
-    }
-  }
-  return next;
-}
-
 /**
  * Apex Admin directory and onboarding workspace for inviting tenant users,
  * managing roles and active status, and retrying failed invitation emails.
@@ -194,7 +182,13 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
   const [users, setUsers] = useState<AdminUserRecord[]>([]);
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState<boolean>(() => hasDirectoryBackend);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  // The cursor that opened each page up to the current one; the first page has none.
+  const [pageCursors, setPageCursors] = useState<(string | undefined)[]>([
+    undefined,
+  ]);
+  const pageNumber = pageCursors.length;
+  const pageCursor = pageCursors[pageNumber - 1];
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -246,6 +240,16 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     });
   }, []);
 
+  const [deleteTarget, setDeleteTarget] = useState<AdminUserRecord | null>(
+    null,
+  );
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const showFirstPage = useCallback(() => {
+    setPageCursors([undefined]);
+    setSelectedIds([]);
+  }, []);
+
   const trimmedQuery = searchQuery.trim();
   const filters = useMemo<ListUsersFilters | undefined>(() => {
     const next: ListUsersFilters = {
@@ -265,11 +269,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     setIsLoading(true);
     setLoadError(null);
 
-    const result = await listUsersModule1(
-      DEFAULT_PAGE_LIMIT,
-      undefined,
-      filters,
-    );
+    const result = await listUsersModule1(pageSize, pageCursor, filters);
     if (run !== listRunRef.current || handleAuthError(result)) {
       return;
     }
@@ -280,9 +280,14 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
       );
       return;
     }
+    // The last row of this page is gone, so show the page before it.
+    if (result.data.items.length === 0 && pageNumber > 1) {
+      setPageCursors((prev) => prev.slice(0, -1));
+      return;
+    }
     setUsers(result.data.items);
     setNextCursor(result.data.next_cursor);
-  }, [filters, handleAuthError]);
+  }, [filters, pageSize, pageCursor, pageNumber, handleAuthError]);
 
   useEffect(() => {
     if (!hasDirectoryBackend) {
@@ -302,33 +307,18 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     };
   }, [hasDirectoryBackend, loadUsers]);
 
-  const handleLoadMore = useCallback(async () => {
-    if (!nextCursor || isLoadingMore) {
+  const showNextPage = () => {
+    if (!nextCursor || isLoading) {
       return;
     }
-    const run = listRunRef.current;
-    setIsLoadingMore(true);
-    setActionError(null);
+    setPageCursors((prev) => [...prev, nextCursor]);
+    setSelectedIds([]);
+  };
 
-    const result = await listUsersModule1(
-      DEFAULT_PAGE_LIMIT,
-      nextCursor,
-      filters,
-    );
-    setIsLoadingMore(false);
-    if (run !== listRunRef.current || handleAuthError(result)) {
-      return;
-    }
-    if (!result.ok || !result.data) {
-      setActionError(
-        formatUsersApiError(result, "Failed to load additional users."),
-      );
-      return;
-    }
-
-    setUsers((prev) => mergeUniqueUsers(prev, result.data?.items ?? []));
-    setNextCursor(result.data.next_cursor);
-  }, [nextCursor, isLoadingMore, filters, handleAuthError]);
+  const showPreviousPage = () => {
+    setPageCursors((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+    setSelectedIds([]);
+  };
 
   const resetInviteForm = useCallback(() => {
     setFullName("");
@@ -435,10 +425,14 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     }
 
     const created = result.data;
-    setUsers((prev) => [
-      created.user,
-      ...prev.filter((existing) => existing.id !== created.user.id),
-    ]);
+    if (pageNumber === 1) {
+      setUsers((prev) => [
+        created.user,
+        ...prev.filter((existing) => existing.id !== created.user.id),
+      ]);
+    } else {
+      showFirstPage();
+    }
 
     const emailFailed =
       created.warnings?.includes("email_delivery_failed") ||
@@ -575,6 +569,29 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
     }
     setSelectedIds([]);
     setStatusMessage(`Updated ${res.data.updatedCount} user(s).`);
+    await loadUsers();
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) {
+      return;
+    }
+    const target = deleteTarget;
+    setIsDeleting(true);
+    setActionError(null);
+    setStatusMessage(null);
+
+    const result = await deleteUserModule1(target.id);
+    if (handleAuthError(result)) return;
+    setIsDeleting(false);
+    setDeleteTarget(null);
+    if (!result.ok) {
+      setActionError(formatUsersApiError(result, "Unable to delete user."));
+      return;
+    }
+    setSelectedIds((prev) => prev.filter((id) => id !== target.id));
+    setDeliveryWarning((prev) => (prev?.user.id === target.id ? null : prev));
+    setStatusMessage(`${target.full_name} was deleted.`);
     await loadUsers();
   };
 
@@ -785,7 +802,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
-                    setSelectedIds([]);
+                    showFirstPage();
                   }}
                   placeholder="Search name, email, username..."
                   className="rounded-lg border border-[#E2E8F0] bg-white pl-8 pr-3 py-1.5 text-xs text-[#0F172A] focus:border-[#154CB3] focus:outline-none"
@@ -796,7 +813,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                 value={roleFilter}
                 onChange={(e) => {
                   setRoleFilter(e.target.value as AppRole | "all");
-                  setSelectedIds([]);
+                  showFirstPage();
                 }}
                 className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
               >
@@ -812,7 +829,7 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                 value={statusFilter}
                 onChange={(e) => {
                   setStatusFilter(e.target.value as UserStatusFilter | "all");
-                  setSelectedIds([]);
+                  showFirstPage();
                 }}
                 className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A]"
               >
@@ -1114,6 +1131,22 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
                             >
                               {user.active ? "Deactivate" : "Activate"}
                             </button>
+
+                            <button
+                              type="button"
+                              disabled={isSelf || isRowBusy}
+                              title={
+                                isSelf
+                                  ? "You cannot delete your own account"
+                                  : undefined
+                              }
+                              aria-label={`Delete ${user.full_name}`}
+                              onClick={() => setDeleteTarget(user)}
+                              className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-semibold text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                              Delete
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -1123,25 +1156,47 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
               </table>
             </div>
 
-            {nextCursor && (
-              <div className="px-5 py-3 border-t border-[#E2E8F0] bg-[#F8FAFC] flex items-center justify-center">
+            <nav
+              aria-label="User list pages"
+              className="px-5 py-3 border-t border-[#E2E8F0] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3 text-xs text-[#64748B]"
+            >
+              <label className="flex items-center gap-2">
+                Rows per page
+                <select
+                  value={pageSize}
+                  onChange={(e) => {
+                    setPageSize(Number(e.target.value));
+                    showFirstPage();
+                  }}
+                  className="rounded-md border border-[#E2E8F0] bg-white px-2 py-1 text-xs text-[#0F172A]"
+                >
+                  {PAGE_SIZE_OPTIONS.map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  disabled={isLoadingMore}
-                  onClick={() => void handleLoadMore()}
-                  className="inline-flex items-center gap-2 rounded-lg border border-[#154CB3]/30 bg-[#FFFFFF] px-4 py-2 text-xs font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/6 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                  disabled={pageNumber === 1 || isLoading}
+                  onClick={showPreviousPage}
+                  className="rounded-lg border border-[#154CB3]/30 bg-[#FFFFFF] px-3 py-1.5 font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/6 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
                 >
-                  {isLoadingMore ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                      Loading more...
-                    </>
-                  ) : (
-                    "Load more"
-                  )}
+                  Previous
+                </button>
+                <span aria-live="polite">Page {pageNumber}</span>
+                <button
+                  type="button"
+                  disabled={!nextCursor || isLoading}
+                  onClick={showNextPage}
+                  className="rounded-lg border border-[#154CB3]/30 bg-[#FFFFFF] px-3 py-1.5 font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3] hover:bg-[#154CB3]/6 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                >
+                  Next
                 </button>
               </div>
-            )}
+            </nav>
           </>
         )}
       </Card>
@@ -1363,6 +1418,17 @@ export const UsersTab = memo(function UsersTab({ currentUserId }: UsersTabProps)
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        tone="danger"
+        title={`Delete ${deleteTarget?.full_name}?`}
+        description={`This permanently removes the account for ${deleteTarget?.email}. It cannot be undone.`}
+        confirmLabel="Delete account"
+        busy={isDeleting}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => setDeleteTarget(null)}
+      />
 
       {/* Activate / Deactivate Confirmation Dialog */}
       {confirmTarget && (

@@ -271,6 +271,57 @@ func (h *Handler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, updated)
 }
 
+// DeleteUser handles DELETE /api/v1/admin/users/{id}. Removing the sign-in account also removes
+// the user row. Accounts named on items or entered values are kept; they can be disabled.
+func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication context missing")
+		return
+	}
+	if h == nil || h.repo == nil || h.authAdmin == nil {
+		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "user deletion unavailable")
+		return
+	}
+
+	targetID := strings.TrimSpace(chi.URLParam(r, "id"))
+	if !db.IsValidUUID(targetID) {
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "invalid user id")
+		return
+	}
+	if strings.EqualFold(targetID, claims.UserID) {
+		httpx.WriteError(w, http.StatusBadRequest, "bad_request", "cannot delete your own account")
+		return
+	}
+
+	user, err := h.repo.CheckUserDeletable(r.Context(), claims.UserID, targetID)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrUserNotFound):
+			httpx.WriteError(w, http.StatusNotFound, "not_found", "user not found")
+		case errors.Is(err, ErrLastAdmin):
+			httpx.WriteError(w, http.StatusConflict, "last_admin", "At least one active admin must remain.")
+		case errors.Is(err, ErrUserHasHistory):
+			httpx.WriteError(w, http.StatusConflict, "user_has_history", "This person owns items or entered values. Deactivate the account instead.")
+		default:
+			httpx.WriteRepoError(w, err)
+		}
+		return
+	}
+
+	if err := h.authAdmin.DeleteUser(r.Context(), targetID); err != nil {
+		h.logWarn("delete sign-in account failed", "user_id", targetID, "error", err)
+		httpx.WriteError(w, http.StatusBadGateway, "auth_upstream_error", "The account could not be deleted. Try again.")
+		return
+	}
+
+	// The account is gone at this point, so a failed log entry does not fail the request.
+	if err := h.repo.RecordUserDeleted(context.WithoutCancel(r.Context()), claims.UserID, user); err != nil {
+		h.logWarn("record user deletion failed", "user_id", targetID, "error", err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // BulkUpdateUsers handles PATCH /api/v1/admin/users/bulk. Either every listed user is updated or none.
 func (h *Handler) BulkUpdateUsers(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.ClaimsFromContext(r.Context())

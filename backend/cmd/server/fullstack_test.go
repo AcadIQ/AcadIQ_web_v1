@@ -116,6 +116,14 @@ func (f *fsSupabase) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			u.password = in.Password
 		}
 		reply(200, map[string]string{"id": u.id})
+	case strings.HasPrefix(path, "/admin/users/") && r.Method == http.MethodDelete:
+		id := strings.TrimPrefix(path, "/admin/users/")
+		if _, err := f.admin.Exec(ctx, `DELETE FROM auth.users WHERE id = $1`, id); err != nil {
+			reply(500, map[string]string{"error": "delete_failed"})
+			return
+		}
+		delete(f.users, id)
+		reply(200, map[string]string{})
 	default:
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -418,7 +426,7 @@ func TestFullStackModule1(t *testing.T) {
 	step("owner is refused every admin route and the refusal is recorded", func(f *fullStack) {
 		for _, c := range [][2]string{
 			{"GET", "/admin/users"}, {"POST", "/admin/users"}, {"GET", "/admin/users/" + benID}, {"PATCH", "/admin/users/" + annID},
-			{"PATCH", "/admin/users/bulk"}, {"POST", "/admin/users/" + benID + "/resend-invite"}, {"GET", "/admin/ownership"},
+			{"PATCH", "/admin/users/bulk"}, {"DELETE", "/admin/users/" + benID}, {"POST", "/admin/users/" + benID + "/resend-invite"}, {"GET", "/admin/ownership"},
 			{"POST", "/admin/ownership/assign"}, {"POST", "/admin/ownership/" + x + "/end"}, {"POST", "/admin/handover/preview"},
 			{"POST", "/admin/handover/execute"},
 			{"POST", "/workspace/items/" + x + "/verify"},
@@ -621,6 +629,21 @@ func TestFullStackModule1(t *testing.T) {
 		r = f.want(f.call(ben, "GET", "/profile/me", nil), 200, "")
 		if r.body["user"].(map[string]any)["id"] != benID || len(r.body["recent_sign_ins"].([]any)) == 0 {
 			f.t.Errorf("profile: %s", r.raw)
+		}
+	})
+
+	step("delete user", func(f *fullStack) {
+		goneID, gone := f.invite(admin, "gone@example.edu", "owner")
+		f.want(f.call(admin, "DELETE", "/admin/users/"+adminID, nil), 400, "bad_request")
+		f.want(f.call(admin, "DELETE", "/admin/users/"+benID, nil), 409, "user_has_history")
+		f.want(f.call(admin, "DELETE", "/admin/users/"+goneID, nil), 204, "")
+		f.want(f.call(admin, "GET", "/admin/users/"+goneID, nil), 404, "not_found")
+		f.want(f.call(admin, "DELETE", "/admin/users/"+goneID, nil), 404, "not_found")
+		if r := f.call(gone, "GET", "/profile/me", nil); r.code < 400 {
+			f.t.Errorf("a deleted account still works: %d %s", r.code, r.raw)
+		}
+		if n := f.count(`SELECT count(*) FROM public.activity_log WHERE action = 'user.removed' AND actor_id = $1 AND target_id = $2`, adminID, goneID); n != 1 {
+			f.t.Errorf("%d removal records, want 1", n)
 		}
 	})
 

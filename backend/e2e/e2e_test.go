@@ -442,6 +442,14 @@ func (s *e2eStore) GetUser(_ context.Context, _ string, userID string) (users.Us
 	return cloneUser(*u), nil
 }
 
+func (s *e2eStore) CheckUserDeletable(ctx context.Context, actorID, userID string) (users.UserRecord, error) {
+	return s.GetUser(ctx, actorID, userID)
+}
+
+func (s *e2eStore) RecordUserDeleted(context.Context, string, users.UserRecord) error {
+	return nil
+}
+
 func (s *e2eStore) PrepareResendInvite(ctx context.Context, actorID, userID string, expiresAt time.Time, onLocked func(context.Context) error) (users.UserRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

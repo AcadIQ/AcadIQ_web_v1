@@ -23,6 +23,10 @@ var (
 	ErrInvalidFilter = errors.New("invalid user filter")
 	// ErrConflict indicates an operation conflicts with an active database invariant.
 	ErrConflict = errors.New("operation conflicts with active invariant")
+	// ErrUserHasHistory indicates the user is named on items or entered values, so the account must be kept.
+	ErrUserHasHistory = errors.New("user owns items or entered values")
+	// ErrLastAdmin indicates the user is the only active admin.
+	ErrLastAdmin = errors.New("user is the last active admin")
 )
 
 // AuthAdmin manages user credentials and accounts in the external auth provider (e.g. Supabase Auth Admin API).

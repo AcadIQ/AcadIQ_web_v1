@@ -345,6 +345,7 @@ func NewRouter(deps Dependencies) http.Handler {
 
 				authed.With(manageUsers).Patch("/admin/users/bulk", deps.UsersHandler.BulkUpdateUsers)
 				authed.With(manageUsers).Patch("/admin/users/{id}", deps.UsersHandler.UpdateUser)
+				authed.With(manageUsers).Delete("/admin/users/{id}", deps.UsersHandler.DeleteUser)
 
 				authed.With(manageUsers).Post("/admin/users/{id}/resend-invite", deps.UsersHandler.ResendInvite)
 			}

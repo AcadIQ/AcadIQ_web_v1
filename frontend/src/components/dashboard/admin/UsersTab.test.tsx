@@ -122,18 +122,69 @@ describe("UsersTab", () => {
     expect(screen.getByText("Never")).toBeInTheDocument();
     expect(container.querySelector('input[type="password"]')).toBeNull();
 
-    const loadMoreBtn = screen.getByRole("button", { name: "Load more" });
-    fireEvent.click(loadMoreBtn);
+    expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
 
     await waitFor(() => {
       expect(screen.getByText("Meera Shah")).toBeInTheDocument();
     });
 
-    expect(listSpy).toHaveBeenNthCalledWith(1, "jwt-admin", 50);
-    expect(listSpy).toHaveBeenNthCalledWith(2, "jwt-admin", 50, "cursor-page-2");
+    expect(listSpy).toHaveBeenNthCalledWith(1, "jwt-admin", 10);
+    expect(listSpy).toHaveBeenNthCalledWith(2, "jwt-admin", 10, "cursor-page-2");
+    expect(screen.queryByText("Dr. Priya Nair")).not.toBeInTheDocument();
+    expect(screen.getByText("Page 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Previous" })).toBeEnabled();
+  });
+
+  it("deletes a user only after confirming, and shows why a delete is refused", async () => {
+    const other = makeUser({
+      id: "user-2",
+      full_name: "Ravi Kumar",
+      email: "ravi@university.edu",
+      role: "owner",
+      is_admin: false,
+    });
+    vi.spyOn(usersApi, "listAdminUsers")
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { items: [makeUser(), other] },
+      })
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        data: { items: [makeUser()] },
+      });
+    const deleteSpy = vi
+      .spyOn(usersApi, "deleteAdminUser")
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        errorCode: "user_has_history",
+        error: "This person owns items or entered values.",
+      })
+      .mockResolvedValueOnce({ ok: true, status: 204 });
+
+    render(<UsersTab currentUserId="user-1" />);
+    await screen.findByText("Ravi Kumar");
+
     expect(
-      screen.queryByRole("button", { name: "Load more" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "Delete Dr. Priya Nair" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Ravi Kumar" }));
+    expect(deleteSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
+    await screen.findByText(/owns items or entered values/);
+    expect(screen.getByText("Ravi Kumar")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Ravi Kumar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
+    await screen.findByText("Ravi Kumar was deleted.");
+    await waitFor(() => {
+      expect(screen.queryByText("Ravi Kumar")).not.toBeInTheDocument();
+    });
+    expect(deleteSpy).toHaveBeenLastCalledWith("jwt-admin", "user-2");
   });
 
   it("validates invite form, syncs Make admin checkbox, and updates table only after 201 success", async () => {
@@ -610,7 +661,7 @@ describe("UsersTab", () => {
     fireEvent.change(search, { target: { value: "o" } });
     fireEvent.change(search, { target: { value: "old" } });
     await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2));
-    expect(listSpy).toHaveBeenLastCalledWith("jwt-admin", 50, undefined, {
+    expect(listSpy).toHaveBeenLastCalledWith("jwt-admin", 10, undefined, {
       query: "old",
     });
 
@@ -622,7 +673,7 @@ describe("UsersTab", () => {
       target: { value: "disabled" },
     });
     await screen.findByText("New Match");
-    expect(listSpy).toHaveBeenLastCalledWith("jwt-admin", 50, undefined, {
+    expect(listSpy).toHaveBeenLastCalledWith("jwt-admin", 10, undefined, {
       query: "new",
       role: "reviewer",
       status: "disabled",

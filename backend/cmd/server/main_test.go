@@ -198,6 +198,14 @@ func (stubUsersRepo) UpdateUser(_ context.Context, _, userID string, _ users.Upd
 	}, nil
 }
 
+func (stubUsersRepo) CheckUserDeletable(_ context.Context, _, userID string) (users.UserRecord, error) {
+	return users.UserRecord{ID: userID}, nil
+}
+
+func (stubUsersRepo) RecordUserDeleted(context.Context, string, users.UserRecord) error {
+	return nil
+}
+
 func (stubUsersRepo) GetUser(_ context.Context, _, userID string) (users.UserRecord, error) {
 	return users.UserRecord{
 		ID:                 userID,

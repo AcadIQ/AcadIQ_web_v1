@@ -51,6 +51,10 @@ type Repository interface {
 	// BulkUpdateUsers applies one role and/or active patch to every id, or to none of them.
 	BulkUpdateUsers(ctx context.Context, actorID string, ids []string, patch UpdateUserPatch) ([]UserRecord, error)
 	GetUser(ctx context.Context, actorID, userID string) (UserRecord, error)
+	// CheckUserDeletable returns the user, or ErrUserNotFound, ErrLastAdmin or ErrUserHasHistory.
+	CheckUserDeletable(ctx context.Context, actorID, userID string) (UserRecord, error)
+	// RecordUserDeleted logs which admin deleted the account.
+	RecordUserDeleted(ctx context.Context, actorID string, user UserRecord) error
 	// ListRecentSignIns returns the newest sign-in attempts of userID. Only that user and admins see any.
 	ListRecentSignIns(ctx context.Context, actorID, userID string, limit int) ([]SignInEvent, error)
 	PrepareResendInvite(ctx context.Context, actorID, userID string, expiresAt time.Time, onLocked func(context.Context) error) (UserRecord, error)
@@ -619,6 +623,78 @@ func (r *PGRepository) PrepareResendInvite(ctx context.Context, actorID, userID 
 		return UserRecord{}, err
 	}
 	return updated, nil
+}
+
+// CheckUserDeletable applies the rules of the database's delete triggers before the sign-in
+// account is removed, so that a refusal reaches the admin with its reason. The triggers still
+// decide if something changes in between.
+func (r *PGRepository) CheckUserDeletable(ctx context.Context, actorID, userID string) (UserRecord, error) {
+	if r == nil || r.runner == nil {
+		return UserRecord{}, db.ErrPoolUnavailable
+	}
+
+	var user UserRecord
+	err := r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		row := tx.QueryRow(ctx, `SELECT`+userColumns+` FROM public.users WHERE id = $1::uuid`, userID)
+		if err := scanUserRecord(row, &user); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrUserNotFound
+			}
+			return err
+		}
+
+		const rulesQuery = `
+			SELECT
+				EXISTS (
+					SELECT 1 FROM public.users u
+					WHERE u.id = $1::uuid AND u.is_admin AND u.active
+				) AND NOT EXISTS (
+					SELECT 1 FROM public.users u
+					WHERE u.id <> $1::uuid AND u.is_admin AND u.active
+				),
+				EXISTS (
+					SELECT 1 FROM public.data_items i
+					WHERE i.owners @> jsonb_build_array(jsonb_build_object('user_id', $1::uuid))
+						OR i.entries @> jsonb_build_array(jsonb_build_object('submitted_by', $1::uuid))
+				)
+		`
+		var lastAdmin, hasHistory bool
+		if err := tx.QueryRow(ctx, rulesQuery, userID).Scan(&lastAdmin, &hasHistory); err != nil {
+			return err
+		}
+		switch {
+		case lastAdmin:
+			return ErrLastAdmin
+		case hasHistory:
+			return ErrUserHasHistory
+		}
+		return nil
+	})
+	if err != nil {
+		return UserRecord{}, err
+	}
+	return user, nil
+}
+
+// RecordUserDeleted adds the acting admin to the log: the database's own 'user.deleted' entry is
+// written by the auth provider's cascade, which has no acting user.
+func (r *PGRepository) RecordUserDeleted(ctx context.Context, actorID string, user UserRecord) error {
+	if r == nil || r.runner == nil {
+		return db.ErrPoolUnavailable
+	}
+	return r.runner.WithUserTx(ctx, actorID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO public.activity_log (actor_id, action, target_type, target_id, detail)
+			VALUES (
+				(SELECT app.current_user_id()),
+				'user.removed',
+				'user',
+				$1,
+				jsonb_build_object('email', $2::text)
+			)
+		`, user.ID, user.Email)
+		return err
+	})
 }
 
 func encodeCursor(createdAt time.Time, id string) string {
