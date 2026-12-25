@@ -50,13 +50,16 @@ type Config struct {
 	TrustedProxyCIDRs      []*net.IPNet
 	ResendAPIKey           string
 	ResendFromEmail        string
-	AppLoginURL            string
-	TempPasswordTTL        time.Duration
-	LoginMaxFailures       int
-	LoginMaxFailuresIP     int
-	AppResetURL            string
-	LoginLockoutWindow     time.Duration
-	DBQueryTimeout         time.Duration
+	// GmailUser and GmailAppPassword, when both set, send email through Gmail instead.
+	GmailUser          string
+	GmailAppPassword   string
+	AppLoginURL        string
+	TempPasswordTTL    time.Duration
+	LoginMaxFailures   int
+	LoginMaxFailuresIP int
+	AppResetURL        string
+	LoginLockoutWindow time.Duration
+	DBQueryTimeout     time.Duration
 	// OnVercel is true when Vercel runs the server (it sets VERCEL=1 itself).
 	OnVercel bool
 }
@@ -216,6 +219,8 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 	}
 
 	vercel, _ := lookup("VERCEL")
+	gmailUser, _ := lookup("GMAIL_USER")
+	gmailAppPassword, _ := lookup("GMAIL_APP_PASSWORD")
 	dbURL, _ := lookup("DATABASE_URL")
 	institutionName, _ := lookup("INSTITUTION_NAME")
 	supabaseURL, _ := lookup("SUPABASE_URL")
@@ -285,6 +290,8 @@ func LoadFrom(lookup func(string) (string, bool)) (Config, error) {
 		TrustedProxyCIDRs:      trustedCIDRs,
 		ResendAPIKey:           strings.TrimSpace(resendAPIKey),
 		ResendFromEmail:        strings.TrimSpace(resendFromEmail),
+		GmailUser:              strings.TrimSpace(gmailUser),
+		GmailAppPassword:       strings.TrimSpace(gmailAppPassword),
 		AppLoginURL:            cleanedLoginURL,
 		TempPasswordTTL:        tempPasswordTTL,
 		LoginMaxFailures:       loginMaxFailures,

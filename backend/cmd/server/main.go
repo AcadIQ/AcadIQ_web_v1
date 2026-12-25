@@ -161,7 +161,7 @@ func main() {
 	}
 
 	runner := db.NewPoolRunner(pool, cfg.DBQueryTimeout)
-	deps := newDependencies(cfg, runner, mailer.NewResendMailer(cfg.ResendAPIKey, cfg.ResendFromEmail), logger)
+	deps := newDependencies(cfg, runner, newMailer(cfg, logger), logger)
 	router := NewRouter(deps)
 
 	srv := &http.Server{
@@ -206,6 +206,18 @@ func main() {
 		logger.Warn("background work did not finish before shutdown", "error", err)
 	}
 	logger.Info("acadiq server stopped cleanly")
+}
+
+// newMailer sends through Gmail when both Gmail settings are present, otherwise through Resend.
+func newMailer(cfg config.Config, logger *slog.Logger) mailer.Mailer {
+	if cfg.GmailUser != "" && cfg.GmailAppPassword != "" {
+		logger.Info("sending email through Gmail")
+		return mailer.NewGmailMailer(cfg.GmailUser, cfg.GmailAppPassword)
+	}
+	if cfg.GmailUser != "" || cfg.GmailAppPassword != "" {
+		logger.Warn("set both GMAIL_USER and GMAIL_APP_PASSWORD to send through Gmail; using Resend")
+	}
+	return mailer.NewResendMailer(cfg.ResendAPIKey, cfg.ResendFromEmail)
 }
 
 // newDependencies builds every repository and handler from the configuration.

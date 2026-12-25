@@ -64,6 +64,7 @@ Set one only to change its default.
 | `PORT` | `8080` (Vercel sets its own) |
 | `INSTITUTION_NAME` | `AcadIQ University` |
 | `REPORTING_CYCLE` | `AY 2025-26`; the cycle values are shown and saved for |
+| `GMAIL_USER` / `GMAIL_APP_PASSWORD` | empty; set both to send email through Gmail instead of Resend |
 | `APP_LOGIN_URL` | `/login` on the first `ALLOWED_ORIGIN` |
 | `APP_RESET_URL` | `/auth/reset-password` on the `APP_LOGIN_URL` site |
 | `SUPABASE_JWKS_URL` | worked out from `SUPABASE_URL` |

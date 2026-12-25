@@ -134,6 +134,8 @@ type ResendMailer struct {
 	fromEmail  string
 	endpoint   string
 	httpClient *http.Client
+	// gmail, when set, delivers instead of the Resend API.
+	gmail *gmailSender
 }
 
 // NewResendMailer creates a ResendMailer targeting DefaultResendEndpoint with a 5s HTTP timeout.
@@ -257,6 +259,10 @@ func (m *ResendMailer) deliver(ctx context.Context, toEmail, subject, idempotenc
 	var textBuf bytes.Buffer
 	if err := textTmpl.Execute(&textBuf, data); err != nil {
 		return fmt.Errorf("%w: render text template", ErrEmailDeliveryFailed)
+	}
+
+	if m.gmail != nil {
+		return m.gmail.send(ctx, toEmail, subject, htmlBuf.String(), textBuf.String())
 	}
 
 	payload, err := json.Marshal(resendEmailRequest{
