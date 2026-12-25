@@ -25,7 +25,7 @@ type fakeSMTP struct {
 }
 
 // startFakeSMTP serves one SMTP conversation, using the certificate of an httptest server.
-func startFakeSMTP(t *testing.T, offerTLS bool, authReply string) fakeSMTP {
+func startFakeSMTP(t *testing.T, useTLS bool, authReply string) fakeSMTP {
 	t.Helper()
 	web := httptest.NewTLSServer(nil)
 	cert := web.TLS.Certificates[0]
@@ -46,7 +46,10 @@ func startFakeSMTP(t *testing.T, offerTLS bool, authReply string) fakeSMTP {
 			return
 		}
 		defer conn.Close()
-		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+		if useTLS {
+			conn = tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}})
+		}
 		var seen []string
 		defer func() { got <- seen }()
 
@@ -61,18 +64,8 @@ func startFakeSMTP(t *testing.T, offerTLS bool, authReply string) fakeSMTP {
 			seen = append(seen, verb)
 			switch verb {
 			case "EHLO":
-				if offerTLS {
-					_ = text.PrintfLine("250-test")
-					_ = text.PrintfLine("250-STARTTLS")
-				}
+				_ = text.PrintfLine("250-test")
 				_ = text.PrintfLine("250 AUTH PLAIN")
-			case "STARTTLS":
-				if !offerTLS {
-					_ = text.PrintfLine("502 not supported")
-					continue
-				}
-				_ = text.PrintfLine("220 go ahead")
-				text = textproto.NewConn(tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}}))
 			case "AUTH":
 				_ = text.PrintfLine("%s", authReply)
 			case "DATA":
@@ -116,8 +109,8 @@ func TestGmailMailer_SendsBothBodiesAfterSigningIn(t *testing.T) {
 	}
 
 	seen := <-server.got
-	if got := strings.Join(seen[:4], " "); got != "EHLO STARTTLS EHLO AUTH" {
-		t.Fatalf("conversation began %q, want sign-in only after TLS", got)
+	if got := strings.Join(seen[:2], " "); got != "EHLO AUTH" {
+		t.Fatalf("conversation began %q, want a sign-in first", got)
 	}
 	var raw string
 	for i, line := range seen {
@@ -155,16 +148,16 @@ func TestGmailMailer_SendsBothBodiesAfterSigningIn(t *testing.T) {
 func TestGmailMailer_Failures(t *testing.T) {
 	cases := []struct {
 		name     string
-		offerTLS bool
+		useTLS   bool
 		auth     string
-		wantSent string
+		wantAuth bool
 	}{
-		{"never signs in without TLS", false, "235 ok", "EHLO STARTTLS"},
-		{"wrong app password", true, "535 secret server text", "EHLO STARTTLS EHLO AUTH"},
+		{"never signs in without TLS", false, "235 ok", false},
+		{"wrong app password", true, "535 secret server text", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			server := startFakeSMTP(t, tc.offerTLS, tc.auth)
+			server := startFakeSMTP(t, tc.useTLS, tc.auth)
 
 			err := testGmail(server).SendInvite(context.Background(), testGmailInvite())
 
@@ -176,7 +169,8 @@ func TestGmailMailer_Failures(t *testing.T) {
 					t.Fatalf("error leaked %q: %v", secret, err)
 				}
 			}
-			if got := strings.Join(<-server.got, " "); !strings.HasPrefix(got, tc.wantSent) || strings.Contains(got, "DATA") {
+			got := strings.Join(<-server.got, " ")
+			if strings.Contains(got, "AUTH") != tc.wantAuth || strings.Contains(got, "DATA") {
 				t.Fatalf("conversation = %q", got)
 			}
 		})

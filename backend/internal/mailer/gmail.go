@@ -8,7 +8,6 @@ import (
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
-	"net"
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
@@ -18,8 +17,8 @@ import (
 
 const (
 	gmailHost = "smtp.gmail.com"
-	// Port 587 upgrades to TLS with STARTTLS. Hosts such as Vercel block only port 25.
-	gmailAddr    = gmailHost + ":587"
+	// Port 465 is encrypted from the first byte. Some networks block the other mail port, 587.
+	gmailAddr    = gmailHost + ":465"
 	gmailTimeout = 8 * time.Second
 )
 
@@ -60,7 +59,8 @@ func (s *gmailSender) send(ctx context.Context, to, subject, htmlBody, textBody 
 	ctx, cancel := context.WithTimeout(ctx, gmailTimeout)
 	defer cancel()
 
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", s.addr)
+	// The handshake finishes before anything is sent, so the password only travels encrypted.
+	conn, err := (&tls.Dialer{Config: s.tlsConfig}).DialContext(ctx, "tcp", s.addr)
 	if err != nil {
 		return &DeliveryError{Reason: "gmail: could not connect"}
 	}
@@ -75,10 +75,6 @@ func (s *gmailSender) send(ctx context.Context, to, subject, htmlBody, textBody 
 		return &DeliveryError{Reason: "gmail: no greeting"}
 	}
 	defer client.Close()
-	// Never send the password unless the connection has been encrypted.
-	if err := client.StartTLS(s.tlsConfig); err != nil {
-		return &DeliveryError{Reason: "gmail: could not secure the connection"}
-	}
 	if err := client.Auth(smtp.PlainAuth("", s.user, s.password, s.tlsConfig.ServerName)); err != nil {
 		return &DeliveryError{Reason: "gmail: sign-in refused, check GMAIL_USER and GMAIL_APP_PASSWORD"}
 	}
