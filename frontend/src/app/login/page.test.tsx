@@ -103,17 +103,15 @@ describe("LoginPage (/login)", () => {
     }
   });
 
-  it("renders a single Sign in to AcadIQ card with no Sign Up tab, account-type toggle, admin code, or offline preview link", () => {
+  it("renders a single Sign In card with no Sign Up tab, account-type toggle, admin code, or Don't have an account link", () => {
     render(<LoginPage />);
 
     expect(
-      screen.getByRole("heading", { name: "Sign in to AcadIQ" }),
+      screen.getByRole("heading", { name: "Sign In" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "Access is by invitation. Your administrator will email you a temporary password.",
-      ),
-    ).toBeInTheDocument();
+      screen.queryByText(/Don't have an account/i),
+    ).not.toBeInTheDocument();
 
     expect(screen.getByLabelText("Email or Username")).toBeInTheDocument();
     expect(screen.getByLabelText("Password")).toBeInTheDocument();

@@ -8,10 +8,8 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  Lock,
   LogOut,
   ShieldAlert,
-  ShieldCheck,
   UserCheck,
 } from "lucide-react";
 import { ChangePasswordView } from "@/components/auth/ChangePasswordView";
@@ -389,74 +387,30 @@ export function AuthPortalView() {
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 overflow-hidden"
       >
-        <div className="absolute -top-32 left-1/2 h-[420px] w-[680px] -translate-x-1/2 rounded-full bg-[#154CB3]/[0.05] blur-3xl" />
-        <div className="absolute bottom-0 right-1/4 h-[320px] w-[420px] rounded-full bg-[#FFBA09]/[0.06] blur-3xl" />
+        <div className="absolute -top-24 left-1/2 h-[440px] w-[720px] -translate-x-1/2 rounded-full bg-[#154CB3]/[0.11] blur-3xl" />
+        <div className="absolute bottom-8 right-1/4 h-[340px] w-[460px] rounded-full bg-[#FFBA09]/[0.12] blur-3xl" />
       </div>
 
-      {/* Brand Top Header */}
-      <header className="sticky top-0 z-20 bg-[#011F7B]/95 backdrop-blur-md text-white border-b border-white/15 px-4 sm:px-6 py-3.5">
-        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4">
-          <Link
-            href="/"
-            className="flex items-center gap-3 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
-          >
-            <span
-              aria-hidden="true"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FFBA09] text-sm font-bold tracking-tight text-[#011F7B] shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.85)]"
-            >
-              II
-            </span>
-            <span className="flex flex-col">
-              <span className="text-sm font-bold tracking-tight text-white leading-tight">
-                AcadIQ
-              </span>
-              <span className="text-[11px] font-mono font-semibold uppercase tracking-[0.08em] text-[#FFBA09]">
-                Institutional Intelligence
-              </span>
-            </span>
-          </Link>
-
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 backdrop-blur-sm px-3.5 py-1 text-xs font-semibold text-white">
-            <ShieldCheck
-              className="h-3.5 w-3.5 text-[#FFBA09]"
-              aria-hidden="true"
-            />
-            Invitation-Only Institutional Access
-          </span>
-        </div>
-      </header>
+      {/* Plain Top Header Bar */}
+      <header className="sticky top-0 z-20 h-11 bg-[#011F7B] border-b border-white/10" />
 
       {/* Main Auth Surface */}
       <main className="relative z-10 flex-1 flex items-center justify-center px-4 sm:px-6 py-12">
-        <div className="w-full max-w-md space-y-6">
-          <div className="rounded-2xl bg-white/90 backdrop-blur-md border border-[#E2E8F0] shadow-[0_8px_28px_rgba(1,31,123,0.06)] overflow-hidden">
+        <div className="w-full max-w-[360px] space-y-6">
+          <div className="rounded-3xl bg-white/60 backdrop-blur-2xl border border-white/80 ring-1 ring-[#011F7B]/10 shadow-[0_20px_50px_rgba(1,31,123,0.10),inset_0_1px_0_rgba(255,255,255,0.9)] overflow-hidden">
             <div
               className="h-[3px] w-full bg-gradient-to-r from-[#011F7B] via-[#154CB3] to-[#FFBA09]"
               aria-hidden="true"
             />
 
-            {/* Card Header */}
-            <div className="px-6 sm:px-7 pt-6 pb-5 border-b border-[#E2E8F0]">
-              <div className="flex items-start gap-3">
-                <span
-                  aria-hidden="true"
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#154CB3]"
-                >
-                  <Lock className="h-4 w-4" />
-                </span>
-                <div>
-                  <h1 className="text-lg font-bold tracking-tight text-[#0F172A]">
-                    Sign in to AcadIQ
-                  </h1>
-                  <p className="text-xs text-[#64748B] mt-1 leading-relaxed">
-                    Access is by invitation. Your administrator will email you a
-                    temporary password.
-                  </p>
-                </div>
-              </div>
+            {/* Simple Card Header */}
+            <div className="px-6 sm:px-7 pt-9 pb-5 border-b border-[#011F7B]/[0.06]">
+              <h1 className="text-xl font-bold tracking-tight text-[#0F172A]">
+                Sign In
+              </h1>
             </div>
 
-            <div className="p-6 sm:p-7 space-y-5">
+            <div className="px-6 sm:px-7 pt-7 pb-9 space-y-6">
               {displayedError && (
                 <div
                   ref={alertRef}
@@ -555,7 +509,7 @@ export function AuthPortalView() {
               ) : (
                 <form
                   onSubmit={handleSignInSubmit}
-                  className="space-y-4"
+                  className="space-y-5"
                   aria-label="Sign In Form"
                 >
                   <div>
@@ -571,10 +525,9 @@ export function AuthPortalView() {
                       autoComplete="username"
                       required
                       disabled={isSubmitting || isLockedOut}
-                      placeholder="iqac.admin@university.edu or iqac_admin"
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
-                      className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                      className="mt-1.5 w-full rounded-xl border border-white/80 bg-white/75 backdrop-blur-sm px-3.5 py-2.5 text-sm text-[#0F172A] disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                     />
                   </div>
 
@@ -592,10 +545,9 @@ export function AuthPortalView() {
                         autoComplete="current-password"
                         required
                         disabled={isSubmitting || isLockedOut}
-                        placeholder="Enter your password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        className="w-full rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] pl-3.5 pr-11 py-2.5 text-sm text-[#0F172A] placeholder:text-[#64748B]/75 disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                        className="w-full rounded-xl border border-white/80 bg-white/75 backdrop-blur-sm pl-3.5 pr-11 py-2.5 text-sm text-[#0F172A] disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
                       />
                       <button
                         type="button"
