@@ -253,6 +253,15 @@ export function DashboardShell({
                   </span>
                 )}
 
+                {(activeRole === "admin" || activeRole === "owner") && (
+                  <Link
+                    href="/dashboard/elements"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white/80 px-3 py-1 text-xs font-semibold text-[#011F7B] transition-colors hover:border-[#154CB3]/40 hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                  >
+                    Element Registry
+                  </Link>
+                )}
+
                 {activeModuleId > 0 &&
                   activeRole === "admin" &&
                   (!previewUser || previewUser.role === "admin") && (

@@ -27,18 +27,16 @@ vi.mock("next/link", () => ({
 }));
 
 describe("HomePage (/)", () => {
-  it("renders the single Sign in to AcadIQ card without public Sign Up", () => {
+  it("renders the single Sign In card without public Sign Up", () => {
     render(<HomePage />);
 
     expect(
-      screen.getByRole("heading", { name: "Sign in to AcadIQ" }),
+      screen.getByRole("heading", { name: "Sign In" }),
     ).toBeInTheDocument();
 
     expect(
-      screen.getByText(
-        "Access is by invitation. Your administrator will email you a temporary password.",
-      ),
-    ).toBeInTheDocument();
+      screen.queryByText(/Don't have an account/i),
+    ).not.toBeInTheDocument();
 
     expect(screen.getByLabelText("Email or Username")).toBeInTheDocument();
     expect(screen.getByLabelText("Password")).toBeInTheDocument();
