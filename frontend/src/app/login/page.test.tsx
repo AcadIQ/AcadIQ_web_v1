@@ -226,7 +226,7 @@ describe("LoginPage (/login)", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("renders temp_password_expired, account_inactive, and network_error states", async () => {
+  it("opens a page for an expired or disabled account and shows network errors inline", async () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(
@@ -252,20 +252,20 @@ describe("LoginPage (/login)", () => {
       target: { value: "Fake-Temp-Pass-0000" },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Your temporary password has expired. Ask your administrator to resend the invite.",
-      );
-    });
+    // Each refusal opens its own page. The password field is cleared, so type it again.
+    for (const path of ["/password-expired", "/account-disabled"]) {
+      fireEvent.change(screen.getByLabelText("Password"), {
+        target: { value: "Fake-Temp-Pass-0000" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+      await waitFor(() => {
+        expect(mockPush).toHaveBeenCalledWith(path);
+      });
+    }
 
-    fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Your access is disabled. Contact your administrator.",
-      );
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "Fake-Temp-Pass-0000" },
     });
-
     fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("Connection refused");

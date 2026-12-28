@@ -26,6 +26,7 @@ import { getApiBaseUrl } from "@/lib/api/overview";
 import { getMockSession } from "@/lib/mock/module1MockServer";
 import { getDisplayReference } from "@/lib/api/request";
 import {
+  getRefusalPath,
   getRoleHomePath,
   resolvePostLoginPath,
   type Module1Role,
@@ -232,12 +233,8 @@ export function AuthPortalView() {
             return;
           }
           setActiveMe(null);
-          if (res.errorCode === "account_inactive") {
-            setUiState("account_inactive");
-            setErrorMessage(ERROR_MESSAGES.account_inactive);
-          } else if (res.errorCode === "temp_password_expired") {
-            setUiState("temp_password_expired");
-            setErrorMessage(ERROR_MESSAGES.temp_password_expired);
+          if (res.errorCode === "account_inactive" || res.errorCode === "temp_password_expired") {
+            router.push(getRefusalPath(res) ?? "/login");
           }
         }
         return;
@@ -259,7 +256,7 @@ export function AuthPortalView() {
     return () => {
       cancelled = true;
     };
-  }, [activeEmail, pendingPasswordChange, signOut]);
+  }, [activeEmail, pendingPasswordChange, router, signOut]);
 
   useEffect(() => {
     if (errorMessage) {
@@ -306,15 +303,11 @@ export function AuthPortalView() {
         return;
       }
 
-      if (code === "temp_password_expired") {
-        setUiState("temp_password_expired");
-        setErrorMessage(ERROR_MESSAGES.temp_password_expired);
-        return;
-      }
-
-      if (code === "account_inactive") {
-        setUiState("account_inactive");
-        setErrorMessage(ERROR_MESSAGES.account_inactive);
+      // Only someone who typed the right password gets these two answers.
+      if (code === "temp_password_expired" || code === "account_inactive") {
+        setUiState("idle");
+        setPassword("");
+        router.push(getRefusalPath(res) ?? "/login");
         return;
       }
 

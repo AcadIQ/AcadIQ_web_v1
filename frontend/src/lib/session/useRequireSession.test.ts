@@ -59,7 +59,7 @@ describe("useRequireSession", () => {
     }
   });
 
-  it("redirects to /login and returns unauthenticated when there is no Supabase session", async () => {
+  it("asks a visitor without a session to sign in", async () => {
     mockGetSupabaseSession.mockResolvedValueOnce(null);
 
     const { result } = renderHook(() => useRequireSession());
@@ -67,7 +67,7 @@ describe("useRequireSession", () => {
     await waitFor(() => {
       expect(result.current.status).toBe("unauthenticated");
     });
-    expect(mockReplace).toHaveBeenCalledWith("/login");
+    expect(mockReplace).toHaveBeenCalledWith("/sign-in-required");
   });
 
   it("returns must_change_password when /api/v1/auth/me reports must_change_password: true", async () => {
@@ -104,7 +104,7 @@ describe("useRequireSession", () => {
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
-  it("redirects non-admin users to /dashboard?notice=admin_required when requireAdmin is true", async () => {
+  it("sends non-admin users to the access-denied page when requireAdmin is true", async () => {
     mockGetSupabaseSession.mockResolvedValueOnce({
       access_token: "fake-jwt-viewer",
       user: { id: "u-2", email: "viewer@example.edu" },
@@ -134,10 +134,12 @@ describe("useRequireSession", () => {
     await waitFor(() => {
       expect(result.current.status).toBe("forbidden_admin");
     });
-    expect(mockReplace).toHaveBeenCalledWith("/access-denied?reason=admin_required");
+    await waitFor(() => {
+      expect(mockReplace).toHaveBeenCalledWith("/access-denied?reason=admin_required");
+    });
   });
 
-  it("signs out and redirects to /login on 401 from /api/v1/auth/me", async () => {
+  it("signs out and shows the session-expired page on 401 from /api/v1/auth/me", async () => {
     mockGetSupabaseSession.mockResolvedValueOnce({
       access_token: "expired-jwt",
       user: { id: "u-3", email: "alice@example.edu" },
@@ -156,10 +158,10 @@ describe("useRequireSession", () => {
       expect(result.current.status).toBe("unauthenticated");
     });
     expect(mockSignOutSupabaseSession).toHaveBeenCalledTimes(1);
-    expect(mockReplace).toHaveBeenCalledWith("/login");
+    expect(mockReplace).toHaveBeenCalledWith("/session-expired");
   });
 
-  it("signs out and redirects to /login?reason=... on 403 account_inactive or temp_password_expired", async () => {
+  it("signs out and shows the matching page on 403 account_inactive or temp_password_expired", async () => {
     mockGetSupabaseSession
       .mockResolvedValueOnce({
         access_token: "jwt-a",
@@ -191,14 +193,14 @@ describe("useRequireSession", () => {
     await waitFor(() => {
       expect(first.current.status).toBe("unauthenticated");
     });
-    expect(mockReplace).toHaveBeenCalledWith("/login?reason=account_inactive");
+    expect(mockReplace).toHaveBeenCalledWith("/account-disabled");
 
     const { result: second } = renderHook(() => useRequireSession());
     await waitFor(() => {
       expect(second.current.status).toBe("unauthenticated");
     });
     expect(mockReplace).toHaveBeenCalledWith(
-      "/login?reason=temp_password_expired",
+      "/password-expired",
     );
   });
 
@@ -269,7 +271,7 @@ describe("useRequireSession", () => {
     mockGetSupabaseSession.mockResolvedValueOnce(null);
     renderHook(() => useRequireSession());
     await waitFor(() =>
-      expect(mockReplace).toHaveBeenCalledWith("/login?next=%2Fprofile"),
+      expect(mockReplace).toHaveBeenCalledWith("/sign-in-required?next=%2Fprofile"),
     );
     window.history.replaceState(null, "", "/");
   });
@@ -283,5 +285,36 @@ describe("useRequireSession", () => {
     rerender();
     rerender();
     expect(mockGetSupabaseSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the code of the refusal the server recorded", async () => {
+    mockGetSupabaseSession.mockResolvedValueOnce({
+      access_token: "jwt-owner",
+      user: { id: "u-9", email: "o@example.edu" },
+    });
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            user_id: "u-9", email: "o@example.edu", role: "owner", is_admin: false,
+            active: true, must_change_password: false, permissions: [],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json", "X-Request-Id": "OKAY11" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "forbidden" }), {
+          status: 403,
+          headers: { "Content-Type": "application/json", "X-Request-Id": "DENY22" },
+        }),
+      );
+
+    renderHook(() => useRequireSession({ requireAdmin: true }));
+
+    await waitFor(() => {
+      expect(mockReplace).toHaveBeenCalledWith("/access-denied?reason=admin_required&ref=DENY22");
+    });
+    expect(String(fetchSpy.mock.calls.at(-1)?.[0])).toContain("/api/v1/admin/users");
   });
 });

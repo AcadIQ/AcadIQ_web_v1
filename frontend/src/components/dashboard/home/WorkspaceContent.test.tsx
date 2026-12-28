@@ -139,7 +139,7 @@ describe("WorkspaceContent", () => {
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
-  it("goes to sign-in when the session ends during a save, and restores the text after", async () => {
+  it("shows the session-expired page when the session ends during a save, and restores the text after", async () => {
     window.history.replaceState(null, "", "/home");
     vi.spyOn(module1, "signOutModule1").mockResolvedValue({
       ok: true,
@@ -157,7 +157,7 @@ describe("WorkspaceContent", () => {
 
     await waitFor(() =>
       expect(mockReplace).toHaveBeenCalledWith(
-        "/login?reason=session_ended&next=%2Fhome",
+        "/session-expired?next=%2Fhome",
       ),
     );
     unmount();

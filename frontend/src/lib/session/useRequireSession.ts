@@ -14,6 +14,7 @@ import {
 import { fetchAuthMe, type AuthMeResponse } from "@/lib/api/auth";
 import { isUsingMockBackend } from "@/lib/api/module1";
 import { getApiBaseUrl } from "@/lib/api/overview";
+import { apiRequest } from "@/lib/api/request";
 import {
   getMockSession,
   mockGetMe,
@@ -22,6 +23,8 @@ import {
 } from "@/lib/mock/module1MockServer";
 import {
   buildLoginPath,
+  buildStatusPath,
+  getRefusalPath,
   getRoleHomePath,
   type Module1Role,
 } from "@/lib/session/sessionRedirect";
@@ -62,6 +65,8 @@ export interface UseRequireSessionResult {
   error: string | null;
   /** Support code for `error`, when the server sent one. */
   referenceCode?: string | null;
+  /** True when `error` means the server could not be reached at all. */
+  offline?: boolean;
   refresh: () => Promise<void>;
 }
 
@@ -74,6 +79,7 @@ interface RequireSessionState {
   role: Module1Role | null;
   error: string | null;
   referenceCode: string | null;
+  offline: boolean;
 }
 
 const INITIAL_STATE: RequireSessionState = {
@@ -85,6 +91,7 @@ const INITIAL_STATE: RequireSessionState = {
   role: null,
   error: null,
   referenceCode: null,
+  offline: false,
 };
 
 export function resolveModule1Role(me: AuthMeResponse | null): Module1Role {
@@ -94,6 +101,15 @@ export function resolveModule1Role(me: AuthMeResponse | null): Module1Role {
   if (me.role === "reviewer") return "reviewer";
   if (me.role === "guest") return "guest";
   return "viewer";
+}
+
+async function recordRefusal(accessToken: string): Promise<string | undefined> {
+  try {
+    const result = await apiRequest("/api/v1/admin/users?limit=1", { accessToken });
+    return result.status === 403 ? result.referenceCode : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Records who is signed in and drops data cached for the previous user. */
@@ -120,6 +136,7 @@ export function useRequireSession(
   const [state, setState] = useState<RequireSessionState>(INITIAL_STATE);
   const mountedRef = useRef(true);
   const runIdRef = useRef(0);
+  const wasSignedInRef = useRef(false);
 
   useEffect(() => {
     routerRef.current = router;
@@ -132,9 +149,9 @@ export function useRequireSession(
     const isStale = () => !mountedRef.current || runIdRef.current !== runId;
     const isMock = isUsingMockBackend();
 
-    const goToLogin = (error: string | null = null, reason?: string) => {
+    const leave = (path: string, error: string | null = null) => {
       setState({ ...INITIAL_STATE, status: "unauthenticated", error });
-      routerRef.current.replace(buildLoginPath(reason));
+      routerRef.current.replace(path);
     };
 
     const session = isMock ? null : await getSupabaseSession();
@@ -147,9 +164,11 @@ export function useRequireSession(
       if (readSessionIdentity() !== null) {
         clearControlStateOnAuthChange();
       }
-      goToLogin();
+      // Someone who just signed out goes to sign-in; a visitor is told why.
+      leave(wasSignedInRef.current ? buildLoginPath() : buildStatusPath("sign-in-required"));
       return;
     }
+    wasSignedInRef.current = true;
 
     if (!isMock && !getApiBaseUrl()) {
       const userId = session?.user?.id;
@@ -187,12 +206,10 @@ export function useRequireSession(
       if (status === 401 || status === 403) {
         await (isMock ? mockLogout() : signOutSupabaseSession());
         if (isStale()) return;
-        const reason =
-          errorCode === "account_inactive" ||
-          errorCode === "temp_password_expired"
-            ? errorCode
-            : undefined;
-        goToLogin(meResult.error ?? "Session expired.", reason);
+        leave(
+          getRefusalPath(meResult) ?? buildLoginPath(),
+          meResult.error ?? "Session expired.",
+        );
         return;
       }
       // The session itself may be fine, so keep it and any page already open.
@@ -204,6 +221,7 @@ export function useRequireSession(
               status: "error",
               error: meResult.error ?? "Unable to verify session.",
               referenceCode: meResult.referenceCode ?? null,
+              offline: !meResult.status,
             },
       );
       return;
@@ -222,6 +240,7 @@ export function useRequireSession(
       role,
       error: null,
       referenceCode: null,
+      offline: false,
     };
 
     if (me.must_change_password === true) {
@@ -239,9 +258,12 @@ export function useRequireSession(
           ? "Administrator access is required."
           : "Your role does not have access to this page.",
       });
-      const reference = meResult.referenceCode
-        ? `&ref=${encodeURIComponent(meResult.referenceCode)}`
-        : "";
+      // Ask the server for the admin screen's data. It refuses and records the
+      // refusal, and the code shown is the one in that record.
+      const code =
+        isAdminRequired && !isMock ? await recordRefusal(accessToken) : undefined;
+      if (isStale()) return;
+      const reference = code ? `&ref=${encodeURIComponent(code)}` : "";
       routerRef.current.replace(
         `/access-denied?reason=${isAdminRequired ? "admin_required" : "role_forbidden"}${reference}`,
       );
@@ -307,6 +329,7 @@ export function useRequireSession(
     role: state.role,
     error: state.error,
     referenceCode: state.referenceCode,
+    offline: state.offline,
     refresh: verifySession,
   };
 }

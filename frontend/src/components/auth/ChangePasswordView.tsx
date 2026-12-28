@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { getRefusalPath } from "@/lib/session/sessionRedirect";
 import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
@@ -280,12 +281,11 @@ export function ChangePasswordView({
           result.errorCode === "account_inactive"
         ) {
           await signOutModule1();
-          const msg =
-            result.errorCode === "temp_password_expired"
-              ? "Your temporary password has expired. Ask your administrator to resend the invite."
-              : result.errorCode === "account_inactive"
-                ? "Your access is disabled. Contact your administrator."
-                : "Your session expired. Please sign in again.";
+          if (result.errorCode === "temp_password_expired" || result.errorCode === "account_inactive") {
+            router.replace(getRefusalPath(result) ?? "/login");
+            return;
+          }
+          const msg = "Your session expired. Please sign in again.";
           if (onFallbackToSignIn) {
             onFallbackToSignIn(msg);
           } else {

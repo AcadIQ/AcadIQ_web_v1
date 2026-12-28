@@ -46,12 +46,24 @@ test.describe("Module 1: identity, roles and ownership", () => {
     page,
   }) => {
     await page.goto("/dashboard/admin/ownership");
+    await page.waitForURL("**/sign-in-required?next=%2Fdashboard%2Fadmin%2Fownership");
+    await expect(page.getByRole("heading", { name: "Sign in required" })).toBeVisible();
+    await expectAccessible(page);
+    // By keyboard alone.
+    await page.getByRole("link", { name: "Sign in" }).press("Enter");
     await page.waitForURL("**/login?next=%2Fdashboard%2Fadmin%2Fownership");
     await fillSignIn(page, "admin-a@christ.edu", DEFAULT_PW);
     await page.waitForURL("**/dashboard/admin/ownership");
     await expect(
       page.getByRole("heading", { name: "Ownership Matrix" }),
     ).toBeVisible();
+  });
+
+  test("an unknown address says the page was not found", async ({ page }) => {
+    const response = await page.goto("/no-such-page");
+    expect(response?.status()).toBe(404);
+    await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible();
+    await expectAccessible(page);
   });
 
   test("sign-in page is accessible and slows down after 10 failures", async ({
@@ -289,8 +301,12 @@ test.describe("Module 1: identity, roles and ownership", () => {
     await value.fill("350 (55%)");
     await page.clock.setFixedTime(Date.now() + 25 * 60 * 60 * 1000);
     await page.getByRole("button", { name: `Save ${PHD_ITEM}` }).click();
-    await page.waitForURL("**/login?reason=session_ended&next=%2Fhome");
+    await page.waitForURL("**/session-expired?next=%2Fhome");
+    await expect(page.getByRole("heading", { name: "Session expired" })).toBeVisible();
+    await expectAccessible(page);
     await screenshot(page, "session_ended");
+    await page.getByRole("link", { name: "Sign in again" }).click();
+    await page.waitForURL("**/login?next=%2Fhome");
     await fillSignIn(page, "owner-a@christ.edu", DEFAULT_PW);
     await page.waitForURL("**/home");
     await expect(page.getByText("Unsaved changes restored")).toBeVisible();

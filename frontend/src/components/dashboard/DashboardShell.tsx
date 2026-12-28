@@ -11,7 +11,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Eye, Lock, LogIn, LogOut, Menu, SlidersHorizontal, UserCheck } from "lucide-react";
 import { SidebarNav } from "@/components/dashboard/SidebarNav";
-import { ErrorBanner } from "@/components/ui/ErrorBanner";
 import {
   DEFAULT_INSTITUTION_NAME,
   useAcadIQControlState,
@@ -24,6 +23,7 @@ import {
   useRequireSession,
   type Module1Role,
 } from "@/lib/session/useRequireSession";
+import { ConnectionProblem, SomethingWentWrong } from "@/components/status/Failures";
 import { clearAllDraftsForUser } from "@/lib/session/useSessionDraft";
 
 export interface DashboardShellProps {
@@ -139,16 +139,10 @@ export function DashboardShell({
   }
 
   if (session.status === "error") {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] px-4">
-        <ErrorBanner
-          title="We could not check your session"
-          message={session.error ?? "Please try again."}
-          referenceCode={session.referenceCode ?? undefined}
-          onRetry={() => void session.refresh()}
-          className="w-full max-w-lg"
-        />
-      </div>
+    return session.offline ? (
+      <ConnectionProblem onRetry={() => void session.refresh()} />
+    ) : (
+      <SomethingWentWrong reference={session.referenceCode} onRetry={() => void session.refresh()} />
     );
   }
 
