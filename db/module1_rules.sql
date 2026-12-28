@@ -5,6 +5,7 @@
 --   2. an account with history cannot be deleted
 --   3. anyone who is not an admin reads only the items assigned to them
 --   4. a password changed anywhere, also directly in Supabase, ends earlier sessions
+--   5. a temporary password gives no rights until the person has set their own
 -- =============================================================================
 BEGIN;
 
@@ -137,6 +138,56 @@ AS $$
 $$;
 
 REVOKE ALL ON FUNCTION app.stamp_activity(), app.record_password_change() FROM PUBLIC, anon, authenticated;
+
+-- 5. The application already refuses; these make the database refuse too.
+CREATE OR REPLACE FUNCTION app.current_is_active_user()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+    SELECT EXISTS (SELECT 1 FROM public.users u
+        WHERE u.id = (SELECT app.current_user_id()) AND u.active AND NOT u.must_change_password);
+$$;
+
+CREATE OR REPLACE FUNCTION app.current_is_admin()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = public, pg_temp
+AS $$
+    SELECT EXISTS (SELECT 1 FROM public.users u
+        WHERE u.id = (SELECT app.current_user_id()) AND u.active AND u.is_admin AND NOT u.must_change_password);
+$$;
+
+CREATE OR REPLACE FUNCTION app.can_edit_item(p_framework text, p_element text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+    SELECT EXISTS (
+        SELECT 1
+          FROM public.users u
+         WHERE u.id = (SELECT app.current_user_id())
+           AND u.active
+           AND NOT u.must_change_password
+           AND (u.is_admin OR EXISTS (
+                   SELECT 1
+                     FROM public.data_items i
+                     JOIN app.v_assignments a ON a.item_id = i.id
+                    WHERE i.framework = p_framework
+                      AND i.code = p_element
+                      AND i.active
+                      AND a.user_id = u.id
+                      AND a.revoked_at IS NULL
+                      AND a.starts_on <= app.today()
+                      AND (a.ends_on IS NULL OR a.ends_on >= app.today())))
+    );
+$$;
 
 COMMIT;
 
