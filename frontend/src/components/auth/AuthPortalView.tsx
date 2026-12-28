@@ -379,241 +379,241 @@ export function AuthPortalView() {
 
   return (
     <>
-    <div
-      inert={pendingPasswordChange !== null}
-      className="relative min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] antialiased overflow-x-hidden"
-    >
       <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden"
+        inert={pendingPasswordChange !== null}
+        className="relative min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A] antialiased overflow-x-hidden"
       >
-        <div className="absolute -top-24 left-1/2 h-[440px] w-[720px] -translate-x-1/2 rounded-full bg-[#154CB3]/[0.11] blur-3xl" />
-        <div className="absolute bottom-8 right-1/4 h-[340px] w-[460px] rounded-full bg-[#FFBA09]/[0.12] blur-3xl" />
-      </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 overflow-hidden"
+        >
+          <div className="absolute -top-24 left-1/2 h-[440px] w-[720px] -translate-x-1/2 rounded-full bg-[#154CB3]/[0.11] blur-3xl" />
+          <div className="absolute bottom-8 right-1/4 h-[340px] w-[460px] rounded-full bg-[#FFBA09]/[0.12] blur-3xl" />
+        </div>
 
-      {/* Plain Top Header Bar */}
-      <header className="sticky top-0 z-20 h-11 bg-[#011F7B] border-b border-white/10" />
+        {/* Plain Top Header Bar */}
+        <header className="sticky top-0 z-20 h-11 bg-[#011F7B] border-b border-white/10" />
 
-      {/* Main Auth Surface */}
-      <main className="relative z-10 flex-1 flex items-center justify-center px-4 sm:px-6 py-12">
-        <div className="w-full max-w-[360px] space-y-6">
-          <div className="rounded-3xl bg-white/60 backdrop-blur-2xl border border-white/80 ring-1 ring-[#011F7B]/10 shadow-[0_20px_50px_rgba(1,31,123,0.10),inset_0_1px_0_rgba(255,255,255,0.9)] overflow-hidden">
-            <div
-              className="h-[3px] w-full bg-gradient-to-r from-[#011F7B] via-[#154CB3] to-[#FFBA09]"
-              aria-hidden="true"
-            />
+        {/* Main Auth Surface */}
+        <main className="relative z-10 flex-1 flex items-center justify-center px-4 sm:px-6 py-12">
+          <div className="w-full max-w-[360px] space-y-6">
+            <div className="rounded-3xl bg-white/60 backdrop-blur-2xl border border-white/80 ring-1 ring-[#011F7B]/10 shadow-[0_20px_50px_rgba(1,31,123,0.10),inset_0_1px_0_rgba(255,255,255,0.9)] overflow-hidden">
+              <div
+                className="h-[3px] w-full bg-gradient-to-r from-[#011F7B] via-[#154CB3] to-[#FFBA09]"
+                aria-hidden="true"
+              />
 
-            {/* Simple Card Header */}
-            <div className="px-6 sm:px-7 pt-9 pb-5 border-b border-[#011F7B]/[0.06]">
-              <h1 className="text-xl font-bold tracking-tight text-[#0F172A]">
-                Sign In
-              </h1>
-            </div>
+              {/* Simple Card Header */}
+              <div className="px-6 sm:px-7 pt-9 pb-5 border-b border-[#011F7B]/[0.06]">
+                <h1 className="text-xl font-bold tracking-tight text-[#0F172A]">
+                  Sign In
+                </h1>
+              </div>
 
-            <div className="px-6 sm:px-7 pt-7 pb-9 space-y-6">
-              {displayedError && (
-                <div
-                  ref={alertRef}
-                  tabIndex={-1}
-                  role="alert"
-                  aria-live="polite"
-                  className="flex items-start gap-2.5 rounded-xl border border-red-200 border-l-[3px] border-l-red-600 bg-red-50/95 pl-3.5 pr-3 py-3 text-xs font-medium text-red-800 focus:outline-none"
-                >
-                  <ShieldAlert
-                    className="mt-0.5 h-4 w-4 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    {displayedError}
-                    {errorReference && (
-                      <span className="mt-0.5 block font-mono text-[11px] opacity-80">
-                        Reference: {errorReference}
-                      </span>
-                    )}
-                  </span>
-                </div>
-              )}
-
-              {statusMessage && (
-                <div
-                  role="status"
-                  aria-live="polite"
-                  className="flex items-start gap-2.5 rounded-xl border border-[#E2E8F0] border-l-[3px] border-l-[#154CB3] bg-[#F8FAFC] pl-3.5 pr-3 py-3 text-xs font-medium text-[#011F7B]"
-                >
-                  <CheckCircle2
-                    className="mt-0.5 h-4 w-4 shrink-0 text-[#154CB3]"
-                    aria-hidden="true"
-                  />
-                  <span>{statusMessage}</span>
-                </div>
-              )}
-
-              {!authLoading && activeEmail && !pendingPasswordChange ? (
-                <div className="space-y-4">
-                  <div className="rounded-xl border border-[#E2E8F0] border-l-[3px] border-l-[#154CB3] bg-[#F8FAFC] pl-4 pr-3.5 py-3.5 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]">
-                        Active Institutional Session
-                      </span>
-                      {activeMe?.role && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-[#154CB3]/25 bg-[#154CB3]/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-[#011F7B]">
-                          <UserCheck className="h-3 w-3" aria-hidden="true" />
-                          {activeMe.is_admin ? "Admin" : activeMe.role}
+              <div className="px-6 sm:px-7 pt-7 pb-9 space-y-6">
+                {displayedError && (
+                  <div
+                    ref={alertRef}
+                    tabIndex={-1}
+                    role="alert"
+                    aria-live="polite"
+                    className="flex items-start gap-2.5 rounded-xl border border-red-200 border-l-[3px] border-l-red-600 bg-red-50/95 pl-3.5 pr-3 py-3 text-xs font-medium text-red-800 focus:outline-none"
+                  >
+                    <ShieldAlert
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {displayedError}
+                      {errorReference && (
+                        <span className="mt-0.5 block font-mono text-[11px] opacity-80">
+                          Reference: {errorReference}
                         </span>
                       )}
-                    </div>
-                    <div className="text-sm font-semibold text-[#011F7B] break-all">
-                      {activeEmail}
-                    </div>
-                    {activeMe?.institution_name && (
-                      <div className="text-xs text-[#64748B]">
-                        {activeMe.institution_name}
-                      </div>
-                    )}
+                    </span>
                   </div>
+                )}
 
-                  <div className="flex flex-col gap-2.5">
-                    <Link
-                      href={
-                        activeMe && !activeMe.is_admin
-                          ? getRoleHomePath(resolveModule1Role(activeMe))
-                          : "/dashboard"
-                      }
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.22)] transition-all hover:bg-[#154CB3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+                {statusMessage && (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="flex items-start gap-2.5 rounded-xl border border-[#E2E8F0] border-l-[3px] border-l-[#154CB3] bg-[#F8FAFC] pl-3.5 pr-3 py-3 text-xs font-medium text-[#011F7B]"
+                  >
+                    <CheckCircle2
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[#154CB3]"
+                      aria-hidden="true"
+                    />
+                    <span>{statusMessage}</span>
+                  </div>
+                )}
+
+                {!authLoading && activeEmail && !pendingPasswordChange ? (
+                  <div className="space-y-4">
+                    <div className="rounded-xl border border-[#E2E8F0] border-l-[3px] border-l-[#154CB3] bg-[#F8FAFC] pl-4 pr-3.5 py-3.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]">
+                          Active Institutional Session
+                        </span>
+                        {activeMe?.role && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-[#154CB3]/25 bg-[#154CB3]/10 px-2.5 py-0.5 font-mono text-[11px] font-semibold uppercase text-[#011F7B]">
+                            <UserCheck className="h-3 w-3" aria-hidden="true" />
+                            {activeMe.is_admin ? "Admin" : activeMe.role}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-sm font-semibold text-[#011F7B] break-all">
+                        {activeEmail}
+                      </div>
+                      {activeMe?.institution_name && (
+                        <div className="text-xs text-[#64748B]">
+                          {activeMe.institution_name}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-2.5">
+                      <Link
+                        href={
+                          activeMe && !activeMe.is_admin
+                            ? getRoleHomePath(resolveModule1Role(activeMe))
+                            : "/dashboard"
+                        }
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#011F7B] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.22)] transition-all hover:bg-[#154CB3] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
+                      >
+                        Continue to Dashboard
+                        <ArrowRight
+                          className="h-4 w-4 text-[#FFBA09]"
+                          aria-hidden="true"
+                        />
+                      </Link>
+
+                      {activeMe?.is_admin && (
+                        <Link
+                          href="/dashboard/admin"
+                          className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#154CB3]/30 bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#154CB3] transition-all hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                        >
+                          Open Platform Control Center
+                        </Link>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleSignOut}
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#64748B] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                      >
+                        <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                        Sign Out
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={handleSignInSubmit}
+                    className="space-y-5"
+                    aria-label="Sign In Form"
+                  >
+                    <div>
+                      <label
+                        htmlFor="signin-email"
+                        className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]"
+                      >
+                        Email or Username
+                      </label>
+                      <input
+                        id="signin-email"
+                        type="text"
+                        autoComplete="username"
+                        required
+                        disabled={isSubmitting || isLockedOut}
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        className="mt-1.5 w-full rounded-xl border border-white/80 bg-white/75 backdrop-blur-sm px-3.5 py-2.5 text-sm text-[#0F172A] disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="signin-password"
+                        className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]"
+                      >
+                        Password
+                      </label>
+                      <div className="relative mt-1.5">
+                        <input
+                          id="signin-password"
+                          type={showPassword ? "text" : "password"}
+                          autoComplete="current-password"
+                          required
+                          disabled={isSubmitting || isLockedOut}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          className="w-full rounded-xl border border-white/80 bg-white/75 backdrop-blur-sm pl-3.5 pr-11 py-2.5 text-sm text-[#0F172A] disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={
+                            showPassword ? "Hide password" : "Show password"
+                          }
+                          aria-pressed={showPassword}
+                          className="absolute inset-y-0 right-1.5 my-auto inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:text-[#011F7B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
+                        >
+                          {showPassword ? (
+                            <EyeOff className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <Eye className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="text-xs">
+                      <Link
+                        href="/auth/forgot-password"
+                        className="font-medium text-[#154CB3] hover:text-[#011F7B] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] rounded"
+                      >
+                        Forgot password?
+                      </Link>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={isSubmitting || isLockedOut}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#011F7B] px-4 py-3 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.22)] transition-all hover:bg-[#154CB3] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
                     >
-                      Continue to Dashboard
+                      {isSubmitting
+                        ? "Signing in..."
+                        : isLockedOut
+                          ? `Locked (${formatLockoutCountdown(countdownSeconds)})`
+                          : "Sign In"}
                       <ArrowRight
                         className="h-4 w-4 text-[#FFBA09]"
                         aria-hidden="true"
                       />
-                    </Link>
-
-                    {activeMe?.is_admin && (
-                      <Link
-                        href="/dashboard/admin"
-                        className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#154CB3]/30 bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#154CB3] transition-all hover:border-[#154CB3] hover:bg-[#154CB3]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
-                      >
-                        Open Platform Control Center
-                      </Link>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleSignOut}
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] px-4 py-2.5 text-xs font-semibold text-[#64748B] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
-                    >
-                      <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                      Sign Out
                     </button>
-                  </div>
-                </div>
-              ) : (
-                <form
-                  onSubmit={handleSignInSubmit}
-                  className="space-y-5"
-                  aria-label="Sign In Form"
-                >
-                  <div>
-                    <label
-                      htmlFor="signin-email"
-                      className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]"
-                    >
-                      Email or Username
-                    </label>
-                    <input
-                      id="signin-email"
-                      type="text"
-                      autoComplete="username"
-                      required
-                      disabled={isSubmitting || isLockedOut}
-                      value={identifier}
-                      onChange={(e) => setIdentifier(e.target.value)}
-                      className="mt-1.5 w-full rounded-xl border border-white/80 bg-white/75 backdrop-blur-sm px-3.5 py-2.5 text-sm text-[#0F172A] disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="signin-password"
-                      className="block text-xs font-semibold uppercase tracking-[0.06em] text-[#64748B]"
-                    >
-                      Password
-                    </label>
-                    <div className="relative mt-1.5">
-                      <input
-                        id="signin-password"
-                        type={showPassword ? "text" : "password"}
-                        autoComplete="current-password"
-                        required
-                        disabled={isSubmitting || isLockedOut}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        className="w-full rounded-xl border border-white/80 bg-white/75 backdrop-blur-sm pl-3.5 pr-11 py-2.5 text-sm text-[#0F172A] disabled:bg-[#F8FAFC] disabled:text-[#64748B] transition-colors focus:border-[#154CB3] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#154CB3]/20"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        aria-label={
-                          showPassword ? "Hide password" : "Show password"
-                        }
-                        aria-pressed={showPassword}
-                        className="absolute inset-y-0 right-1.5 my-auto inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#64748B] hover:text-[#011F7B] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3]"
-                      >
-                        {showPassword ? (
-                          <EyeOff className="h-4 w-4" aria-hidden="true" />
-                        ) : (
-                          <Eye className="h-4 w-4" aria-hidden="true" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="text-xs">
-                    <Link
-                      href="/auth/forgot-password"
-                      className="font-medium text-[#154CB3] hover:text-[#011F7B] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#154CB3] rounded"
-                    >
-                      Forgot password?
-                    </Link>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isSubmitting || isLockedOut}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#011F7B] px-4 py-3 text-sm font-semibold text-white shadow-[0_6px_14px_rgba(1,31,123,0.18),inset_0_2px_4px_rgba(255,255,255,0.22)] transition-all hover:bg-[#154CB3] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFBA09]"
-                  >
-                    {isSubmitting
-                      ? "Signing in..."
-                      : isLockedOut
-                        ? `Locked (${formatLockoutCountdown(countdownSeconds)})`
-                        : "Sign In"}
-                    <ArrowRight
-                      className="h-4 w-4 text-[#FFBA09]"
-                      aria-hidden="true"
-                    />
-                  </button>
-                </form>
-              )}
+                  </form>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      </main>
-    </div>
-    {pendingPasswordChange && (
-      <ChangePasswordView
-        accessToken={pendingPasswordChange.accessToken}
-        email={pendingPasswordChange.email}
-        username={pendingPasswordChange.username}
-        tempPassword={pendingPasswordChange.tempPassword}
-        onSuccess={(role) => {
-          router.push(resolvePostLoginPath(role, readNextPath()));
-          router.refresh();
-        }}
-        onFallbackToSignIn={returnToSignIn}
-        onSignedOut={() =>
-          returnToSignIn("Signed out of institutional session.")
-        }
-      />
-    )}
+        </main>
+      </div>
+      {pendingPasswordChange && (
+        <ChangePasswordView
+          accessToken={pendingPasswordChange.accessToken}
+          email={pendingPasswordChange.email}
+          username={pendingPasswordChange.username}
+          tempPassword={pendingPasswordChange.tempPassword}
+          onSuccess={(role) => {
+            router.push(resolvePostLoginPath(role, readNextPath()));
+            router.refresh();
+          }}
+          onFallbackToSignIn={returnToSignIn}
+          onSignedOut={() =>
+            returnToSignIn("Signed out of institutional session.")
+          }
+        />
+      )}
     </>
   );
 }
