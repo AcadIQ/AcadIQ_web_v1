@@ -114,6 +114,11 @@ func (f *fsSupabase) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.Password != "" {
 			u.password = in.Password
+			// GoTrue stores a new hash, which the database watches.
+			if _, err := f.admin.Exec(ctx, `UPDATE auth.users SET encrypted_password = gen_random_uuid()::text WHERE id = $1`, u.id); err != nil {
+				reply(500, map[string]string{"error": "update_failed"})
+				return
+			}
 		}
 		reply(200, map[string]string{"id": u.id})
 	case strings.HasPrefix(path, "/admin/users/") && r.Method == http.MethodDelete:
@@ -317,7 +322,7 @@ func newFullStack(t *testing.T) *fullStack {
 	}
 	t.Cleanup(func() { _ = conn.Close(ctx) })
 	for _, file := range []string{
-		"tests/01_stub_auth.sql", "module1.sql",
+		"tests/01_stub_auth.sql", "module1.sql", "module1_rules.sql",
 	} {
 		b, err := os.ReadFile(filepath.Join("..", "..", "..", "db", file))
 		if err != nil {
@@ -634,15 +639,16 @@ func TestFullStackModule1(t *testing.T) {
 
 	step("delete user", func(f *fullStack) {
 		goneID, gone := f.invite(admin, "gone@example.edu", "owner")
+		f.want(f.call(admin, "DELETE", "/admin/users/"+goneID, nil), 409, "user_has_history")
+		r := f.want(f.call(admin, "POST", "/admin/users", map[string]string{"email": "never@example.edu", "full_name": "Never In", "role": "owner"}), 201, "")
+		neverID := r.body["user"].(map[string]any)["id"].(string)
+		_ = gone
 		f.want(f.call(admin, "DELETE", "/admin/users/"+adminID, nil), 400, "bad_request")
 		f.want(f.call(admin, "DELETE", "/admin/users/"+benID, nil), 409, "user_has_history")
-		f.want(f.call(admin, "DELETE", "/admin/users/"+goneID, nil), 204, "")
-		f.want(f.call(admin, "GET", "/admin/users/"+goneID, nil), 404, "not_found")
-		f.want(f.call(admin, "DELETE", "/admin/users/"+goneID, nil), 404, "not_found")
-		if r := f.call(gone, "GET", "/profile/me", nil); r.code < 400 {
-			f.t.Errorf("a deleted account still works: %d %s", r.code, r.raw)
-		}
-		if n := f.count(`SELECT count(*) FROM public.activity_log WHERE action = 'user.removed' AND actor_id = $1 AND target_id = $2`, adminID, goneID); n != 1 {
+		f.want(f.call(admin, "DELETE", "/admin/users/"+neverID, nil), 204, "")
+		f.want(f.call(admin, "GET", "/admin/users/"+neverID, nil), 404, "not_found")
+		f.want(f.call(admin, "DELETE", "/admin/users/"+neverID, nil), 404, "not_found")
+		if n := f.count(`SELECT count(*) FROM public.activity_log WHERE action = 'user.removed' AND actor_id = $1 AND target_id = $2`, adminID, neverID); n != 1 {
 			f.t.Errorf("%d removal records, want 1", n)
 		}
 	})

@@ -31,8 +31,10 @@ CREATE SCHEMA IF NOT EXISTS auth;
 
 CREATE TABLE IF NOT EXISTS auth.users (
     id    uuid PRIMARY KEY,
-    email text
+    email text,
+    encrypted_password text
 );
+ALTER TABLE auth.users ADD COLUMN IF NOT EXISTS encrypted_password text;
 
 CREATE OR REPLACE FUNCTION auth.jwt()
 RETURNS jsonb

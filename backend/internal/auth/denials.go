@@ -21,7 +21,7 @@ type DenialRecorder interface {
 	RecordDenial(ctx context.Context, userID, route, requestID string) error
 }
 
-// RecordDenials audits every 403 answered by the handlers and middleware inside it.
+// RecordDenials audits every 401 and 403 answered by the handlers and middleware inside it.
 //
 // Position in the chain: directly after Authenticate and before RequirePasswordChanged:
 //
@@ -51,7 +51,7 @@ func RecordDenials(recorder DenialRecorder) func(http.Handler) http.Handler {
 			// The chi wrapper keeps Flush, Hijack, ReadFrom and Unwrap of the inner writer.
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			next.ServeHTTP(ww, r)
-			if ww.Status() != http.StatusForbidden {
+			if status := ww.Status(); status != http.StatusForbidden && status != http.StatusUnauthorized {
 				return
 			}
 

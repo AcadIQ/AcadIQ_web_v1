@@ -302,7 +302,7 @@ func (h *Handler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, ErrLastAdmin):
 			httpx.WriteError(w, http.StatusConflict, "last_admin", "At least one active admin must remain.")
 		case errors.Is(err, ErrUserHasHistory):
-			httpx.WriteError(w, http.StatusConflict, "user_has_history", "This person owns items or entered values. Deactivate the account instead.")
+			httpx.WriteError(w, http.StatusConflict, "user_has_history", "This person has history. Deactivate the account instead.")
 		default:
 			httpx.WriteRepoError(w, err)
 		}

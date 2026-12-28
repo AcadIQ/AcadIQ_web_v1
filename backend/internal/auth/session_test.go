@@ -565,7 +565,7 @@ func TestRecordDenials(t *testing.T) {
 		{"permission gate", RequirePermission(&mockPermChecker{}, "manage", "user")(respond(200)), false, 403, 1},
 		{"inactive account gate", gate(GateState{}, respond(200)), false, 403, 1},
 		{"implicit 200", respond(0), false, 200, 0},
-		{"401", respond(401), false, 401, 0},
+		{"handler 401", respond(401), false, 401, 1},
 		{"404", respond(404), false, 404, 0},
 		{"403 without claims", respond(403), true, 403, 0},
 	}

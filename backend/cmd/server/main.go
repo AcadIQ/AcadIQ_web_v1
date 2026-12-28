@@ -295,6 +295,7 @@ func NewRouter(deps Dependencies) http.Handler {
 	} else {
 		r.Use(auth.ClientIPMiddleware(deps.TrustedCIDRs))
 	}
+	r.Use(requestMeta)
 	r.Use(auth.SecurityHeaders())
 	r.Use(requestLogger(deps.Logger))
 	r.Use(middleware.Recoverer)
@@ -404,6 +405,14 @@ func requestID(next http.Handler) http.Handler {
 		id := hex.EncodeToString(b[:])
 		w.Header().Set("X-Request-Id", id)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), middleware.RequestIDKey, id)))
+	})
+}
+
+// requestMeta hands the client IP and reference code to the database for the activity log.
+func requestMeta(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip, _ := auth.ClientIPFromContext(r.Context())
+		next.ServeHTTP(w, r.WithContext(db.WithRequestMeta(r.Context(), ip, middleware.GetReqID(r.Context()))))
 	})
 }
 

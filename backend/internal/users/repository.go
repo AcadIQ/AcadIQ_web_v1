@@ -643,6 +643,8 @@ func (r *PGRepository) CheckUserDeletable(ctx context.Context, actorID, userID s
 			return err
 		}
 
+		// The same rules as app.guard_user_delete: history is a sign-in, any action, or a
+		// place on an item.
 		const rulesQuery = `
 			SELECT
 				EXISTS (
@@ -652,10 +654,17 @@ func (r *PGRepository) CheckUserDeletable(ctx context.Context, actorID, userID s
 					SELECT 1 FROM public.users u
 					WHERE u.id <> $1::uuid AND u.is_admin AND u.active
 				),
-				EXISTS (
+				EXISTS (SELECT 1 FROM public.users u WHERE u.id = $1::uuid AND u.last_login_at IS NOT NULL)
+				OR EXISTS (
+					SELECT 1 FROM public.activity_log l
+					WHERE l.actor_id = $1::uuid AND (l.action = 'login.success' OR l.action NOT LIKE 'login.%')
+				)
+				OR EXISTS (
 					SELECT 1 FROM public.data_items i
 					WHERE i.owners @> jsonb_build_array(jsonb_build_object('user_id', $1::uuid))
+						OR i.owners @> jsonb_build_array(jsonb_build_object('created_by', $1::uuid))
 						OR i.entries @> jsonb_build_array(jsonb_build_object('submitted_by', $1::uuid))
+						OR i.entries @> jsonb_build_array(jsonb_build_object('verified_by', $1::uuid))
 				)
 		`
 		var lastAdmin, hasHistory bool

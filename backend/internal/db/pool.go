@@ -156,6 +156,9 @@ func WithUserTx(ctx context.Context, pool *pgxpool.Pool, userID string, fn func(
 	); err != nil {
 		return err
 	}
+	if err := setRequestMeta(ctx, tx); err != nil {
+		return err
+	}
 
 	if err := fn(tx); err != nil {
 		return err
@@ -187,6 +190,9 @@ func WithTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) erro
 		_ = tx.Rollback(ctx)
 	}()
 
+	if err := setRequestMeta(ctx, tx); err != nil {
+		return err
+	}
 	if err := fn(tx); err != nil {
 		return err
 	}

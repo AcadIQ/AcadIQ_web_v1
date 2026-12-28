@@ -23,8 +23,8 @@ var (
 	ErrInvalidFilter = errors.New("invalid user filter")
 	// ErrConflict indicates an operation conflicts with an active database invariant.
 	ErrConflict = errors.New("operation conflicts with active invariant")
-	// ErrUserHasHistory indicates the user is named on items or entered values, so the account must be kept.
-	ErrUserHasHistory = errors.New("user owns items or entered values")
+	// ErrUserHasHistory indicates the user signed in, did something or is named on an item, so the account must be kept.
+	ErrUserHasHistory = errors.New("user has history")
 	// ErrLastAdmin indicates the user is the only active admin.
 	ErrLastAdmin = errors.New("user is the last active admin")
 )

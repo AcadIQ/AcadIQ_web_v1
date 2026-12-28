@@ -214,6 +214,12 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+// readableEntries matches the entries of v_entries the caller may read.
+const readableEntries = `(app.current_is_admin() OR EXISTS (
+		SELECT 1 FROM app.v_assignments a
+		WHERE a.item_id = s.item_id AND a.user_id = app.current_user_id()
+		  AND a.revoked_at IS NULL AND (a.ends_on IS NULL OR a.ends_on >= app.today())))`
+
 // selectEntries reads the columns expected by scanSubmissionRecord.
 const selectEntries = `
 	SELECT
@@ -284,7 +290,8 @@ func (r *PGRepository) List(ctx context.Context, userID string, filter ListFilte
 		hasCursor = true
 	}
 
-	filterConds := make([]string, 0, 3)
+	// The database policy says the same: only admins read items that are not theirs.
+	filterConds := []string{readableEntries}
 	filterArgs := make([]any, 0, 3)
 
 	if fw := strings.ToUpper(strings.TrimSpace(filter.Framework)); fw != "" {

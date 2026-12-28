@@ -99,7 +99,11 @@ func (r *PGRepository) GetOverview(ctx context.Context, userID string) (Payload,
 	const query = `
 		SELECT framework, status, count(*), count(DISTINCT item_id),
 		       max(COALESCE(verified_at, created_at)), max(updated_at)
-		FROM app.v_entries
+		FROM app.v_entries s
+		WHERE (app.current_is_admin() OR EXISTS (
+				SELECT 1 FROM app.v_assignments a
+				WHERE a.item_id = s.item_id AND a.user_id = app.current_user_id()
+				  AND a.revoked_at IS NULL AND (a.ends_on IS NULL OR a.ends_on >= app.today())))
 		GROUP BY framework, status
 	`
 	var counts []entryCount

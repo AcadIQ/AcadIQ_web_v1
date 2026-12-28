@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Module1 = Join-Path (Split-Path -Parent $ScriptDir) 'module1.sql'
+$Rules = Join-Path (Split-Path -Parent $ScriptDir) 'module1_rules.sql'
 $Legacy = Join-Path $ScriptDir 'legacy'
 
 $PgUser = if ($env:PGUSER) { $env:PGUSER } else { 'postgres' }
@@ -61,7 +62,7 @@ function New-Project {
     Invoke-Psql -Database postgres -Arguments @('-c', "CREATE DATABASE $Database OWNER $Deployer")
     Invoke-Test $Database '01_stub_auth.sql'
     Invoke-Psql -Database $Database -Arguments @(
-        '-c', "GRANT SELECT, REFERENCES ON auth.users TO $Deployer",
+        '-c', "GRANT SELECT, REFERENCES, TRIGGER ON auth.users TO $Deployer",
         '-c', "ALTER DEFAULT PRIVILEGES FOR ROLE $Deployer IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role",
         '-c', "ALTER DEFAULT PRIVILEGES FOR ROLE $Deployer IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role")
 }
@@ -78,6 +79,8 @@ try {
 
     New-Project $NewDb
     Invoke-Paste $NewDb
+    Invoke-Migration $NewDb $Rules -AsDeployer
+    Invoke-Migration $NewDb $Rules '(again)' -AsDeployer
     Invoke-Test $NewDb '02_users.sql'
     Invoke-Test $NewDb '03_data_items.sql'
     Invoke-Test $NewDb '04_concurrency.sql'
@@ -88,6 +91,7 @@ try {
     }
     Invoke-Test $UpgradeDb '05_upgrade_seed.sql'
     Invoke-Paste $UpgradeDb
+    Invoke-Migration $UpgradeDb $Rules -AsDeployer
     Invoke-Test $UpgradeDb '05_upgrade_check.sql'
     Invoke-Test $UpgradeDb '02_users.sql'
     Invoke-Test $UpgradeDb '03_data_items.sql'
