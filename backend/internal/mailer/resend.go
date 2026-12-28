@@ -3,6 +3,7 @@ package mailer
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,28 +29,12 @@ const (
 )
 
 var (
-	inviteHTMLTemplate = template.Must(template.New("invite_html").Parse(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>Your AcadIQ access is ready</title>
-</head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #111827; line-height: 1.5; max-width: 600px; margin: 0 auto; padding: 24px;">
-  <p>{{if .FullName}}Hello {{.FullName}},{{else}}Hello,{{end}}</p>
-  <p>Your AcadIQ account for <strong>{{.InstitutionName}}</strong> is ready.</p>
-  <p>Sign in using the details below:</p>
-  <ul>
-    <li><strong>Login URL:</strong> <a href="{{.LoginURL}}">{{.LoginURL}}</a></li>
-    <li><strong>Email:</strong> {{.ToEmail}}</li>
-  </ul>
-  <p><strong>One-time password:</strong></p>
-  <pre style="background: #f3f4f6; padding: 12px 16px; border-radius: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 14px;"><code>{{.TempPassword}}</code></pre>
-  <p>This one-time password is valid for 24 hours (expires <strong>{{.ExpiresAtUTC}}</strong>).</p>
-  <p>You will be asked to create a new password at first sign-in.</p>
-  <p style="color: #4b5563; font-size: 13px;">If you did not expect this email, ignore it and contact your administrator.</p>
-</body>
-</html>
-`))
+	//go:embed templates/invite.html
+	inviteHTMLRaw string
+	//go:embed templates/reset-password.html
+	resetHTMLRaw string
+
+	inviteHTMLTemplate = template.Must(template.New("invite_html").Parse(inviteHTMLRaw))
 
 	inviteTextTemplate = texttemplate.Must(texttemplate.New("invite_text").Parse(`{{if .FullName}}Hello {{.FullName}},{{else}}Hello,{{end}}
 
@@ -66,21 +51,7 @@ You will be asked to create a new password at first sign-in.
 If you did not expect this email, ignore it and contact your administrator.
 `))
 
-	resetHTMLTemplate = template.Must(template.New("reset_html").Parse(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>Reset your AcadIQ password</title>
-</head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #111827; line-height: 1.5; max-width: 600px; margin: 0 auto; padding: 24px;">
-  <p>{{if .FullName}}Hello {{.FullName}},{{else}}Hello,{{end}}</p>
-  <p>We received a request to reset the password of your AcadIQ account{{if .InstitutionName}} for <strong>{{.InstitutionName}}</strong>{{end}}.</p>
-  <p><a href="{{.ResetURL}}">Choose a new password</a></p>
-  <p>The link works once and expires at <strong>{{.ExpiresAtUTC}}</strong>.</p>
-  <p style="color: #4b5563; font-size: 13px;">If you did not ask for this, ignore this email. Your password stays the same.</p>
-</body>
-</html>
-`))
+	resetHTMLTemplate = template.Must(template.New("reset_html").Parse(resetHTMLRaw))
 
 	resetTextTemplate = texttemplate.Must(texttemplate.New("reset_text").Parse(`{{if .FullName}}Hello {{.FullName}},{{else}}Hello,{{end}}
 
