@@ -43,8 +43,8 @@ func TestLoadFromDefaults(t *testing.T) {
 	if cfg.TempPasswordTTL != 24*time.Hour {
 		t.Errorf("TempPasswordTTL = %v, want 24h", cfg.TempPasswordTTL)
 	}
-	if cfg.LoginMaxFailures != 5 {
-		t.Errorf("LoginMaxFailures = %d, want 5", cfg.LoginMaxFailures)
+	if cfg.LoginMaxFailures != 10 {
+		t.Errorf("LoginMaxFailures = %d, want 10", cfg.LoginMaxFailures)
 	}
 	if cfg.LoginLockoutWindow != 10*time.Minute {
 		t.Errorf("LoginLockoutWindow = %v, want 10m", cfg.LoginLockoutWindow)

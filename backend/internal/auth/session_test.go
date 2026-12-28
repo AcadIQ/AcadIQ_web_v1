@@ -499,8 +499,8 @@ func TestLoginLimitsPerEmailAndIP(t *testing.T) {
 		email, ip int64
 		locked    bool
 	}{
-		{"defaults below", HandlerOptions{}, 4, 49, false},
-		{"default email limit", HandlerOptions{}, 5, 0, true},
+		{"defaults below", HandlerOptions{}, 9, 49, false},
+		{"default email limit", HandlerOptions{}, 10, 0, true},
 		{"default IP limit", HandlerOptions{}, 0, 50, true},
 		{"email limit does not apply to the IP", HandlerOptions{MaxFailures: 2}, 1, 10, false},
 		{"custom IP limit", HandlerOptions{MaxFailuresIP: 3}, 0, 3, true},

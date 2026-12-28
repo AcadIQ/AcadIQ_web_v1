@@ -738,8 +738,8 @@ func TestFullStackModule1(t *testing.T) {
 			})
 		}
 		wg.Wait()
-		if n := checked.Load(); n > 5 {
-			f.t.Errorf("%d of 40 simultaneous guesses were checked, want at most 5", n)
+		if n := checked.Load(); n > 10 {
+			f.t.Errorf("%d of 40 simultaneous guesses were checked, want at most 10", n)
 		}
 		var last fsResponse
 		for range 6 {

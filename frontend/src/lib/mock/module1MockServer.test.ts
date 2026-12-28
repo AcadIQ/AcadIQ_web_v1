@@ -26,18 +26,18 @@ describe("module1MockServer", () => {
     resetMockServer();
   });
 
-  it("enforces generic sign-in failure, temporary delay after 5 failures, and disabled refusal", async () => {
-    for (let i = 0; i < 4; i += 1) {
+  it("enforces generic sign-in failure, temporary delay after 10 failures, and disabled refusal", async () => {
+    for (let i = 0; i < 9; i += 1) {
       const res = await mockLogin("owner-a@christ.edu", "WrongPassword123!");
       expect(res.ok).toBe(false);
       expect(res.error).toContain("Invalid credentials");
     }
 
-    const fifth = await mockLogin("owner-a@christ.edu", "WrongPassword123!");
-    expect(fifth.ok).toBe(false);
-    expect(fifth.status).toBe(429);
-    expect(fifth.errorCode).toBe("too_many_attempts");
-    expect(fifth.retryAfterSeconds).toBeGreaterThan(0);
+    const tenth = await mockLogin("owner-a@christ.edu", "WrongPassword123!");
+    expect(tenth.ok).toBe(false);
+    expect(tenth.status).toBe(429);
+    expect(tenth.errorCode).toBe("too_many_attempts");
+    expect(tenth.retryAfterSeconds).toBeGreaterThan(0);
 
     const disabled = await mockLogin(
       "disabled-a@christ.edu",

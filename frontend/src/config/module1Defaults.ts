@@ -19,7 +19,7 @@ export const MODULE1_DEFAULTS = {
   /** Maximum guest access duration in days (no 14-day minimum). */
   guestMaxDays: 90,
   /** Failed login attempts before temporary delay is applied. */
-  loginFailureThreshold: 5,
+  loginFailureThreshold: 10,
   /** Window in minutes for counting repeated login failures. */
   loginFailureWindowMinutes: 10,
   /** Whether former owners lose read access after hand-over. */

@@ -54,7 +54,7 @@ test.describe("Module 1: identity, roles and ownership", () => {
     ).toBeVisible();
   });
 
-  test("sign-in page is accessible and slows down after 5 failures", async ({
+  test("sign-in page is accessible and slows down after 10 failures", async ({
     page,
   }) => {
     await page.goto("/login");
@@ -65,7 +65,7 @@ test.describe("Module 1: identity, roles and ownership", () => {
     await screenshot(page, "login");
     await expectAccessible(page);
 
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 9; i += 1) {
       await fillSignIn(page, "viewer-a@christ.edu", "WrongPass1234!");
       await expect(
         page.getByText(/Email or password is incorrect/i),

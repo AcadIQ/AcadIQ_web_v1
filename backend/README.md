@@ -70,7 +70,7 @@ Set one only to change its default.
 | `SUPABASE_JWKS_URL` | worked out from `SUPABASE_URL` |
 | `SUPABASE_JWT_SECRET` | empty; only for projects that still sign with HS256 |
 | `TEMP_PASSWORD_TTL` | `24h` |
-| `LOGIN_MAX_FAILURES` / `LOGIN_MAX_FAILURES_IP` | `5` per email / `50` per address |
+| `LOGIN_MAX_FAILURES` / `LOGIN_MAX_FAILURES_IP` | `10` per email / `50` per address |
 | `LOGIN_LOCKOUT_WINDOW` | `10m` |
 | `DB_QUERY_TIMEOUT` | `5s` |
 | `TRUSTED_PROXY_CIDRS` | empty; for hosting behind your own proxy, not Vercel |

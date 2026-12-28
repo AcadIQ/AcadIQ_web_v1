@@ -19,7 +19,7 @@ import (
 
 const (
 	maxAuthBodyBytes     int64 = 32 * 1024
-	defaultMaxFailures         = 5
+	defaultMaxFailures         = 10
 	defaultMaxFailuresIP       = 50
 	defaultLockoutWindow       = 10 * time.Minute
 	defaultDummyWorkTime       = 150 * time.Millisecond
@@ -30,7 +30,7 @@ type HandlerOptions struct {
 	Repo         AuthRepository
 	Provisioner  AuthProvisioner
 	TrustedCIDRs []*net.IPNet
-	// MaxFailures limits failed logins per email within LockoutWindow (default 5).
+	// MaxFailures limits failed logins per email within LockoutWindow (default 10).
 	MaxFailures int
 	// MaxFailuresIP limits failed logins, and separately password reset requests, per
 	// client IP within LockoutWindow (default 50, because a campus can share one IP).

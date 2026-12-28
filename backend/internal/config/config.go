@@ -26,7 +26,7 @@ const (
 	maxDBQueryTimeout         = 60 * time.Second
 	defaultTempPasswordTTL    = 24 * time.Hour
 	maxTempPasswordTTL        = 720 * time.Hour
-	defaultLoginMaxFailures   = 5
+	defaultLoginMaxFailures   = 10
 	maxLoginMaxFailures       = 100
 	defaultLoginMaxFailuresIP = 50
 	maxLoginMaxFailuresIP     = 10000
