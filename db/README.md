@@ -20,6 +20,10 @@ Supabase > SQL Editor > New query > paste the whole of `module1.sql` > Run. The 
 - It is one transaction, so it applies completely or not at all. It is safe to run again.
 - **The backend must match.** A backend from before this file stops working once it has run, and this backend does not work without it. Run the SQL, then restart the backend straight away.
 
+Then paste the whole of [`module1_rules.sql`](./module1_rules.sql) and run it. The result reads
+"Module 1 rules are installed". **Run it again after every later run of `module1.sql`**, which
+otherwise puts the earlier, looser rules back.
+
 ### 2 — Rotate `ssdf_app` Password & Configure Pooler `DATABASE_URL`
 `db/module1.sql` creates `ssdf_app` with placeholder password `'CHANGE_ME'` (never commit real passwords).
 
