@@ -55,3 +55,28 @@
 6. **College category:** What is the college category (since NIRF rules differ by category)?
 7. **External items:** Do external items (publications/citations, patents) belong in Module 2 or only in imports?
 8. **NAAC version & metric numbers:** Confirm NAAC format version (currently labeled `"NAAC (version not confirmed)"`) and exact metric numbers (currently `"metric number not confirmed"`).
+
+---
+
+## 5. PROPOSED Derived Values, Formulas & Usage Endpoints (Module 2 Update)
+
+| Method & Path | Role | Purpose | Request / Query | Response |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET /api/v1/elements/{id}/used-in` | `admin`, `owner` | **PROPOSED** — List every derived value and formula using this attribute (directly or via a derived value). Owners receive `name` and `format_label` only. | Bearer token | `AttributeUsageEntry[]` |
+| `GET /api/v1/derived-values` | `admin` | **PROPOSED** — List calculated derived values | Bearer token | `DerivedValueRecord[]` |
+| `POST /api/v1/derived-values` | `admin` | **PROPOSED** — Create derived value (blocks self/circular dependency `400 circular_dependency`) | `{ name, formula_text, inputs, unit, time_rule }` | `201 DerivedValueRecord` |
+| `PATCH /api/v1/derived-values/{id}` | `admin` | **PROPOSED** — Update derived value (blocks cycles) | Partial derived value fields | `200 DerivedValueRecord` |
+| `GET /api/v1/formulas` | `admin` | **PROPOSED** — List report formulas (filterable by `?format_id=`) | `?format_id=` | `{ items: FormulaRecord[], formats: ReportFormatRecord[] }` |
+| `POST /api/v1/formulas` | `admin` | **PROPOSED** — Create formula (refuses unknown parameters `400 unknown_parameter` and deactivated attributes `400 deactivated_attribute`) | `{ name, format_id, result, plain_description, formula_text, parameters }` | `201 FormulaRecord` |
+| `PATCH /api/v1/formulas/{id}` | `admin` | **PROPOSED** — Update formula (same parameter checks) | Partial formula fields | `200 FormulaRecord` |
+
+---
+
+## 6. Checklist Discrepancies & Open Questions for Surya (Module 2 Update)
+
+1. **`QP` formula mismatch:** Section 5 has `20 × f(CC ÷ FRQ) + 15 × f(TOP25P ÷ P) − 7.5 × f(Cret)`, while Section 6 has `20 × ... + 20 × ... − 5 × ...`. Loaded Section 5 and labeled **Not confirmed**.
+2. **`Percentage of faculty with PhD` denominator mismatch:** Section 5 divides by full-time faculty (`F`); Section 6 (`FRA`) divides by required or actual faculty, whichever is higher. Labeled **Not confirmed**.
+3. **Multi-component attributes:** Attributes such as *Students from other states and countries*, *Publications, citations and retractions*, *Patents published and granted*, and *Faculty experience bands* hold multiple numbers in one attribute while formulas need individual components. Kept unsplit with component notes on parameters — confirm whether to split or store sub-fields.
+4. **`GUE` unit/type mismatch:** `GUE` expects a percentage of students passing, but *Students passing university exams within programme time* is a number and no derived value converts it. Labeled **Not confirmed**.
+5. **`NIRF 2025 Overall` & `PR` parameters:** `Overall` takes `TLR, RP, GO, OI, PR` (section score outputs rather than base attributes or the 9 derived values), and `PR` mentions an external `Survey` score in Section 6 not listed in Section 5's parameter column. Flagged `Overall` as **Not confirmed** without inventing attributes.
+6. **NAAC metric numbers:** Section 6 lists metric numbers while Section 4 still states they are unconfirmed; kept existing `"metric number not confirmed"` labels.

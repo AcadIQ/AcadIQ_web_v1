@@ -34,6 +34,12 @@ export interface OverviewResult {
 }
 
 export function getApiBaseUrl(): string | null {
+  if (
+    process.env.NODE_ENV !== "production" &&
+    process.env.NEXT_PUBLIC_USE_MOCK === "true"
+  ) {
+    return null;
+  }
   const raw = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
   if (!raw) {
     return null;

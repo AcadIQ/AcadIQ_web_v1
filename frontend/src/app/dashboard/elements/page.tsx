@@ -364,6 +364,18 @@ export default function ElementRegistryPage() {
               {isAdmin && (
                 <div className="flex flex-wrap items-center gap-2">
                   <Link
+                    href="/dashboard/elements/derived"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] hover:border-[#154CB3]"
+                  >
+                    Derived Values
+                  </Link>
+                  <Link
+                    href="/dashboard/elements/formulas"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] hover:border-[#154CB3]"
+                  >
+                    Formulas
+                  </Link>
+                  <Link
                     href="/dashboard/elements/formats"
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A] hover:border-[#154CB3]"
                   >

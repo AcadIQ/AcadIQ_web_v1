@@ -7,10 +7,33 @@ import {
   type AttributeValueType,
 } from "@/config/module2Defaults";
 import {
+  SEED_DERIVED_VALUES,
+  SEED_NIRF_FORMULAS,
+  type DerivedInputRef,
+  type DerivedValueRecord,
+  type FormulaParameterRef,
+  type FormulaRecord,
+} from "@/lib/mock/module2DerivedAndFormulasData";
+import {
   IS_MOCK_ENABLED,
   getMockSession,
   type MockApiResponse,
 } from "@/lib/mock/module1MockServer";
+
+export type {
+  DerivedInputRef,
+  DerivedValueRecord,
+  FormulaParameterRef,
+  FormulaRecord,
+};
+
+export interface AttributeUsageEntry {
+  kind: "derived_value" | "formula";
+  id: string;
+  name: string;
+  format_label?: string;
+  via_derived_name?: string;
+}
 
 export interface ReportFormatRecord {
   id: string;
@@ -187,7 +210,7 @@ const SEED_ROWS: SeedRow[] = [
     code: "TMP-STU-01",
     group: "Students",
     title: "Sanctioned intake per programme",
-    unit: "number",
+    unit: "number, UG and PG, per programme",
     value_type: "number",
     allowed_range: ">= 0",
     time_rule: "not_confirmed",
@@ -234,10 +257,10 @@ const SEED_ROWS: SeedRow[] = [
   {
     code: "TMP-STU-04",
     group: "Students",
-    title: "Students by gender",
-    unit: "percentage (%)",
-    value_type: "percentage",
-    allowed_range: "0 - 100",
+    title: "Students by gender (women and total)",
+    unit: "number",
+    value_type: "number",
+    allowed_range: ">= 0",
     time_rule: "not_confirmed",
     source_period: "previous year",
     source: "college",
@@ -250,9 +273,9 @@ const SEED_ROWS: SeedRow[] = [
     code: "TMP-STU-05",
     group: "Students",
     title: "Students from other states and countries",
-    unit: "percentage (%)",
-    value_type: "percentage",
-    allowed_range: "0 - 100",
+    unit: "number",
+    value_type: "number",
+    allowed_range: ">= 0",
     time_rule: "not_confirmed",
     source_period: "previous year",
     source: "college",
@@ -265,9 +288,9 @@ const SEED_ROWS: SeedRow[] = [
     code: "TMP-STU-06",
     group: "Students",
     title: "Students with full tuition reimbursement or waiver",
-    unit: "percentage (%)",
-    value_type: "percentage",
-    allowed_range: "0 - 100",
+    unit: "number",
+    value_type: "number",
+    allowed_range: ">= 0",
     time_rule: "not_confirmed",
     source_period: "previous year",
     source: "college",
@@ -327,9 +350,9 @@ const SEED_ROWS: SeedRow[] = [
     code: "TMP-FAC-03",
     group: "Faculty",
     title: "Faculty with PhD or equivalent",
-    unit: "percentage (%)",
-    value_type: "percentage",
-    allowed_range: "0 - 100",
+    unit: "number",
+    value_type: "number",
+    allowed_range: ">= 0",
     time_rule: "not_confirmed",
     source_period: "previous year",
     source: "college",
@@ -356,10 +379,10 @@ const SEED_ROWS: SeedRow[] = [
   {
     code: "TMP-FAC-05",
     group: "Faculty",
-    title: "Women faculty and women in senior administrative roles",
-    unit: "percentage (%)",
-    value_type: "percentage",
-    allowed_range: "0 - 100",
+    title: "Women faculty, including women in senior administrative roles",
+    unit: "number",
+    value_type: "number",
+    allowed_range: ">= 0",
     time_rule: "not_confirmed",
     source_period: "previous year",
     source: "college",
@@ -433,9 +456,9 @@ const SEED_ROWS: SeedRow[] = [
     code: "TMP-OUT-01",
     group: "Outcomes",
     title: "Students passing university exams within programme time",
-    unit: "percentage (%)",
-    value_type: "percentage",
-    allowed_range: "0 - 100",
+    unit: "number, per approved intake",
+    value_type: "number",
+    allowed_range: ">= 0",
     time_rule: "3_year_average",
     source_period: "3-year average",
     source: "college",
@@ -639,10 +662,14 @@ function buildInitialAttributes(): AttributeRecord[] {
 
 let mockFormats: ReportFormatRecord[] = structuredClone(SEED_FORMATS);
 let mockAttributes: AttributeRecord[] = buildInitialAttributes();
+let mockDerivedValues: DerivedValueRecord[] = structuredClone(SEED_DERIVED_VALUES);
+let mockFormulas: FormulaRecord[] = structuredClone(SEED_NIRF_FORMULAS);
 
 export function resetModule2MockServer() {
   mockFormats = structuredClone(SEED_FORMATS);
   mockAttributes = buildInitialAttributes();
+  mockDerivedValues = structuredClone(SEED_DERIVED_VALUES);
+  mockFormulas = structuredClone(SEED_NIRF_FORMULAS);
 }
 
 function requireModule2Actor(requireAdmin: boolean):
@@ -1242,5 +1269,433 @@ export async function mockSaveFormatMappings(
     ok: true,
     status: 200,
     data: { updated_count: updatedCount },
+  };
+}
+
+function hasDerivedCycle(
+  startId: string,
+  inputs: DerivedInputRef[],
+): boolean {
+  const visited = new Set<string>();
+  const stack = inputs
+    .filter((i) => i.target_type === "derived_value")
+    .map((i) => i.target_id);
+
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current === startId) return true;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    const drv = mockDerivedValues.find((d) => d.id === current);
+    if (drv) {
+      for (const child of drv.inputs) {
+        if (child.target_type === "derived_value") {
+          stack.push(child.target_id);
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function validateInputRefs(
+  refs: { target_type: string; target_id: string }[],
+  disallowDeactivatedAttributes: boolean,
+): { ok: true } | { ok: false; status: number; errorCode: string; error: string } {
+  for (const ref of refs) {
+    if (ref.target_type === "attribute") {
+      const attr = mockAttributes.find((a) => a.id === ref.target_id);
+      if (!attr) {
+        return {
+          ok: false,
+          status: 400,
+          errorCode: "unknown_parameter",
+          error: `Unknown attribute parameter "${ref.target_id}".`,
+        };
+      }
+      if (disallowDeactivatedAttributes && !attr.active) {
+        return {
+          ok: false,
+          status: 400,
+          errorCode: "deactivated_attribute",
+          error: `Attribute "${attr.title}" is deactivated and cannot be used in new formulas.`,
+        };
+      }
+    } else if (ref.target_type === "derived_value") {
+      const drv = mockDerivedValues.find((d) => d.id === ref.target_id);
+      if (!drv) {
+        return {
+          ok: false,
+          status: 400,
+          errorCode: "unknown_parameter",
+          error: `Unknown derived value parameter "${ref.target_id}".`,
+        };
+      }
+    } else {
+      return {
+        ok: false,
+        status: 400,
+        errorCode: "unknown_parameter",
+        error: `Unknown parameter "${ref.target_id}".`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+export async function mockListDerivedValues(): Promise<
+  MockApiResponse<DerivedValueRecord[]>
+> {
+  assertMockAllowed();
+  const actor = requireModule2Actor(true);
+  if (!actor.ok) return actor;
+  return {
+    ok: true,
+    status: 200,
+    data: structuredClone(mockDerivedValues),
+  };
+}
+
+export async function mockCreateDerivedValue(input: {
+  name: string;
+  formula_text: string;
+  inputs: DerivedInputRef[];
+  unit: AttributeUnit;
+  time_rule: AttributeTimeRule;
+}): Promise<MockApiResponse<DerivedValueRecord>> {
+  assertMockAllowed();
+  const actor = requireModule2Actor(true);
+  if (!actor.ok) return actor;
+
+  if (!input.name.trim() || !input.formula_text.trim()) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "bad_request",
+      error: "Name and plain-text formula are required.",
+    };
+  }
+
+  const check = validateInputRefs(input.inputs, true);
+  if (!check.ok) return check;
+
+  const id = `drv-${Date.now()}`;
+  if (hasDerivedCycle(id, input.inputs)) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "circular_dependency",
+      error: "A derived value cannot depend on itself directly or indirectly.",
+    };
+  }
+
+  const now = new Date().toISOString();
+  const created: DerivedValueRecord = {
+    id,
+    name: input.name.trim(),
+    formula_text: input.formula_text.trim(),
+    inputs: structuredClone(input.inputs),
+    unit: input.unit,
+    time_rule: input.time_rule,
+    source_period: input.time_rule,
+    can_enter_manually: false,
+    created_at: now,
+    updated_at: now,
+  };
+  mockDerivedValues = [created, ...mockDerivedValues];
+  return { ok: true, status: 201, data: structuredClone(created) };
+}
+
+export async function mockUpdateDerivedValue(
+  id: string,
+  input: {
+    name?: string;
+    formula_text?: string;
+    inputs?: DerivedInputRef[];
+    unit?: AttributeUnit;
+    time_rule?: AttributeTimeRule;
+  },
+): Promise<MockApiResponse<DerivedValueRecord>> {
+  assertMockAllowed();
+  const actor = requireModule2Actor(true);
+  if (!actor.ok) return actor;
+
+  const existing = mockDerivedValues.find((d) => d.id === id);
+  if (!existing) {
+    return {
+      ok: false,
+      status: 404,
+      errorCode: "not_found",
+      error: "Derived value not found.",
+    };
+  }
+
+  if (input.inputs) {
+    const check = validateInputRefs(input.inputs, false);
+    if (!check.ok) return check;
+    if (hasDerivedCycle(id, input.inputs)) {
+      return {
+        ok: false,
+        status: 400,
+        errorCode: "circular_dependency",
+        error: "A derived value cannot depend on itself directly or indirectly.",
+      };
+    }
+    existing.inputs = structuredClone(input.inputs);
+  }
+
+  if (input.name !== undefined) existing.name = input.name.trim();
+  if (input.formula_text !== undefined) existing.formula_text = input.formula_text.trim();
+  if (input.unit !== undefined) existing.unit = input.unit;
+  if (input.time_rule !== undefined) existing.time_rule = input.time_rule;
+  existing.updated_at = new Date().toISOString();
+
+  return { ok: true, status: 200, data: structuredClone(existing) };
+}
+
+function hydrateFormulaFlags(f: FormulaRecord): FormulaRecord {
+  const usesDeactivated = f.parameters.some(
+    (p) =>
+      p.target_type === "attribute" &&
+      mockAttributes.some((a) => a.id === p.target_id && !a.active),
+  );
+  return {
+    ...structuredClone(f),
+    uses_deactivated_attribute: usesDeactivated,
+  };
+}
+
+export async function mockListFormulas(
+  formatId?: string,
+): Promise<MockApiResponse<{ items: FormulaRecord[]; formats: ReportFormatRecord[] }>> {
+  assertMockAllowed();
+  const actor = requireModule2Actor(true);
+  if (!actor.ok) return actor;
+
+  let items = mockFormulas;
+  if (formatId && formatId !== "all") {
+    items = items.filter((f) => f.format_id === formatId);
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    data: {
+      items: items.map(hydrateFormulaFlags),
+      formats: structuredClone(mockFormats),
+    },
+  };
+}
+
+export async function mockCreateFormula(input: {
+  name: string;
+  format_id: string;
+  result: string;
+  plain_description: string;
+  formula_text: string;
+  parameters: FormulaParameterRef[];
+}): Promise<MockApiResponse<FormulaRecord>> {
+  assertMockAllowed();
+  const actor = requireModule2Actor(true);
+  if (!actor.ok) return actor;
+
+  const fmt = mockFormats.find((f) => f.id === input.format_id);
+  if (!fmt) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "bad_request",
+      error: "Selected report format was not found.",
+    };
+  }
+
+  if (!input.name.trim() || !input.formula_text.trim()) {
+    return {
+      ok: false,
+      status: 400,
+      errorCode: "bad_request",
+      error: "Formula name and formula text are required.",
+    };
+  }
+
+  const check = validateInputRefs(input.parameters, true);
+  if (!check.ok) return check;
+
+  const now = new Date().toISOString();
+  const created: FormulaRecord = {
+    id: `frm-${Date.now()}`,
+    name: input.name.trim(),
+    format_id: fmt.id,
+    format_label: fmt.label,
+    result: input.result.trim(),
+    plain_description: input.plain_description.trim(),
+    formula_text: input.formula_text.trim(),
+    parameters: structuredClone(input.parameters),
+    created_at: now,
+    updated_at: now,
+  };
+  mockFormulas = [created, ...mockFormulas];
+  return {
+    ok: true,
+    status: 201,
+    data: hydrateFormulaFlags(created),
+  };
+}
+
+export async function mockUpdateFormula(
+  id: string,
+  input: {
+    name?: string;
+    format_id?: string;
+    result?: string;
+    plain_description?: string;
+    formula_text?: string;
+    parameters?: FormulaParameterRef[];
+  },
+): Promise<MockApiResponse<FormulaRecord>> {
+  assertMockAllowed();
+  const actor = requireModule2Actor(true);
+  if (!actor.ok) return actor;
+
+  const existing = mockFormulas.find((f) => f.id === id);
+  if (!existing) {
+    return {
+      ok: false,
+      status: 404,
+      errorCode: "not_found",
+      error: "Formula not found.",
+    };
+  }
+
+  if (input.format_id !== undefined) {
+    const fmt = mockFormats.find((f) => f.id === input.format_id);
+    if (!fmt) {
+      return {
+        ok: false,
+        status: 400,
+        errorCode: "bad_request",
+        error: "Selected report format was not found.",
+      };
+    }
+    existing.format_id = fmt.id;
+    existing.format_label = fmt.label;
+  }
+
+  if (input.parameters !== undefined) {
+    const check = validateInputRefs(input.parameters, true);
+    if (!check.ok) return check;
+    existing.parameters = structuredClone(input.parameters);
+  }
+
+  if (input.name !== undefined) existing.name = input.name.trim();
+  if (input.result !== undefined) existing.result = input.result.trim();
+  if (input.plain_description !== undefined) {
+    existing.plain_description = input.plain_description.trim();
+  }
+  if (input.formula_text !== undefined) {
+    existing.formula_text = input.formula_text.trim();
+  }
+  existing.updated_at = new Date().toISOString();
+
+  return {
+    ok: true,
+    status: 200,
+    data: hydrateFormulaFlags(existing),
+  };
+}
+
+export async function mockGetAttributeUsage(
+  attributeId: string,
+): Promise<MockApiResponse<AttributeUsageEntry[]>> {
+  assertMockAllowed();
+  const actor = requireModule2Actor(false);
+  if (!actor.ok) return actor;
+
+  const attr = mockAttributes.find((a) => a.id === attributeId);
+  if (!attr) {
+    return {
+      ok: false,
+      status: 404,
+      errorCode: "not_found",
+      error: "Attribute not found.",
+    };
+  }
+
+  if (
+    actor.role === "owner" &&
+    !attr.owners.some((o) => o.user_id === actor.userId)
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: "forbidden",
+      error: "You do not have access to this attribute.",
+    };
+  }
+
+  // Direct + transitive derived values using this attribute
+  const derivedMap = new Map<string, { drv: DerivedValueRecord; via?: string }>();
+  for (const drv of mockDerivedValues) {
+    if (
+      drv.inputs.some(
+        (i) => i.target_type === "attribute" && i.target_id === attributeId,
+      )
+    ) {
+      derivedMap.set(drv.id, { drv });
+    }
+  }
+
+  let added = true;
+  while (added) {
+    added = false;
+    for (const drv of mockDerivedValues) {
+      if (derivedMap.has(drv.id)) continue;
+      const parent = drv.inputs.find(
+        (i) => i.target_type === "derived_value" && derivedMap.has(i.target_id),
+      );
+      if (parent) {
+        derivedMap.set(drv.id, {
+          drv,
+          via: derivedMap.get(parent.target_id)?.drv.name,
+        });
+        added = true;
+      }
+    }
+  }
+
+  const results: AttributeUsageEntry[] = [];
+  for (const { drv, via } of derivedMap.values()) {
+    results.push({
+      kind: "derived_value",
+      id: drv.id,
+      name: drv.name,
+      ...(actor.role === "admin" && via ? { via_derived_name: via } : {}),
+    });
+  }
+
+  for (const frm of mockFormulas) {
+    const direct = frm.parameters.some(
+      (p) => p.target_type === "attribute" && p.target_id === attributeId,
+    );
+    const viaDerived = frm.parameters.find(
+      (p) => p.target_type === "derived_value" && derivedMap.has(p.target_id),
+    );
+    if (direct || viaDerived) {
+      results.push({
+        kind: "formula",
+        id: frm.id,
+        name: frm.name,
+        format_label: frm.format_label,
+        ...(actor.role === "admin" && !direct && viaDerived
+          ? { via_derived_name: derivedMap.get(viaDerived.target_id)?.drv.name }
+          : {}),
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    status: 200,
+    data: results,
   };
 }

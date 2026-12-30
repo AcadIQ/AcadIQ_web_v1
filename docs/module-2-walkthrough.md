@@ -102,3 +102,42 @@ See [docs/module-2-proposed-api.md](file:///d:/bharagav.g/Projects/AcadIQ_web_v1
 - Security gap in `backend/internal/auth/middleware.go` (`element:read` granted to `reviewer`/`viewer` and missing for `owner`)
 - Database schema gaps in `db/CONTRACT.md` (`data_items` coupling `framework` and `code`, missing version/format/mapping tables)
 - Open questions (time rules vs `source_period`, version storage, fixed unit list, default owner, college category, external items, NAAC version & metric numbers)
+
+---
+
+## 7. Update — Derived Values, Formulas & Attribute Usage
+
+### New Screens & Updates (with Screenshots)
+1. **Derived Values (`/dashboard/elements/derived`, Admin only)** — [derived/page.tsx](file:///d:/bharagav.g/Projects/AcadIQ_web_v1/frontend/src/app/dashboard/elements/derived/page.tsx):
+   - Lists all **9 derived values** from Section 5 with plain-text formulas, inputs, units, time rules, `"Calculated only (cannot enter manually)"` badges, and `"Not confirmed"` flags where Section 5 and Section 6 differ (*Percentage of faculty with PhD*).
+   - Add/Edit modal uses [ParameterPicker.tsx](file:///d:/bharagav.g/Projects/AcadIQ_web_v1/frontend/src/components/dashboard/elements/ParameterPicker.tsx) and blocks direct or transitive self-dependency (`400 circular_dependency`).
+   ![Derived Values Screen](C:/Users/Bharagv%20G/.gemini/antigravity/brain/8d73defb-77e4-4bcc-8c45-51c9fb38389d/m2_derived_values.png)
+
+2. **Report Formulas (`/dashboard/elements/formulas`, Admin only)** — [formulas/page.tsx](file:///d:/bharagav.g/Projects/AcadIQ_web_v1/frontend/src/app/dashboard/elements/formulas/page.tsx):
+   - Lists all **18 NIRF 2025 formulas** (no NAAC formulas), filterable by report format & version.
+   - Displays `"Not confirmed"` badges on `QP`, `GUE`, and `Overall`, and `"Uses a deactivated attribute"` on `NIRF 2025 FSR`.
+   - Add/Edit modal uses `ParameterPicker` (excludes deactivated attributes for new formulas; refuses unknown parameters with `400 unknown_parameter` and deactivated attributes with `400 deactivated_attribute`). Formula text is stored and displayed as plain text only — never executed.
+   ![Report Formulas Screen](C:/Users/Bharagv%20G/.gemini/antigravity/brain/8d73defb-77e4-4bcc-8c45-51c9fb38389d/m2_formulas.png)
+
+3. **Attribute Detail "Used in" (`/dashboard/elements/[id]`)**:
+   - Lists every derived value and formula using the attribute (directly or transitively via a derived value), with an empty state when none exist.
+   - **Owner view:** Shows only the entry `name` and `format_label` with no edit actions or admin links. Owners are refused from `/dashboard/elements/derived` and `/dashboard/elements/formulas`.
+
+### Updated Verification Results
+- **Vitest (`src/lib/mock/module2MockServer.test.ts`):** `5 passed (5)` tests.
+- **TypeScript (`npx tsc --noEmit`):** `0` errors.
+- **ESLint (`npm run lint`):** `0` errors, `0` warnings.
+- **Next.js Production Build (`npm run build`):** `43/43` routes built cleanly (including `/dashboard/elements/derived` and `/dashboard/elements/formulas`).
+- **Playwright + `@axe-core/playwright` (`npx playwright test e2e/module2.spec.ts`):** `3 passed` (Chromium, WCAG 2.1 AA with `0` violations across list, detail, derived values, and formulas).
+
+### New Acceptance Checks
+| # | Acceptance Check | Status | Backend | Notes |
+|---|---|---|---|---|
+| 1 | A derived value cannot be entered by hand | **Passed** | Mock | Enforced via `can_enter_manually: false` & read-only/calculated UI |
+| 2 | A formula with an unknown parameter is refused | **Passed** | Mock | Refused `400 unknown_parameter` (+ `400 deactivated_attribute` & `400 circular_dependency`) |
+| 3 | Attribute page lists every formula that uses it (incl. via derived value) | **Passed** | Mock | Verified on `attr-01` -> `NIRF 2025 FSR`; Owners see name + format only |
+| 4 | All 9 derived values and 18 NIRF formulas appear with their parameters | **Passed** | Mock | Verified via Vitest & Playwright |
+| - | Loading from the seed file and activity logging | **Not Tested** | Backend | Backend checks — not testable by the frontend |
+
+### Open Questions for Surya
+See [docs/module-2-proposed-api.md](file:///d:/bharagav.g/Projects/AcadIQ_web_v1/docs/module-2-proposed-api.md#L70-L79) (including `QP`, `Percentage of faculty with PhD`, `GUE`, multi-component attributes, `NIRF 2025 Overall` section-score parameters `TLR, RP, GO, OI, PR`, and `PR` external `Survey` parameter).

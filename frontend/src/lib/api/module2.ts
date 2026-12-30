@@ -5,17 +5,29 @@ import {
   mockCompareAttributeVersions,
   mockCreateAttribute,
   mockCreateAttributeVersion,
+  mockCreateDerivedValue,
   mockCreateFormat,
+  mockCreateFormula,
   mockDeactivateAttribute,
   mockGetAttributeDetail,
+  mockGetAttributeUsage,
   mockListAttributes,
+  mockListDerivedValues,
   mockListFormats,
+  mockListFormulas,
   mockSaveFormatMappings,
   mockUpdateAttribute,
+  mockUpdateDerivedValue,
+  mockUpdateFormula,
   type AttributeDefinitionVersion,
   type AttributeRecord,
+  type AttributeUsageEntry,
   type CreateAttributeInput,
+  type DerivedInputRef,
+  type DerivedValueRecord,
   type FormatMappingRecord,
+  type FormulaParameterRef,
+  type FormulaRecord,
   type ListAttributesFilter,
   type ReportFormatRecord,
   type UpdateAttributeInput,
@@ -26,8 +38,13 @@ import {
 export type {
   AttributeDefinitionVersion,
   AttributeRecord,
+  AttributeUsageEntry,
   CreateAttributeInput,
+  DerivedInputRef,
+  DerivedValueRecord,
   FormatMappingRecord,
+  FormulaParameterRef,
+  FormulaRecord,
   ListAttributesFilter,
   ReportFormatRecord,
   UpdateAttributeInput,
@@ -141,4 +158,88 @@ export async function saveFormatMappingsModule2(
     return unconfiguredModule2<{ updated_count: number }>();
   }
   return mockSaveFormatMappings(formatId, mappings);
+}
+
+export async function listDerivedValuesModule2() {
+  if (!isModule2MockAvailable()) {
+    return unconfiguredModule2<DerivedValueRecord[]>();
+  }
+  return mockListDerivedValues();
+}
+
+export async function createDerivedValueModule2(input: {
+  name: string;
+  formula_text: string;
+  inputs: DerivedInputRef[];
+  unit: import("@/config/module2Defaults").AttributeUnit;
+  time_rule: import("@/config/module2Defaults").AttributeTimeRule;
+}) {
+  if (!isModule2MockAvailable()) {
+    return unconfiguredModule2<DerivedValueRecord>();
+  }
+  return mockCreateDerivedValue(input);
+}
+
+export async function updateDerivedValueModule2(
+  id: string,
+  input: {
+    name?: string;
+    formula_text?: string;
+    inputs?: DerivedInputRef[];
+    unit?: import("@/config/module2Defaults").AttributeUnit;
+    time_rule?: import("@/config/module2Defaults").AttributeTimeRule;
+  },
+) {
+  if (!isModule2MockAvailable()) {
+    return unconfiguredModule2<DerivedValueRecord>();
+  }
+  return mockUpdateDerivedValue(id, input);
+}
+
+export async function listFormulasModule2(formatId?: string) {
+  if (!isModule2MockAvailable()) {
+    return unconfiguredModule2<{
+      items: FormulaRecord[];
+      formats: ReportFormatRecord[];
+    }>();
+  }
+  return mockListFormulas(formatId);
+}
+
+export async function createFormulaModule2(input: {
+  name: string;
+  format_id: string;
+  result: string;
+  plain_description: string;
+  formula_text: string;
+  parameters: FormulaParameterRef[];
+}) {
+  if (!isModule2MockAvailable()) {
+    return unconfiguredModule2<FormulaRecord>();
+  }
+  return mockCreateFormula(input);
+}
+
+export async function updateFormulaModule2(
+  id: string,
+  input: {
+    name?: string;
+    format_id?: string;
+    result?: string;
+    plain_description?: string;
+    formula_text?: string;
+    parameters?: FormulaParameterRef[];
+  },
+) {
+  if (!isModule2MockAvailable()) {
+    return unconfiguredModule2<FormulaRecord>();
+  }
+  return mockUpdateFormula(id, input);
+}
+
+export async function getAttributeUsageModule2(attributeId: string) {
+  if (!isModule2MockAvailable()) {
+    return unconfiguredModule2<AttributeUsageEntry[]>();
+  }
+  return mockGetAttributeUsage(attributeId);
 }

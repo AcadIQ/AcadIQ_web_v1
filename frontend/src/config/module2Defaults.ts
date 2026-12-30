@@ -20,8 +20,13 @@ export type AttributeGroup = (typeof MODULE2_GROUPS)[number];
  */
 export const MODULE2_UNITS = [
   "number",
+  "number, UG and PG, per programme",
+  "number, per approved intake",
   "percentage (%)",
+  "ratio",
+  "fraction",
   "rupees (INR)",
+  "rupees per student",
   "yes/no",
   "yes/no list",
   "yes/no and number",

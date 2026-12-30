@@ -26,10 +26,12 @@ import {
   createAttributeVersionModule2,
   deactivateAttributeModule2,
   getAttributeDetailModule2,
+  getAttributeUsageModule2,
   isModule2MockAvailable,
   updateAttributeModule2,
   type AttributeDefinitionVersion,
   type AttributeRecord,
+  type AttributeUsageEntry,
   type FormatMappingRecord,
 } from "@/lib/api/module2";
 import { useRequireSession } from "@/lib/session/useRequireSession";
@@ -42,6 +44,7 @@ function AttributeDetailContent() {
   const mockAvailable = isModule2MockAvailable();
 
   const [attr, setAttr] = useState<AttributeRecord | null>(null);
+  const [usage, setUsage] = useState<AttributeUsageEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -85,7 +88,10 @@ function AttributeDetailContent() {
         setLoading(false);
         return;
       }
-      const res = await getAttributeDetailModule2(attrId);
+      const [res, usageRes] = await Promise.all([
+        getAttributeDetailModule2(attrId),
+        getAttributeUsageModule2(attrId),
+      ]);
       if (cancelled) return;
       setLoading(false);
       if (!res.ok || !res.data) {
@@ -95,6 +101,9 @@ function AttributeDetailContent() {
       }
       setAttr(res.data);
       syncForm(res.data);
+      if (usageRes.ok && usageRes.data) {
+        setUsage(usageRes.data);
+      }
     })();
     return () => {
       cancelled = true;
@@ -573,6 +582,54 @@ function AttributeDetailContent() {
                 rowKey={(row) => row.format_id}
                 emptyMessage="No report formats mapped yet."
               />
+            </div>
+
+            <div className="space-y-3">
+              <h2 className="text-sm font-bold text-[#0F172A]">
+                Used in (Derived Values &amp; Formulas)
+              </h2>
+              {usage.length === 0 ? (
+                <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 text-xs text-[#64748B]">
+                  This attribute is not currently used in any derived value or report formula.
+                </div>
+              ) : (
+                <ul className="divide-y divide-[#E2E8F0] rounded-2xl border border-[#E2E8F0] bg-white">
+                  {usage.map((entry) => (
+                    <li
+                      key={`${entry.kind}-${entry.id}`}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
+                    >
+                      <div className="font-semibold text-[#0F172A]">
+                        {entry.name}
+                        {isAdmin && entry.via_derived_name && (
+                          <span className="ml-2 font-normal text-[#64748B]">
+                            (via {entry.via_derived_name})
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {entry.format_label && (
+                          <span className="rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-medium text-[#011F7B]">
+                            {entry.format_label}
+                          </span>
+                        )}
+                        {isAdmin && (
+                          <Link
+                            href={
+                              entry.kind === "derived_value"
+                                ? "/dashboard/elements/derived"
+                                : "/dashboard/elements/formulas"
+                            }
+                            className="text-[11px] font-semibold text-[#154CB3] hover:underline"
+                          >
+                            Open
+                          </Link>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             <div className="space-y-3">

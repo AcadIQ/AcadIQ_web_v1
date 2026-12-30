@@ -161,4 +161,109 @@ describe("module2MockServer", () => {
     ).toBe("QS-1.1");
     expect(detail.data!.title).toBe("Sanctioned intake per programme");
   });
+
+  it("seeds 9 derived values and 18 NIRF 2025 formulas, enforces cycle & unknown/deactivated parameter rules, and computes Used-in", async () => {
+    const {
+      mockListDerivedValues,
+      mockCreateDerivedValue,
+      mockUpdateDerivedValue,
+      mockListFormulas,
+      mockCreateFormula,
+      mockGetAttributeUsage,
+    } = await import("@/lib/mock/module2MockServer");
+
+    await mockLogin("admin-a@christ.edu", MOCK_DEFAULT_PASSWORD);
+
+    const drvList = await mockListDerivedValues();
+    expect(drvList.ok).toBe(true);
+    expect(drvList.data!.length).toBe(9);
+    expect(drvList.data!.every((d) => d.can_enter_manually === false)).toBe(true);
+
+    const frmList = await mockListFormulas();
+    expect(frmList.ok).toBe(true);
+    expect(frmList.data!.items.length).toBe(18);
+    expect(
+      frmList.data!.items.every((f) => f.format_id === "fmt-nirf-2025")
+    ).toBe(true);
+    expect(
+      frmList.data!.items.find((f) => f.name === "NIRF 2025 FSR")
+        ?.uses_deactivated_attribute
+    ).toBe(true);
+
+    // Self/transitive cycle refusal
+    const cycleRes = await mockUpdateDerivedValue("drv-01", {
+      inputs: [
+        {
+          symbol: "FSR",
+          target_type: "derived_value",
+          target_id: "drv-02",
+          time_rule: "not_confirmed",
+        },
+      ],
+    });
+    expect(cycleRes.ok).toBe(false);
+    expect(cycleRes.errorCode).toBe("circular_dependency");
+
+    // Unknown parameter refusal
+    const unknownParam = await mockCreateFormula({
+      name: "Bad Formula",
+      format_id: "fmt-nirf-2025",
+      result: "10 marks",
+      plain_description: "Should fail",
+      formula_text: "X",
+      parameters: [
+        {
+          symbol: "X",
+          target_type: "attribute",
+          target_id: "non-existent-attr",
+          time_rule: "one_year",
+        },
+      ],
+    });
+    expect(unknownParam.ok).toBe(false);
+    expect(unknownParam.errorCode).toBe("unknown_parameter");
+
+    // Deactivated attribute refusal for new formula
+    const deactivatedParam = await mockCreateFormula({
+      name: "Deactivated Param Formula",
+      format_id: "fmt-nirf-2025",
+      result: "10 marks",
+      plain_description: "Should fail",
+      formula_text: "F",
+      parameters: [
+        {
+          symbol: "F",
+          target_type: "attribute",
+          target_id: "attr-09",
+          time_rule: "one_year",
+        },
+      ],
+    });
+    expect(deactivatedParam.ok).toBe(false);
+    expect(deactivatedParam.errorCode).toBe("deactivated_attribute");
+
+    // Used-in includes transitive formula via derived value (attr-01 -> drv-01 -> NIRF 2025 FSR)
+    const usageAdmin = await mockGetAttributeUsage("attr-01");
+    expect(usageAdmin.ok).toBe(true);
+    expect(
+      usageAdmin.data!.some((u) => u.name === "NIRF 2025 FSR")
+    ).toBe(true);
+
+    // Owner sees Used-in with name & format_label only, and cannot access derived/formulas admin endpoints
+    await mockLogin("owner-a@christ.edu", MOCK_DEFAULT_PASSWORD);
+    const usageOwner = await mockGetAttributeUsage("attr-01");
+    expect(usageOwner.ok).toBe(true);
+    expect(usageOwner.data!.every((u) => u.via_derived_name === undefined)).toBe(
+      true
+    );
+    const ownerDrv = await mockCreateDerivedValue({
+      name: "Nope",
+      formula_text: "1",
+      inputs: [],
+      unit: "number",
+      time_rule: "one_year",
+    });
+    expect(ownerDrv.ok).toBe(false);
+    expect(ownerDrv.status).toBe(403);
+  });
 });
