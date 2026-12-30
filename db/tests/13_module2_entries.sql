@@ -146,6 +146,9 @@ BEGIN
     PERFORM t.assign_code('ATTR_E1', NULL, NULL, 0, NULL);
     PERFORM t.mk_attr('ATTR_MAP');
     own := t.itm('ATTR_MAP');
+    RESET ROLE;
+    UPDATE public.data_items SET unit = 'count' WHERE id = legacy;   -- units must match to map (8b)
+    PERFORM t.act(t.u('a'));
     PERFORM app.dict_map_item(legacy, t.aid('ATTR_MAP'));
     PERFORM t.chk((SELECT attribute_id = t.aid('ATTR_MAP') FROM public.data_items WHERE id = legacy), 'link moved to the existing item');
     PERFORM t.chk((SELECT attribute_id IS NULL FROM public.data_items WHERE id = own), 'the empty DICTIONARY item is unlinked, not deleted');
@@ -241,8 +244,11 @@ BEGIN
     PERFORM app.dict_add_attribute_version(t.aid('ATTR_LPA'), 1, t.adef('Other name', 'INR LPA'));
     PERFORM t.chk((SELECT title = 'Graduating students median salary' AND unit = 'INR LPA' FROM public.data_items WHERE id = gph), 'a new version does not rename a mapped item');
 
-    -- without values a different unit is allowed, and the item keeps its own
-    PERFORM t.mk_attr('ATTR_CYC');
+    -- 8b: without values a different unit is refused too
+    PERFORM t.mk_attr('ATTR_NOTCYC');
+    PERFORM t.err('SELECT app.dict_map_item(t.itm(''AQ-6.5'', ''AQAR''), t.aid(''ATTR_NOTCYC''))', 'P0409', 'unit_mismatch', 'no values, different unit');
+    PERFORM app.dict_save_unit(NULL, 'cycles', false, true);
+    PERFORM t.mk_attr('ATTR_CYC', 'cycles');
     PERFORM app.dict_map_item(t.itm('AQ-6.5', 'AQAR'), t.aid('ATTR_CYC'));
     PERFORM app.dict_add_attribute_version(t.aid('ATTR_CYC'), 1, t.adef('Cycles in years', 'years'));
     PERFORM t.chk((SELECT title = 'IQAC quality audit cycles completed' AND unit = 'cycles' AND attribute_id = t.aid('ATTR_CYC')

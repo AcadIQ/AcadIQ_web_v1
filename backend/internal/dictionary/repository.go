@@ -26,6 +26,8 @@ type Reader interface {
 	Mappings(ctx context.Context, userID, formatVersionID string) ([]Mapping, error)
 	DerivedValues(ctx context.Context, userID string) ([]DerivedValue, error)
 	DerivedByCode(ctx context.Context, userID, code string) (DerivedValue, error)
+	DerivedVersions(ctx context.Context, userID, derivedID string) ([]DerivedValue, error)
+	FormulaVersions(ctx context.Context, userID, formulaID string) ([]Formula, error)
 	FormulasByFormat(ctx context.Context, userID, formatVersionID string) ([]Formula, error)
 	UsedIn(ctx context.Context, userID, attributeID string) ([]Usage, error)
 	CollegeProfile(ctx context.Context, userID string) (CollegeProfile, error)

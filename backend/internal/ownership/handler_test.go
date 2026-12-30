@@ -241,6 +241,7 @@ func TestAsErrorTable(t *testing.T) {
 		"not_found": {"P0404", 404}, "overlapping_ownership": {"P0409", 409}, "value_changed": {"P0409", 409},
 		"item_inactive": {"P0409", 409}, "item_frozen": {"P0409", 409},
 		"verified_value_locked": {"P0409", 409}, "unknown_item": {"P0404", 404},
+		"calculated_value": {"P0409", 409}, "invalid_value": {"P0400", 400}, "evidence_required": {"P0400", 400},
 	}
 	if len(want) != len(errorDefinitions) {
 		t.Fatalf("%d known codes, want %d", len(errorDefinitions), len(want))

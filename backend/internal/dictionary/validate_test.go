@@ -204,6 +204,9 @@ func TestAsErrorMatchesContract(t *testing.T) {
 		"verified_value_locked": {"P0409", 409, "A verified value cannot be reopened. Save a new value instead."},
 		"unit_locked":           {"P0409", 409, "Values exist, so the unit and type cannot change."},
 		"unit_mismatch":         {"P0409", 409, "This item's values use a different unit from the attribute."},
+		"invalid_value":         {"P0400", 400, "This value does not fit the attribute's type or range."},
+		"evidence_required":     {"P0400", 400, "Add an evidence note for this value."},
+		"calculated_value":      {"P0409", 409, "This is a calculated value. Enter the values it is calculated from."},
 		"unknown_item":          {"P0404", 404, "There is no item with this code. Ask an administrator to add it."},
 	}
 	if len(want) != len(errorDefinitions) {
@@ -221,6 +224,76 @@ func TestAsErrorMatchesContract(t *testing.T) {
 	for _, err := range []error{nil, errors.New("boom"), &pgconn.PgError{Code: "P0400", Detail: "Key (code)=(X) exists"}} {
 		if _, ok := AsError(err); ok {
 			t.Errorf("%v must stay internal", err)
+		}
+	}
+}
+
+// valueCases is the table of contract section 8b. The repository test runs it against the
+// database too, so the two checks cannot drift apart.
+var valueCases = []struct {
+	kind     string
+	min, max *float64
+	accept   []string
+	refuse   []string
+}{
+	{ValueTypeCount, nil, nil,
+		[]string{"0", "7", "007", "123456789012345678901234567890"},
+		[]string{"", " ", "-1", "+1", "1.0", "1.5", "1,000", "1e3", " 1", "1 ", "1\n", "abc", "0x10", "\u0661"}},
+	{ValueTypeCount, num(1), num(10),
+		[]string{"1", "5", "10"},
+		[]string{"0", "11", "100000000000000000000"}},
+	{ValueTypeAmount, nil, nil,
+		[]string{"0", "-1", "1.5", "-0.25", "1000000000000.000001"},
+		[]string{"", "1,000", "1 000", "1e3", "+1", ".5", "5.", "--1", "NaN", "Infinity", "1/2", "Rs 5"}},
+	{ValueTypeAmount, num(-1.5), num(2.5),
+		[]string{"-1.5", "0", "2.5", "2.50"},
+		[]string{"-1.51", "2.5000000000000000001", "3"}},
+	{ValueTypeBoolean, nil, nil,
+		[]string{"yes", "no", "YES", "No"},
+		[]string{"", "true", "1", "y", "yes ", "maybe"}},
+	{ValueTypeText, nil, nil,
+		[]string{"a", "  a  ", "0"},
+		[]string{"", " ", "   "}},
+	{ValueTypeDate, nil, nil,
+		[]string{"2024-02-29", "1999-12-31"},
+		[]string{"", "2023-02-29", "2024-13-01", "2024-04-31", "2024-2-1", "01-02-2024", "2024/02/01", "2024-02-01T00:00:00Z", "0000-01-01", "today"}},
+}
+
+func TestCheckValue(t *testing.T) {
+	for _, c := range valueCases {
+		v := AttributeVersion{ValueType: c.kind, MinValue: c.min, MaxValue: c.max}
+		for _, value := range c.accept {
+			if got := codeOf(CheckValue(v, value)); got != "" {
+				t.Errorf("%s %q refused: %s", c.kind, value, got)
+			}
+		}
+		for _, value := range c.refuse {
+			if got := codeOf(CheckValue(v, value)); got != CodeInvalidValue {
+				t.Errorf("%s %q: %q, want invalid_value", c.kind, value, got)
+			}
+		}
+	}
+}
+
+func TestCheckEvidence(t *testing.T) {
+	cases := []struct {
+		required         bool
+		evidence, status string
+		want             string
+	}{
+		{true, "", "submitted", CodeEvidenceRequired},
+		{true, " \t\n ", "submitted", CodeEvidenceRequired},
+		{true, "HR register", "submitted", ""},
+		{true, "", "draft", ""},
+		{true, "", "verified", ""},
+		{true, "", "rejected", ""},
+		{true, "", "needs_review", ""},
+		{false, "", "submitted", ""},
+	}
+	for _, c := range cases {
+		err := CheckEvidence(AttributeVersion{EvidenceRequired: c.required}, c.evidence, c.status)
+		if got := codeOf(err); got != c.want {
+			t.Errorf("required=%v %q %s: %q, want %q", c.required, c.evidence, c.status, got, c.want)
 		}
 	}
 }

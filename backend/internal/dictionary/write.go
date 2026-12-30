@@ -179,6 +179,10 @@ func checkDefinition(ctx context.Context, tx pgx.Tx, def AttributeDefinition) er
 		`SELECT EXISTS (SELECT 1 FROM public.attribute_groups WHERE id = $1::uuid)`, def.GroupID)
 }
 
+// codeInUse looks in the one code space that attributes and derived values share.
+const codeInUse = `SELECT EXISTS (SELECT 1 FROM public.attributes WHERE code = $1)
+	OR EXISTS (SELECT 1 FROM public.derived_values WHERE code = $1)`
+
 // CreateAttribute adds an attribute, its first version and its data item.
 func (r *PGRepository) CreateAttribute(ctx context.Context, userID, code string, def AttributeDefinition) (string, error) {
 	if !ValidCode(code) {
@@ -192,8 +196,7 @@ func (r *PGRepository) CreateAttribute(ctx context.Context, userID, code string,
 		return "", err
 	}
 	check := func(tx pgx.Tx) error {
-		if err := refuseIf(ctx, tx, CodeDuplicateCode,
-			`SELECT EXISTS (SELECT 1 FROM public.attributes WHERE code = $1)`, code); err != nil {
+		if err := refuseIf(ctx, tx, CodeDuplicateCode, codeInUse, code); err != nil {
 			return err
 		}
 		return checkDefinition(ctx, tx, def)
@@ -264,8 +267,7 @@ func (r *PGRepository) RenameAttributeCode(ctx context.Context, userID, id, code
 		if hasValues {
 			return newError(CodeCodeLocked, "")
 		}
-		return refuseIf(ctx, tx, CodeDuplicateCode,
-			`SELECT EXISTS (SELECT 1 FROM public.attributes WHERE code = $1)`, code)
+		return refuseIf(ctx, tx, CodeDuplicateCode, codeInUse, code)
 	}
 	return r.exec(ctx, userID, check, `SELECT app.dict_rename_attribute_code($1::uuid, $2::text)`, id, code)
 }
@@ -392,8 +394,7 @@ func (r *PGRepository) SaveDerived(ctx context.Context, userID string, id *strin
 	}
 	check := func(tx pgx.Tx) error {
 		if id == nil {
-			if err := refuseIf(ctx, tx, CodeDuplicateCode,
-				`SELECT EXISTS (SELECT 1 FROM public.derived_values WHERE code = $1)`, code); err != nil {
+			if err := refuseIf(ctx, tx, CodeDuplicateCode, codeInUse, code); err != nil {
 				return err
 			}
 		} else {
@@ -749,12 +750,11 @@ func checkMapping(ctx context.Context, tx pgx.Tx, itemID, attributeID string) er
 	}
 	var linked *string
 	var framework, unit string
-	var active, frozen, hasValues bool
+	var active, frozen bool
 	err = tx.QueryRow(ctx, `
-		SELECT attribute_id::text, framework, lower(btrim(unit)), active, entries_frozen,
-			jsonb_array_length(entries) > 0
+		SELECT attribute_id::text, framework, lower(btrim(unit)), active, entries_frozen
 		FROM public.data_items WHERE id = $1::uuid`, itemID).
-		Scan(&linked, &framework, &unit, &active, &frozen, &hasValues)
+		Scan(&linked, &framework, &unit, &active, &frozen)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return newError(CodeNotFound, "")
 	}
@@ -772,11 +772,16 @@ func checkMapping(ctx context.Context, tx pgx.Tx, itemID, attributeID string) er
 		return newError(CodeItemInactive, "")
 	case frozen || unit == "%" || unit == "percent" || unit == "ratio":
 		return newError(CodeItemFrozen, "")
-	case hasValues && unit != strings.ToLower(attributeUnit):
-		return newError(CodeUnitMismatch, "")
 	}
-	return refuseIf(ctx, tx, CodeItemAlreadyLinked, `SELECT EXISTS (SELECT 1 FROM public.data_items
+	// An attribute whose item is in use is refused before the units are compared.
+	if err := refuseIf(ctx, tx, CodeItemAlreadyLinked, `SELECT EXISTS (SELECT 1 FROM public.data_items
 		WHERE attribute_id = $1::uuid
 		  AND (framework <> 'DICTIONARY' OR jsonb_array_length(owners) > 0 OR jsonb_array_length(entries) > 0))`,
-		attributeID)
+		attributeID); err != nil {
+		return err
+	}
+	if unit != strings.ToLower(attributeUnit) {
+		return newError(CodeUnitMismatch, "")
+	}
+	return nil
 }

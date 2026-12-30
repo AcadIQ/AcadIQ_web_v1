@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -239,6 +241,8 @@ func TestFullStackModule2(t *testing.T) {
 		{"GET", "/formulas?format_version={v}"}, {"POST", "/formulas"}, {"POST", "/formulas/{m}/versions"},
 		{"POST", "/formulas/{m}/deactivate"}, {"POST", "/formulas/{m}/reactivate"},
 		{"PUT", "/college-profile"}, {"POST", "/items/{a}/map"},
+		{"GET", "/derived-values/{d}/versions"}, {"GET", "/derived-values/{d}/compare?from=1&to=2"},
+		{"GET", "/formulas/{m}/versions"}, {"GET", "/formulas/{m}/compare?from=1&to=2"},
 	}
 	reads := [][2]string{
 		{"GET", "/elements"}, {"GET", "/elements/{a}"}, {"GET", "/elements/{a}/compare?from=1&to=2"}, {"GET", "/elements/{a}/used-in"},
@@ -327,6 +331,9 @@ func TestFullStackModule2(t *testing.T) {
 	step("mapping an old item", func(f *fullStack) {
 		item := scalar(f, `SELECT id::text FROM public.data_items WHERE framework <> 'DICTIONARY' AND unit <> '%'
 			AND unit <> 'ratio' AND jsonb_array_length(entries) = 0 LIMIT 1`)
+		f.exec(`UPDATE public.data_items SET unit = 'hours' WHERE id = $1`, item)
+		f.want(f.call(admin, "POST", "/items/"+item+"/map", map[string]string{"attribute_id": other}), 409, "unit_mismatch")
+		f.exec(`UPDATE public.data_items SET unit = 'count' WHERE id = $1`, item)
 		f.want(f.call(admin, "POST", "/items/"+item+"/map", map[string]string{"attribute_id": other}), 204, "")
 		if scalar(f, `SELECT attribute_id::text FROM public.data_items WHERE id = $1`, item) != other {
 			f.t.Error("not mapped")
@@ -334,6 +341,171 @@ func TestFullStackModule2(t *testing.T) {
 		f.want(f.call(admin, "POST", "/items/"+item+"/map", map[string]string{"attribute_id": held}), 409, "item_already_linked")
 		f.want(f.call(admin, "POST", "/items/"+fsMissingID+"/map", map[string]string{"attribute_id": other}), 404, "not_found")
 		f.want(f.call(admin, "POST", "/format-versions/"+version+"/retire", nil), 204, "")
+	})
+
+	step("history of derived values and formulas", func(f *fullStack) {
+		input := map[string]any{"symbol": "b", "attribute_id": held, "input_derived_id": nil, "time_rule": "current"}
+		f.want(f.call(admin, "POST", "/derived-values/"+derived+"/versions", map[string]any{"expected_version_no": 2,
+			"definition": map[string]any{"name": "Changed", "formula_text": "b", "unit_id": ratioUnit, "time_rule": "current",
+				"not_confirmed_reason": nil, "change_note": ""}, "inputs": []any{input}}), 201, "")
+		f.want(f.call(admin, "POST", "/formulas/"+formula+"/versions", map[string]any{"expected_version_no": 2,
+			"format_version_id": version,
+			"definition": map[string]any{"node_id": nil, "name": "New score", "result_label": "S", "description": "",
+				"formula_text": "x", "not_confirmed_reason": nil, "change_note": ""},
+			"parameters": []any{map[string]any{"symbol": "x", "derived_value_id": derived, "time_rule": "current"}}}), 409, "format_version_locked")
+
+		for base, c := range map[string]struct {
+			versions int
+			changed  string
+		}{
+			"/derived-values/" + derived: {3, "formula_text,inputs,name"},
+			"/formulas/" + formula:       {2, ""},
+		} {
+			got := list(f.want(f.call(admin, "GET", base+"/versions", nil), 200, ""))
+			if len(got) != c.versions || got[0].(map[string]any)["version_no"] != float64(c.versions) {
+				f.t.Errorf("%s: %v", base, got)
+			}
+			r := f.want(f.call(admin, "GET", fmt.Sprintf("%s/compare?from=1&to=%d", base, c.versions), nil), 200, "")
+			changed := []string{}
+			for _, name := range r.body["changed"].([]any) {
+				changed = append(changed, name.(string))
+			}
+			slices.Sort(changed)
+			from, _ := r.body["from"].(map[string]any)
+			to, _ := r.body["to"].(map[string]any)
+			if strings.Join(changed, ",") != c.changed || from["version_no"] != float64(1) || to["version_no"] != float64(c.versions) {
+				f.t.Errorf("%s compare: %s", base, r.raw)
+			}
+			f.want(f.call(admin, "GET", base+"/compare?from=1&to=9", nil), 404, "not_found")
+			f.want(f.call(admin, "GET", base+"/compare?from=0&to=1", nil), 404, "not_found")
+			f.want(f.call(admin, "GET", base+"/compare?from=a&to=1", nil), 400, "bad_request")
+			f.want(f.call(ann, "GET", base+"/versions", nil), 403, "forbidden")
+			f.want(f.call(ann, "GET", base+"/compare?from=1&to=2", nil), 403, "forbidden")
+		}
+		for _, kind := range []string{"/derived-values/", "/formulas/"} {
+			for _, id := range []string{fsMissingID, "abc", held} {
+				f.want(f.call(admin, "GET", kind+id+"/versions", nil), 404, "not_found")
+				f.want(f.call(admin, "GET", kind+id+"/compare?from=1&to=1", nil), 404, "not_found")
+			}
+		}
+	})
+
+	step("one code for attributes and derived values", func(f *fullStack) {
+		f.want(f.call(admin, "POST", "/elements", map[string]any{"code": "M2_DERIVED", "definition": definition("Taken")}), 409, "duplicate_code")
+		f.want(f.call(admin, "PATCH", "/elements/"+held+"/code", map[string]string{"code": "M2_DERIVED"}), 409, "duplicate_code")
+		f.want(f.call(admin, "POST", "/derived-values", map[string]any{"code": "M2_HELD",
+			"definition": map[string]any{"name": "Taken", "formula_text": "a", "unit_id": ratioUnit, "time_rule": "current",
+				"not_confirmed_reason": nil, "change_note": ""},
+			"inputs": []any{map[string]any{"symbol": "a", "attribute_id": held, "time_rule": "current"}}}), 409, "duplicate_code")
+	})
+
+	step("entered values are checked", func(f *fullStack) {
+		def := definition("Checked value")
+		def["min_value"], def["max_value"], def["evidence_required"] = 1, 10, true
+		checked := id(f, f.want(f.call(admin, "POST", "/elements", map[string]any{"code": "M2_VALUE", "definition": def}), 201, ""))
+		old := strings.SplitN(scalar(f, `SELECT id::text || '|' || framework || '|' || code FROM public.data_items
+			WHERE framework <> 'DICTIONARY' AND attribute_id IS NULL AND active AND NOT entries_frozen
+			AND jsonb_array_length(entries) = 0 AND jsonb_array_length(owners) = 0
+			AND unit NOT IN ('%', 'percent', 'ratio') ORDER BY code LIMIT 1`), "|", 3)
+		item, framework, code := old[0], old[1], old[2]
+		f.exec(`UPDATE public.data_items SET unit = 'count' WHERE id = $1`, item)
+		f.want(f.call(admin, "POST", "/items/"+item+"/map", map[string]string{"attribute_id": checked}), 204, "")
+		f.want(f.call(admin, "POST", "/admin/ownership/assign", map[string]any{"item_ids": []string{item}, "owner_id": annID,
+			"deputy_id": nil, "start_date": time.Now().In(time.FixedZone("IST", 19800)).Format("2006-01-02"), "end_date": nil}), 200, "")
+
+		entries := func() string {
+			return scalar(f, `SELECT entries::text FROM public.data_items WHERE id = $1`, item)
+		}
+		save := func(value, note string) fsResponse {
+			return f.call(ann, "PUT", "/workspace/items/"+item, map[string]string{"value_text": value, "evidence_note": note})
+		}
+		submit := func(period, value, note, status string) fsResponse {
+			return f.call(ann, "POST", "/submissions", map[string]any{"framework_code": framework, "element_code": code,
+				"metric_label": "Checked", "metric_value": value, "reporting_period": period, "evidence_note": note, "status": status})
+		}
+		review := func(entry, status string, seen any) fsResponse {
+			body := map[string]any{"status": status, "review_note": "Checked by admin"}
+			if seen != nil {
+				body["seen_at"] = seen
+			}
+			return f.call(admin, "PATCH", "/submissions/"+entry+"/status", body)
+		}
+
+		for _, value := range []string{"abc", "1.5", "0", "11", "-1", "1,0"} {
+			f.want(save(value, "register"), 400, "invalid_value")
+			f.want(submit("2023-24", value, "register", "submitted"), 400, "invalid_value")
+			f.want(submit("2023-24", value, "register", "draft"), 400, "invalid_value")
+		}
+		f.want(save("abc", ""), 400, "invalid_value")
+		f.want(save("5", ""), 400, "evidence_required")
+		f.want(submit("2023-24", "5", "  ", "submitted"), 400, "evidence_required")
+		if got := entries(); got != "[]" {
+			f.t.Fatalf("a refused value was stored: %s", got)
+		}
+
+		r := f.want(submit("2022-23", "5", "", "draft"), 201, "")
+		draftEntry := id(f, r)
+		f.want(review(draftEntry, "submitted", nil), 400, "evidence_required")
+
+		first := id(f, f.want(submit("2023-24", "5", "register", "submitted"), 201, ""))
+		second := id(f, f.want(submit("2021-22", "6", "register", "submitted"), 201, ""))
+		f.want(save("7", "register"), 200, "")
+		f.want(save("7", "register"), 200, "")
+		f.want(save("7", ""), 400, "evidence_required")
+
+		// The definition tightens: what is stored no longer fits it.
+		def["min_value"], def["max_value"] = 100, nil
+		f.want(f.call(admin, "POST", "/elements/"+checked+"/versions", map[string]any{"expected_version_no": 1, "definition": def}), 201, "")
+		before := entries()
+		f.want(save("8", "register"), 400, "invalid_value")
+		if entries() != before {
+			f.t.Error("a refused value was stored")
+		}
+		f.want(review(draftEntry, "submitted", nil), 400, "invalid_value")
+		rejected := f.want(review(first, "rejected", nil), 200, "")
+		f.want(review(first, "submitted", nil), 400, "invalid_value")
+		if rejected.body["metric_value"] != "5" {
+			f.t.Errorf("the old value changed: %s", rejected.raw)
+		}
+		seen := scalar(f, `SELECT e.j ->> 'updated_at' FROM public.data_items i
+			CROSS JOIN LATERAL jsonb_array_elements(i.entries) AS e (j) WHERE e.j ->> 'id' = $1`, second)
+		f.want(review(second, "verified", seen), 200, "")
+		f.want(review(second, "submitted", nil), 409, "verified_value_locked")
+
+		// The workspace's verify button on the owner's latest value.
+		mine := f.want(f.call(ann, "GET", "/workspace/items", nil), 200, "")
+		var lastEdited any
+		for _, it := range list(mine) {
+			if row := it.(map[string]any); row["id"] == item {
+				lastEdited = row["last_edited_at"]
+			}
+		}
+		f.want(f.call(admin, "POST", "/workspace/items/"+item+"/verify", map[string]any{"seen_at": lastEdited}), 200, "")
+	})
+
+	step("a calculated value is not typed in", func(f *fullStack) {
+		send := func(framework, code string) fsResponse {
+			return f.call(admin, "POST", "/submissions", map[string]any{"framework_code": framework, "element_code": code,
+				"metric_label": "Typed", "metric_value": "1", "reporting_period": "2025-26", "status": "submitted"})
+		}
+		before := scalar(f, `SELECT count(*)::text FROM public.data_items`)
+		f.want(send("NIRF", "M2_DERIVED"), 409, "calculated_value")
+
+		formatID := scalar(f, `SELECT COALESCE((SELECT id::text FROM public.formats WHERE code = 'NIRF'), '')`)
+		if formatID == "" {
+			formatID = id(f, f.want(f.call(admin, "POST", "/formats", map[string]any{"code": "NIRF", "name": "NIRF"}), 201, ""))
+		}
+		fv := id(f, f.want(f.call(admin, "POST", "/formats/"+formatID+"/versions", map[string]any{"edition": "T1", "college_category": "university"}), 201, ""))
+		leaf := id(f, f.want(f.call(admin, "POST", "/format-versions/"+fv+"/nodes", map[string]any{"level": 1, "code": "T", "title": "Top", "marks": 10}), 201, ""))
+		f.want(f.call(admin, "PUT", "/format-versions/"+fv+"/mappings", map[string]any{"mappings": []any{
+			map[string]any{"derived_value_id": derived, "node_id": leaf, "code": "QP.1"}}}), 200, "")
+		f.want(send("NIRF", "QP.1"), 404, "unknown_item")
+		f.want(f.call(admin, "POST", "/format-versions/"+fv+"/publish", map[string]any{"make_current": true}), 204, "")
+		f.want(send("NIRF", "QP.1"), 409, "calculated_value")
+		f.want(send("NAAC", "QP.1"), 404, "unknown_item")
+		if after := scalar(f, `SELECT count(*)::text FROM public.data_items`); after != before {
+			f.t.Errorf("items went from %s to %s", before, after)
+		}
 	})
 
 	step("bad input never shows internal text", func(f *fullStack) {

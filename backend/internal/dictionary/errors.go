@@ -32,6 +32,9 @@ const (
 	CodeUnknownItem         = "unknown_item"
 	CodeUnitLocked          = "unit_locked"
 	CodeUnitMismatch        = "unit_mismatch"
+	CodeInvalidValue        = "invalid_value"
+	CodeEvidenceRequired    = "evidence_required"
+	CodeCalculatedValue     = "calculated_value"
 )
 
 // Error is a dictionary failure whose code and message are safe to show to the client.
@@ -75,6 +78,9 @@ var errorDefinitions = map[string]errorDefinition{
 	CodeVerifiedValueLocked: {"P0409", http.StatusConflict, "A verified value cannot be reopened. Save a new value instead."},
 	CodeUnitLocked:          {"P0409", http.StatusConflict, "Values exist, so the unit and type cannot change."},
 	CodeUnitMismatch:        {"P0409", http.StatusConflict, "This item's values use a different unit from the attribute."},
+	CodeInvalidValue:        {"P0400", http.StatusBadRequest, "This value does not fit the attribute's type or range."},
+	CodeEvidenceRequired:    {"P0400", http.StatusBadRequest, "Add an evidence note for this value."},
+	CodeCalculatedValue:     {"P0409", http.StatusConflict, "This is a calculated value. Enter the values it is calculated from."},
 	CodeUnknownItem:         {"P0404", http.StatusNotFound, "There is no item with this code. Ask an administrator to add it."},
 }
 

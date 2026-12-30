@@ -361,10 +361,13 @@ BEGIN
         WHEN 'duplicate_symbol'     THEN v_state := 'P0400'; v_message := 'Each symbol can be used only once.';
         WHEN 'circular_dependency'  THEN v_state := 'P0400'; v_message := 'These calculated values depend on each other.';
         WHEN 'invalid_tree'         THEN v_state := 'P0400'; v_message := 'This entry does not fit at this level of the framework.';
+        WHEN 'invalid_value'        THEN v_state := 'P0400'; v_message := 'This value does not fit the attribute''s type or range.';
+        WHEN 'evidence_required'    THEN v_state := 'P0400'; v_message := 'Add an evidence note for this value.';
         WHEN 'forbidden'            THEN v_state := 'P0403'; v_message := 'Only an administrator can do this.';
         WHEN 'not_found'            THEN v_state := 'P0404'; v_message := 'That record was not found.';
         WHEN 'unknown_item'         THEN v_state := 'P0404'; v_message := 'There is no item with this code. Ask an administrator to add it.';
         WHEN 'duplicate_code'       THEN v_message := 'This code is already used.';
+        WHEN 'calculated_value'     THEN v_message := 'This is a calculated value. Enter the values it is calculated from.';
         WHEN 'code_locked'          THEN v_message := 'Values exist for this code, so it cannot change.';
         WHEN 'version_conflict'     THEN v_message := 'Someone else changed this. Reload and try again.';
         WHEN 'format_version_locked' THEN v_message := 'This version is published. Copy it to make changes.';
@@ -482,6 +485,51 @@ $$;
 
 -- No new or changed value on an inactive or frozen item, verified values stay as they
 -- are, and every new or changed value records the definition it was saved under.
+-- Whether an entered value fits the type and range of an attribute version (contract 8b).
+CREATE OR REPLACE FUNCTION app.dict_value_fits(p_value text, p_type text, p_min numeric, p_max numeric)
+RETURNS boolean
+LANGUAGE plpgsql
+STABLE
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_number numeric;
+BEGIN
+    IF p_value IS NULL THEN
+        RETURN false;
+    END IF;
+    CASE p_type
+        WHEN 'count', 'amount' THEN
+            IF p_value !~ (CASE p_type WHEN 'count' THEN '^[0-9]+$' ELSE '^-?[0-9]+(\.[0-9]+)?$' END) THEN
+                RETURN false;
+            END IF;
+            BEGIN
+                v_number := p_value::numeric;
+            EXCEPTION
+                WHEN numeric_value_out_of_range THEN
+                    RETURN false; -- more digits than a number can hold
+            END;
+            RETURN (p_min IS NULL OR v_number >= p_min) AND (p_max IS NULL OR v_number <= p_max);
+        WHEN 'boolean' THEN
+            RETURN lower(p_value) IN ('yes', 'no');
+        WHEN 'date' THEN
+            IF p_value !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' OR substr(p_value, 1, 4) = '0000' THEN
+                RETURN false;
+            END IF;
+            BEGIN
+                PERFORM make_date(substr(p_value, 1, 4)::integer, substr(p_value, 6, 2)::integer,
+                                  substr(p_value, 9, 2)::integer);
+            EXCEPTION
+                WHEN datetime_field_overflow THEN
+                    RETURN false;
+            END;
+            RETURN true;
+        ELSE
+            RETURN p_value ~ '\S';
+    END CASE;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION app.dict_guard_entries()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -496,6 +544,7 @@ DECLARE
     v_inactive boolean := NOT NEW.active;
     v_changed  boolean;
     v_frozen   boolean;
+    v_def      public.attribute_versions%ROWTYPE;
 BEGIN
     IF NEW.entries IS NOT DISTINCT FROM OLD.entries THEN
         RETURN NEW;
@@ -510,8 +559,9 @@ BEGIN
 
     IF NEW.attribute_id IS NOT NULL THEN
         v_inactive := v_inactive OR EXISTS (SELECT 1 FROM public.attributes a WHERE a.id = NEW.attribute_id AND NOT a.active);
-        SELECT v.id INTO v_version FROM public.attribute_versions v
+        SELECT v.* INTO v_def FROM public.attribute_versions v
          WHERE v.attribute_id = NEW.attribute_id ORDER BY v.version_no DESC LIMIT 1;
+        v_version := v_def.id;
     END IF;
 
     FOR v_new IN SELECT e.j FROM jsonb_array_elements(NEW.entries) WITH ORDINALITY AS e (j, n) ORDER BY e.n LOOP
@@ -541,6 +591,24 @@ BEGIN
             v_new := v_new || '{"was_verified": true}';
         ELSE
             v_new := v_new - 'was_verified';
+        END IF;
+
+        -- Whatever is stamped with the current definition must fit it. Verifying or rejecting
+        -- an old value stamps nothing.
+        IF v_version IS NOT NULL THEN
+            IF (v_changed OR (v_new ->> 'status' IS DISTINCT FROM v_old ->> 'status'
+                              AND v_new ->> 'status' IN ('draft', 'submitted')))
+               AND NOT app.dict_value_fits(v_new ->> 'value', v_def.value_type, v_def.min_value, v_def.max_value)
+            THEN
+                PERFORM app.dict_fail('invalid_value');
+            END IF;
+            IF v_def.evidence_required
+               AND (v_changed OR v_new ->> 'status' IS DISTINCT FROM v_old ->> 'status')
+               AND COALESCE(v_new ->> 'status', '') NOT IN ('draft', 'verified', 'rejected', 'needs_review')
+               AND COALESCE(v_new ->> 'evidence', '') !~ '\S'
+            THEN
+                PERFORM app.dict_fail('evidence_required');
+            END IF;
         END IF;
 
         -- Set here only; whatever the caller sent is dropped.
@@ -575,6 +643,17 @@ BEGIN
     IF NEW.attribute_id IS NULL AND NOT EXISTS (
         SELECT 1 FROM public.data_items i WHERE i.framework = NEW.framework AND i.code = NEW.code
     ) THEN
+        IF EXISTS (SELECT 1 FROM public.derived_values d WHERE d.code = NEW.code)
+           OR EXISTS (
+               SELECT 1
+                 FROM public.format_mappings m
+                 JOIN public.format_versions v ON v.id = m.format_version_id
+                 JOIN public.formats f ON f.id = v.format_id
+                WHERE m.code = NEW.code AND m.derived_value_id IS NOT NULL
+                  AND v.status = 'published' AND v.is_current AND f.code = NEW.framework)
+        THEN
+            PERFORM app.dict_fail('calculated_value');
+        END IF;
         PERFORM app.dict_fail('unknown_item');
     END IF;
     RETURN NEW;
@@ -643,6 +722,35 @@ BEGIN
         ELSE
             PERFORM app.dict_fail('code_locked');
         END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+-- Attributes and derived values share one set of codes. The lock on the code makes a second
+-- writer of the same code wait, then see the first one's row.
+CREATE OR REPLACE FUNCTION app.dict_guard_code_space()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_taken boolean;
+BEGIN
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.code IS NOT DISTINCT FROM OLD.code THEN
+            RETURN NEW;
+        END IF;
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended('public.dictionary_code:' || NEW.code, 0));
+    IF TG_TABLE_NAME = 'attributes' THEN
+        v_taken := EXISTS (SELECT 1 FROM public.derived_values d WHERE d.code = NEW.code);
+    ELSE
+        v_taken := EXISTS (SELECT 1 FROM public.attributes a WHERE a.code = NEW.code);
+    END IF;
+    IF v_taken THEN
+        PERFORM app.dict_fail('duplicate_code');
     END IF;
     RETURN NEW;
 END;
@@ -776,6 +884,21 @@ $$;
 
 -- Every write to the dictionary is logged. The argument is the thing the row belongs to.
 -- No entered values and nothing about people, except the college profile's own old and new.
+-- The fields that differ between two rows, as {"old": ..., "new": ...} for activity_log.
+CREATE OR REPLACE FUNCTION app.dict_diff(p_old jsonb, p_new jsonb)
+RETURNS jsonb
+LANGUAGE sql
+IMMUTABLE
+SET search_path = public, pg_temp
+AS $$
+    SELECT jsonb_build_object(
+               'old', COALESCE(jsonb_object_agg(n.key, p_old -> n.key), '{}'),
+               'new', COALESCE(jsonb_object_agg(n.key, n.value), '{}'))
+      FROM jsonb_each(p_new) n
+     WHERE n.key NOT IN ('id', 'entries', 'created_at', 'created_by', 'updated_at', 'updated_by')
+       AND n.value IS DISTINCT FROM p_old -> n.key
+$$;
+
 CREATE OR REPLACE FUNCTION app.dict_log()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -819,8 +942,10 @@ BEGIN
     END IF;
 
     IF v_thing = 'college' THEN
-        v_detail := jsonb_build_object(
-            'old', v_old - v_skip, 'new', v_new - v_skip, 'changed', to_jsonb(v_changed));
+        v_detail := jsonb_build_object('changed', to_jsonb(v_changed));
+        IF TG_OP = 'INSERT' THEN
+            v_detail := v_detail || jsonb_build_object('new', jsonb_strip_nulls(v_new - v_skip));
+        END IF;
         IF 'category' = ANY (v_changed) OR (TG_OP = 'INSERT' AND v_new ->> 'category' IS NOT NULL) THEN
             v_verb := 'category_changed';
         END IF;
@@ -857,6 +982,13 @@ BEGIN
                                    WHEN 'derived_value_versions' THEN 'derived_values' ELSE 'formulas' END)
            INTO v_prev USING v_target::uuid;
         v_detail := jsonb_build_object('code', v_prev, 'version_no', v_row -> 'version_no', 'changed', to_jsonb(v_changed));
+    END IF;
+
+    -- A change in place keeps what it replaced; a delete keeps what it removed.
+    IF TG_OP = 'UPDATE' THEN
+        v_detail := v_detail || app.dict_diff(v_old, v_new);
+    ELSIF TG_OP = 'DELETE' THEN
+        v_detail := v_detail || jsonb_build_object('old', v_old - v_skip);
     END IF;
 
     INSERT INTO public.activity_log (actor_id, action, target_type, target_id, detail)
@@ -918,6 +1050,13 @@ BEGIN
                             FOR EACH ROW EXECUTE FUNCTION app.dict_guard_frozen()', r.tab);
     END LOOP;
 END $$;
+
+DROP TRIGGER IF EXISTS trg_dict_code_space ON public.attributes;
+CREATE TRIGGER trg_dict_code_space BEFORE INSERT OR UPDATE ON public.attributes
+    FOR EACH ROW EXECUTE FUNCTION app.dict_guard_code_space();
+DROP TRIGGER IF EXISTS trg_dict_code_space ON public.derived_values;
+CREATE TRIGGER trg_dict_code_space BEFORE INSERT OR UPDATE ON public.derived_values
+    FOR EACH ROW EXECUTE FUNCTION app.dict_guard_code_space();
 
 DROP TRIGGER IF EXISTS trg_dict_unit ON public.units;
 CREATE TRIGGER trg_dict_unit BEFORE INSERT OR UPDATE ON public.units
@@ -1109,7 +1248,9 @@ BEGIN
                      FROM jsonb_array_elements(i.owners) WITH ORDINALITY AS a (j, n)), '[]')
          WHERE i.id = v_item.id;
         PERFORM app.log_activity('dictionary.data_item.relinked', 'data_item', v_item.id::text,
-            jsonb_build_object('attribute_id', v_id));
+            jsonb_build_object('attribute_id', v_id) || (
+                SELECT app.dict_diff(to_jsonb(v_item) - 'owners', to_jsonb(i) - 'owners')
+                  FROM public.data_items i WHERE i.id = v_item.id));
         -- Ending someone's assignment is a write of its own.
         IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_item.owners) AS a (j)
                     WHERE a.j ->> 'revoked_at' IS NULL
@@ -1156,15 +1297,18 @@ BEGIN
     WITH changed AS (
         UPDATE public.data_items i
            SET title = v.name, unit = u.code
-          FROM public.attribute_versions v JOIN public.units u ON u.id = v.unit_id
+          FROM public.attribute_versions v JOIN public.units u ON u.id = v.unit_id,
+               public.data_items o
          WHERE i.attribute_id = dict_add_attribute_version.id AND i.framework = 'DICTIONARY'
            AND v.attribute_id = i.attribute_id AND v.version_no = v_version
+           AND o.id = i.id
            AND (i.title, i.unit) IS DISTINCT FROM (v.name, u.code)
-        RETURNING i.id
+        RETURNING i.id, app.dict_diff(jsonb_build_object('title', o.title, 'unit', o.unit),
+                                      jsonb_build_object('title', i.title, 'unit', i.unit)) AS diff
     )
     INSERT INTO public.activity_log (actor_id, action, target_type, target_id, detail)
     SELECT app.current_user_id(), 'dictionary.data_item.updated', 'data_item', changed.id::text,
-           jsonb_build_object('attribute_id', dict_add_attribute_version.id)
+           jsonb_build_object('attribute_id', dict_add_attribute_version.id) || changed.diff
       FROM changed;
     RETURN v_version;
 END;
@@ -1201,7 +1345,9 @@ BEGIN
     )
     INSERT INTO public.activity_log (actor_id, action, target_type, target_id, detail)
     SELECT app.current_user_id(), 'dictionary.data_item.code_changed', 'data_item', changed.id::text,
-           jsonb_build_object('attribute_id', dict_rename_attribute_code.id)
+           jsonb_build_object('attribute_id', dict_rename_attribute_code.id,
+               'old', jsonb_build_object('code', v_code),
+               'new', jsonb_build_object('code', dict_rename_attribute_code.code))
       FROM changed;
 EXCEPTION
     WHEN unique_violation THEN
@@ -1886,25 +2032,29 @@ BEGIN
     IF v_item.entries_frozen OR lower(btrim(v_item.unit)) IN ('%', 'percent', 'ratio') THEN
         PERFORM app.dict_fail('item_frozen');
     END IF;
-    IF v_item.entries <> '[]' AND lower(btrim(v_item.unit)) IS DISTINCT FROM (
+    SELECT i.* INTO v_from FROM public.data_items i WHERE i.attribute_id = dict_map_item.attribute;
+    IF FOUND AND (v_from.framework <> 'DICTIONARY' OR v_from.owners <> '[]' OR v_from.entries <> '[]') THEN
+        PERFORM app.dict_fail('item_already_linked');
+    END IF;
+    IF lower(btrim(v_item.unit)) IS DISTINCT FROM (
            SELECT lower(u.code) FROM public.attribute_versions v JOIN public.units u ON u.id = v.unit_id
             WHERE v.attribute_id = dict_map_item.attribute ORDER BY v.version_no DESC LIMIT 1) THEN
         PERFORM app.dict_fail('unit_mismatch');
     END IF;
 
-    SELECT i.* INTO v_from FROM public.data_items i WHERE i.attribute_id = dict_map_item.attribute;
-    IF FOUND THEN
-        IF v_from.framework <> 'DICTIONARY' OR v_from.owners <> '[]' OR v_from.entries <> '[]' THEN
-            PERFORM app.dict_fail('item_already_linked');
-        END IF;
+    IF v_from.id IS NOT NULL THEN
         UPDATE public.data_items i SET attribute_id = NULL, active = false WHERE i.id = v_from.id;
         PERFORM app.log_activity('dictionary.data_item.unlinked', 'data_item', v_from.id::text,
-            jsonb_build_object('attribute_id', dict_map_item.attribute));
+            jsonb_build_object('attribute_id', dict_map_item.attribute) || app.dict_diff(
+                jsonb_build_object('attribute_id', v_from.attribute_id, 'active', v_from.active),
+                jsonb_build_object('attribute_id', NULL, 'active', false)));
     END IF;
     UPDATE public.data_items i SET attribute_id = dict_map_item.attribute WHERE i.id = v_item.id;
 
     PERFORM app.log_activity('dictionary.attribute.item_mapped', 'attribute', dict_map_item.attribute::text,
-        jsonb_build_object('item_id', v_item.id, 'code', v_item.code));
+        jsonb_build_object('item_id', v_item.id, 'code', v_item.code,
+            'old', jsonb_build_object('attribute_id', NULL),
+            'new', jsonb_build_object('attribute_id', dict_map_item.attribute)));
 END;
 $$;
 

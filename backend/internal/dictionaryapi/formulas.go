@@ -1,7 +1,9 @@
 package dictionaryapi
 
 import (
+	"context"
 	"net/http"
+	"reflect"
 	"strings"
 	"unicode/utf8"
 
@@ -137,4 +139,70 @@ func (h *Handler) setFormulaActive(active bool) http.HandlerFunc {
 		}
 		replyNoContent(w, h.repo.SetFormulaActive(r.Context(), userID, chi.URLParam(r, "id"), active))
 	}
+}
+
+func derivedVersionNo(v dictionary.DerivedVersion) int { return v.VersionNo }
+
+func (h *Handler) derivedVersions(ctx context.Context, userID, id string) ([]dictionary.DerivedVersion, error) {
+	history, err := h.repo.DerivedVersions(ctx, userID, id)
+	versions := make([]dictionary.DerivedVersion, len(history))
+	for i, d := range history {
+		versions[i] = d.Version
+	}
+	return versions, err
+}
+
+func (h *Handler) listDerivedVersions(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.userID(w, r)
+	if !ok {
+		return
+	}
+	versions, err := h.derivedVersions(r.Context(), userID, chi.URLParam(r, "id"))
+	replyList(w, versions, err)
+}
+
+func (h *Handler) compareDerived(w http.ResponseWriter, r *http.Request) {
+	compare(w, r, h.userID, h.derivedVersions, derivedVersionNo, func(a, b dictionary.DerivedVersion) []string {
+		return differing([]field{
+			{"name", a.Name == b.Name},
+			{"formula_text", a.FormulaText == b.FormulaText},
+			{"unit_id", a.UnitID == b.UnitID},
+			{"time_rule", a.TimeRule == b.TimeRule},
+			{"not_confirmed_reason", equal(a.NotConfirmedReason, b.NotConfirmedReason)},
+			{"inputs", reflect.DeepEqual(a.Inputs, b.Inputs)},
+		})
+	})
+}
+
+func formulaVersionNo(v dictionary.FormulaVersion) int { return v.VersionNo }
+
+func (h *Handler) formulaVersions(ctx context.Context, userID, id string) ([]dictionary.FormulaVersion, error) {
+	history, err := h.repo.FormulaVersions(ctx, userID, id)
+	versions := make([]dictionary.FormulaVersion, len(history))
+	for i, f := range history {
+		versions[i] = f.Version
+	}
+	return versions, err
+}
+
+func (h *Handler) listFormulaVersions(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.userID(w, r)
+	if !ok {
+		return
+	}
+	versions, err := h.formulaVersions(r.Context(), userID, chi.URLParam(r, "id"))
+	replyList(w, versions, err)
+}
+
+func (h *Handler) compareFormula(w http.ResponseWriter, r *http.Request) {
+	compare(w, r, h.userID, h.formulaVersions, formulaVersionNo, func(a, b dictionary.FormulaVersion) []string {
+		return differing([]field{
+			{"name", a.Name == b.Name},
+			{"result_label", a.ResultLabel == b.ResultLabel},
+			{"description", a.Description == b.Description},
+			{"formula_text", a.FormulaText == b.FormulaText},
+			{"not_confirmed_reason", equal(a.NotConfirmedReason, b.NotConfirmedReason)},
+			{"parameters", reflect.DeepEqual(a.Parameters, b.Parameters)},
+		})
+	})
 }

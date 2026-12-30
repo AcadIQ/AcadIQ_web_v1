@@ -399,7 +399,7 @@ func TestPGRepository_ChangesRunOneFunctionAndReturnTheEntry(t *testing.T) {
 					switch {
 					case strings.Contains(sql, "to_regclass"):
 						return &fakeRow{values: []any{true}}
-					case strings.Contains(sql, "item_inactive"):
+					case strings.Contains(sql, "item_inactive"), strings.Contains(sql, "value_type"):
 						return &fakeRow{err: pgx.ErrNoRows}
 					case strings.Contains(sql, call.function):
 						return &fakeRow{values: []any{testSubID}, err: refused}

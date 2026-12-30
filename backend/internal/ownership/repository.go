@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/dictionary"
 )
 
 // Repository reads ownership data and runs the ownership database functions as actorID.
@@ -140,7 +141,7 @@ func (r *PGRepository) End(ctx context.Context, actorID, itemID string) (Item, e
 func (r *PGRepository) SaveValue(ctx context.Context, actorID, itemID, value, evidence string) (Item, error) {
 	return r.changeItem(
 		ctx, actorID, itemID,
-		func(tx pgx.Tx) error { return CheckSave(ctx, tx, itemID) },
+		func(tx pgx.Tx) error { return CheckSave(ctx, tx, itemID, r.cycle, value, evidence) },
 		`SELECT app.save_item_value($1::uuid, $2::text, $3::text, $4::text)`,
 		itemID, r.cycle, value, evidence,
 	)
@@ -369,29 +370,113 @@ func refusal(ctx context.Context, tx pgx.Tx, query string, args ...any) error {
 	return newError(code, "")
 }
 
-// CheckSave refuses a value for an inactive or frozen item.
-func CheckSave(ctx context.Context, tx pgx.Tx, itemID string) error {
-	return refusal(ctx, tx, `SELECT CASE`+closedItem+` ELSE '' END
-		FROM public.data_items i WHERE i.id = $1::uuid AND `+mayEditItem, itemID)
+// currentDefinition reads what the current attribute version of the data_items row i demands.
+const currentDefinition = `
+	SELECT v.value_type, v.min_value::float8, v.max_value::float8, v.evidence_required
+	FROM public.data_items i
+	JOIN LATERAL (
+		SELECT av.* FROM public.attribute_versions av
+		WHERE av.attribute_id = i.attribute_id ORDER BY av.version_no DESC LIMIT 1
+	) v ON true
+	WHERE `
+
+// checkValue applies the current definition to a value the caller is about to enter. Items with
+// no attribute, and items the caller may not enter values on, are left to the database.
+func checkValue(ctx context.Context, tx pgx.Tx, where, value, evidence, status string, args ...any) error {
+	installed, err := dictionaryInstalled(ctx, tx)
+	if err != nil || !installed {
+		return err
+	}
+	var v dictionary.AttributeVersion
+	err = tx.QueryRow(ctx, currentDefinition+where+` AND `+mayEditItem, args...).
+		Scan(&v.ValueType, &v.MinValue, &v.MaxValue, &v.EvidenceRequired)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err = dictionary.CheckValue(v, value); err == nil {
+		err = dictionary.CheckEvidence(v, evidence, status)
+	}
+	if refused, ok := dictionary.AsError(err); ok {
+		return &Error{Status: refused.Status, Code: refused.Code, Message: refused.Message}
+	}
+	return err
 }
 
-// CheckSubmit is CheckSave for an item named by framework and code. An administrator is also
-// told when there is no such item, because items come only from the dictionary.
-func CheckSubmit(ctx context.Context, tx pgx.Tx, framework, code string) error {
-	return refusal(ctx, tx, `SELECT COALESCE(
+// CheckSave refuses a value for an inactive or frozen item, and a new or changed value or
+// evidence note that the attribute does not accept.
+func CheckSave(ctx context.Context, tx pgx.Tx, itemID, period, value, evidence string) error {
+	err := refusal(ctx, tx, `SELECT CASE`+closedItem+` ELSE '' END
+		FROM public.data_items i WHERE i.id = $1::uuid AND `+mayEditItem, itemID)
+	if err != nil {
+		return err
+	}
+	// Saving the caller's own waiting value again, as it is, changes nothing to check.
+	return checkValue(ctx, tx, `i.id = $1::uuid AND NOT COALESCE((
+		SELECT l.j ->> 'status' = 'submitted' AND l.j ->> 'was_verified' IS DISTINCT FROM 'true'
+			AND l.j ->> 'value' = $3 AND l.j ->> 'evidence' = $4
+			AND l.j ->> 'submitted_by' = app.current_user_id()::text
+		FROM (SELECT e.j FROM jsonb_array_elements(i.entries) AS e (j) WHERE e.j ->> 'period' = $2
+			ORDER BY (e.j ->> 'created_at')::timestamptz DESC, (e.j ->> 'id')::uuid DESC LIMIT 1) l), false)`,
+		value, evidence, "submitted", itemID, period, value, evidence)
+}
+
+// CheckSubmit is CheckSave for a new entry on an item named by framework and code. An
+// administrator is also told when there is no such item, because items come only from the
+// dictionary, or that the code is a calculated value.
+func CheckSubmit(ctx context.Context, tx pgx.Tx, framework, code, value, evidence, status string) error {
+	err := refusal(ctx, tx, `SELECT COALESCE(
 		(SELECT CASE`+closedItem+` ELSE '' END
 		   FROM public.data_items i WHERE i.framework = $1 AND i.code = $2 AND `+mayEditItem+`),
 		CASE WHEN app.current_is_admin() AND NOT EXISTS (
 			SELECT 1 FROM public.data_items i WHERE i.framework = $1 AND i.code = $2)
-		THEN 'unknown_item' END, '')`, framework, code)
+		THEN CASE WHEN EXISTS (SELECT 1 FROM public.derived_values d WHERE d.code = $2)
+			OR EXISTS (
+				SELECT 1 FROM public.format_mappings m
+				JOIN public.format_versions fv ON fv.id = m.format_version_id
+				JOIN public.formats f ON f.id = fv.format_id
+				WHERE f.code = $1 AND fv.status = 'published' AND fv.is_current
+					AND m.code = $2 AND m.derived_value_id IS NOT NULL)
+			THEN 'calculated_value' ELSE 'unknown_item' END
+		END, '')`, framework, code)
+	if err != nil {
+		return err
+	}
+	return checkValue(ctx, tx, `i.framework = $1 AND i.code = $2`, value, evidence, status, framework, code)
 }
 
-// CheckReopen refuses setting an entry back to submitted on an inactive or frozen item, or once
-// it has been verified.
+// CheckReopen refuses setting an entry back to submitted on an inactive or frozen item, once it
+// has been verified, or when the attribute no longer accepts what it holds.
 func CheckReopen(ctx context.Context, tx pgx.Tx, entryID string) error {
-	return refusal(ctx, tx, `SELECT CASE`+closedItem+`
+	err := refusal(ctx, tx, `SELECT CASE`+closedItem+`
 		WHEN e.j ->> 'status' = 'verified' OR e.j ->> 'was_verified' = 'true' THEN 'verified_value_locked'
 		ELSE '' END
 		FROM public.data_items i CROSS JOIN LATERAL jsonb_array_elements(i.entries) AS e (j)
 		WHERE e.j ->> 'id' = $1::uuid::text AND app.current_is_admin()`, entryID)
+	if err != nil {
+		return err
+	}
+	return checkEntry(ctx, tx, entryID)
+}
+
+// checkEntry checks the stored value of an entry that is moving to submitted.
+func checkEntry(ctx context.Context, tx pgx.Tx, entryID string) error {
+	installed, err := dictionaryInstalled(ctx, tx)
+	if err != nil || !installed {
+		return err
+	}
+	var itemID, value, evidence string
+	err = tx.QueryRow(ctx, `SELECT i.id::text, COALESCE(e.j ->> 'value', ''), COALESCE(e.j ->> 'evidence', '')
+		FROM public.data_items i CROSS JOIN LATERAL jsonb_array_elements(i.entries) AS e (j)
+		WHERE e.j ->> 'id' = $1::uuid::text AND e.j ->> 'status' <> 'submitted'
+			AND app.current_is_admin()`, entryID).Scan(&itemID, &value, &evidence)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return checkValue(ctx, tx, `i.id = $1::uuid`, value, evidence, "submitted", itemID)
 }

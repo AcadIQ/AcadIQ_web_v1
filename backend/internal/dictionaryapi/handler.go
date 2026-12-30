@@ -70,12 +70,16 @@ func (h *Handler) Routes(r chi.Router, checker auth.PermissionChecker) {
 
 	admin.Get("/derived-values", h.listDerived)
 	admin.Post("/derived-values", h.createDerived)
+	admin.Get("/derived-values/{id}/versions", h.listDerivedVersions)
+	admin.Get("/derived-values/{id}/compare", h.compareDerived)
 	admin.Post("/derived-values/{id}/versions", h.addDerivedVersion)
 	admin.Post("/derived-values/{id}/deactivate", h.setDerivedActive(false))
 	admin.Post("/derived-values/{id}/reactivate", h.setDerivedActive(true))
 
 	admin.Get("/formulas", h.listFormulas)
 	admin.Post("/formulas", h.createFormula)
+	admin.Get("/formulas/{id}/versions", h.listFormulaVersions)
+	admin.Get("/formulas/{id}/compare", h.compareFormula)
 	admin.Post("/formulas/{id}/versions", h.addFormulaVersion)
 	admin.Post("/formulas/{id}/deactivate", h.setFormulaActive(false))
 	admin.Post("/formulas/{id}/reactivate", h.setFormulaActive(true))

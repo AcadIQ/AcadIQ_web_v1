@@ -3,7 +3,7 @@
 # superuser, as on Supabase:
 #   new      an empty project (module1.sql pasted as one query)
 #   upgrade  the four earlier files (tests/legacy) with data in them
-#   module2  all three scripts, twice: access, rules, items and values
+#   module2  all three scripts, twice: access, rules, items, values, the log, code races
 #   rerun    committed data, then the scripts again, alone and in order
 #   carry    a used Module 1 database: carry-over, down, up again
 Set-StrictMode -Version Latest
@@ -110,6 +110,10 @@ function Test-Module2 {
     Invoke-Check $Module2Db '11_module2_access.sql'
     Invoke-Check $Module2Db '12_module2_rules.sql'
     Invoke-Check $Module2Db '13_module2_entries.sql'
+    Invoke-Check $Module2Db '16_module2_values.sql'
+    Invoke-Check $Module2Db '17_module2_changes.sql'
+    # Commits data, so it runs last in this database.
+    Invoke-Check $Module2Db '18_module2_code_race.sql'
 }
 function Test-Rerun {
     New-Module1 $RerunDb

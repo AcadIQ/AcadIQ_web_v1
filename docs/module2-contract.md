@@ -212,6 +212,8 @@ The `data_items` rules are triggers, so re-running `module1.sql`, which redefine
 
 Action `dictionary.<thing>.<verb>`, such as `dictionary.attribute.created`, `.version_added`, `.deactivated`, `.reactivated`, `dictionary.format.published`, `dictionary.college.category_changed`. `target_type` is the thing, `target_id` its id. `detail` holds code, version number and changed field names; for the college profile, old and new values. No names of people, no emails, no entered values.
 
+**Old and new values** (approved, section 8b). Every in-place change of a dictionary row also records `old` and `new`, holding only the fields that changed. A delete records `old`. Never recorded: `entries`, `created_at`, `created_by`, `updated_at`, `updated_by`. This covers flags, codes, units, groups, the college profile, formats, format versions, draft nodes and mappings, a formula's `node_id`, and the `data_items` columns that dictionary functions change (`title`, `unit`, `active`, `entries_frozen`, `attribute_id`). Immutable version tables need no `old`: the earlier version row is kept.
+
 ---
 
 ## 4. Database functions (all `app.`, all assert admin unless noted)
@@ -303,6 +305,8 @@ type Reader interface {
     Mappings(ctx, userID, formatVersionID string) ([]Mapping, error)
     DerivedValues(ctx, userID) ([]DerivedValue, error)
     DerivedByCode(ctx, userID, code string) (DerivedValue, error)
+    DerivedVersions(ctx, userID, derivedID string) ([]DerivedValue, error)   // admin; every version, newest first
+    FormulaVersions(ctx, userID, formulaID string) ([]Formula, error)        // admin; every version, newest first
     FormulasByFormat(ctx, userID, formatVersionID string) ([]Formula, error)
     UsedIn(ctx, userID, attributeID string) ([]Usage, error)
     CollegeProfile(ctx, userID) (CollegeProfile, error)
@@ -331,6 +335,8 @@ Admin only:
 | Formulas | `GET`, `POST /formulas`, `POST /formulas/{id}/versions`, `POST /formulas/{id}/deactivate` |
 | College | `PUT /college-profile` |
 | Carry-over | `POST /items/{id}/map` |
+
+Versions, admin only: `GET /derived-values/{id}/versions`, `GET /derived-values/{id}/compare?from=&to=`, `GET /formulas/{id}/versions`, `GET /formulas/{id}/compare?from=&to=`. `from` and `to` are version numbers; the response has the same shape as the attribute compare. An owner gets `forbidden`; an unknown id or version gets `not_found`.
 
 Also: `POST /derived-values/{id}/reactivate`, `POST /formulas/{id}/reactivate`, `PATCH /formats/{id}` (name, active).
 
@@ -373,6 +379,9 @@ Body: `{"error": code, "message": text}`. Database functions raise the SQLSTATE 
 | `unit_mismatch` | P0409 / 409 | This item's values use a different unit from the attribute. |
 | `verified_value_locked` | P0409 / 409 | A verified value cannot be reopened. Save a new value instead. |
 | `unknown_item` | P0404 / 404 | There is no item with this code. Ask an administrator to add it. |
+| `invalid_value` | P0400 / 400 | This value does not fit the attribute's type or range. |
+| `evidence_required` | P0400 / 400 | Add an evidence note for this value. |
+| `calculated_value` | P0409 / 409 | This is a calculated value. Enter the values it is calculated from. |
 
 Password change adds `current_password_wrong` (400, "Your current password is not correct."), rate limited like sign-in.
 
@@ -438,7 +447,29 @@ No row and no entry is deleted.
 - An entry is re-stamped with the current definition when its status moves to `draft` or `submitted`.
 - `item_inactive`, `item_frozen`, `verified_value_locked` and `unknown_item` are checked in the app too.
 - A deactivated format is not active content.
-- Not in Module 2: checking entered values against value type, range or evidence requirement.
+
+## 8b. Changes approved after the build
+
+**Entered values are checked, in the app and in the database.** Applies to items with an `attribute_id`, against the current attribute version.
+
+| value_type | Accepted text |
+|---|---|
+| `count` | digits only: `^[0-9]+$` |
+| `amount` | `^-?[0-9]+(\.[0-9]+)?$`, no commas, spaces or exponent |
+| `boolean` | `yes` or `no`, any case |
+| `text` | anything not blank |
+| `date` | `YYYY-MM-DD`, a real calendar date |
+
+- `min_value` and `max_value` apply to `count` and `amount`, inclusive. Failure of type or range: `invalid_value`.
+- Checked whenever the database stamps the entry with a definition version: the value, evidence or submitter is new or changed, or the entry moves to `draft` or `submitted`. So an old value is never recorded under a definition it does not fit. So `verify` and `reject` of an existing value still work, and old values are never rewritten.
+- With `evidence_required`, an entry that is new, changed or moving status needs a non-blank evidence note unless its status is `draft`, `verified`, `rejected` or `needs_review`: that is, `submitted` needs it (`evidence_required`).
+- The order of refusals: `item_inactive`, `item_frozen`, `verified_value_locked`, then `invalid_value`, then `evidence_required`.
+
+**One code space.** An attribute and a derived value cannot have the same code (`duplicate_code`). Database: a trigger on both tables, safe against two writes at once. App: look up before saving.
+
+**Typing a calculated value** gives `calculated_value` instead of `unknown_item`: when no `data_items` row has that framework and code, and the code is a derived value's code, or a code mapped to a derived value in a published, current version of the format whose code equals the framework. Database (`data_items` insert trigger) and app.
+
+**Mapping an old item** (`dict_map_item`) refuses any difference between the item's unit and the attribute's unit code, with or without entries (`unit_mismatch`). Replaces the second half of that rule in 8a. When both apply, `item_already_linked` is raised before `unit_mismatch`, in the app and in the database.
 
 ---
 

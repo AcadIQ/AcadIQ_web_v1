@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -472,6 +473,9 @@ func TestRepository(t *testing.T) {
 	want(t, r.MapItem(ctx, admin, rupees, a3), CodeUnitMismatch)
 	want(t, r.MapItem(ctx, admin, old("%", ""), a3), CodeItemFrozen)
 	e.exec(`UPDATE public.data_items SET entries = '[]' WHERE id = $1`, rupees)
+	// A different unit is refused with or without values.
+	want(t, r.MapItem(ctx, admin, rupees, a3), CodeUnitMismatch)
+	e.exec(`UPDATE public.data_items SET unit = 'count' WHERE id = $1`, rupees)
 	title := e.text(`SELECT title || '|' || unit FROM public.data_items WHERE id = $1`, rupees)
 	want(t, r.MapItem(ctx, admin, rupees, a3), "")
 	renamed := e.def("count")
@@ -562,4 +566,194 @@ func TestRepositoryOutOfRangeNumbers(t *testing.T) {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
+}
+
+// The database refuses exactly what CheckValue and CheckEvidence refuse.
+func TestRepositoryValueRulesMatchTheDatabase(t *testing.T) {
+	e := newPGEnv(t)
+	ctx := context.Background()
+	r, admin := e.repo, e.admin
+	units := map[string]string{ValueTypeCount: "count", ValueTypeAmount: "rupees", ValueTypeBoolean: "yes/no",
+		ValueTypeText: "text", ValueTypeDate: "date"}
+	save := func(item, period, value, evidence string) error {
+		return e.runner.WithUserTx(ctx, admin, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `SELECT app.save_item_value($1::uuid, $2, $3, $4)`, item, period, value, evidence)
+			return err
+		})
+	}
+	create := func(code string, d AttributeDefinition) string {
+		t.Helper()
+		v, err := r.CreateAttribute(ctx, admin, code, d)
+		id := ok(t, v, err)
+		e.assign(id, admin)
+		return e.text(`SELECT id::text FROM public.data_items WHERE attribute_id = $1`, id)
+	}
+	for i, c := range valueCases {
+		d := e.def(units[c.kind])
+		d.ValueType, d.MinValue, d.MaxValue = c.kind, c.min, c.max
+		item := create(fmt.Sprintf("VAL_%d", i), d)
+		for n, value := range append(append([]string{}, c.accept...), c.refuse...) {
+			want := ""
+			if n >= len(c.accept) {
+				want = CodeInvalidValue
+			}
+			// Module 1 refuses a blank value before the attribute is looked at.
+			if strings.TrimSpace(value) == "" {
+				want = "bad_request"
+			}
+			if got := codeOf(save(item, fmt.Sprintf("p%d", n), value, "")); got != want {
+				t.Errorf("database, %s %q: %q, want %q", c.kind, value, got, want)
+			}
+		}
+	}
+
+	d := e.def("count")
+	d.EvidenceRequired = true
+	item := create("VAL_PROOF", d)
+	want(t, save(item, "p", "1", ""), CodeEvidenceRequired)
+	want(t, save(item, "p", "1", " \t "), CodeEvidenceRequired)
+	// Type comes before evidence.
+	want(t, save(item, "p", "x", ""), CodeInvalidValue)
+	want(t, save(item, "p", "1", "register"), "")
+}
+
+// Attributes and derived values share one code space, in the app and in the database.
+func TestRepositoryOneCodeSpace(t *testing.T) {
+	e := newPGEnv(t)
+	ctx := context.Background()
+	r, admin := e.repo, e.admin
+	dd := DerivedDefinition{Name: "Ratio", FormulaText: "x", UnitID: e.def("ratio").UnitID, TimeRule: TimeRuleCurrent}
+	v, err := r.CreateAttribute(ctx, admin, "SHARED_A", e.def("count"))
+	a := ok(t, v, err)
+	inputs := []DerivedInputSpec{{Symbol: "x", AttributeID: &a, TimeRule: TimeRuleCurrent}}
+	v, err = r.SaveDerived(ctx, admin, nil, "SHARED_D", 0, dd, inputs)
+	ok(t, v, err)
+
+	_, err = r.CreateAttribute(ctx, admin, "SHARED_D", e.def("count"))
+	want(t, err, CodeDuplicateCode)
+	_, err = r.SaveDerived(ctx, admin, nil, "SHARED_A", 0, dd, inputs)
+	want(t, err, CodeDuplicateCode)
+	want(t, r.RenameAttributeCode(ctx, admin, a, "SHARED_D"), CodeDuplicateCode)
+
+	// Without the app's look-up.
+	direct := func(q string, args ...any) error {
+		return e.runner.WithUserTx(ctx, admin, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, q, args...)
+			return err
+		})
+	}
+	want(t, direct(`SELECT app.dict_rename_attribute_code($1::uuid, 'SHARED_D')`, a), CodeDuplicateCode)
+	for _, q := range []string{
+		`INSERT INTO public.derived_values (code) VALUES ('SHARED_A')`,
+		`INSERT INTO public.attributes (code) VALUES ('SHARED_D')`,
+	} {
+		_, err = e.sql.Exec(ctx, q)
+		want(t, err, CodeDuplicateCode)
+	}
+
+	// Two writes at once: one wins, the other is told the code is used.
+	for i := range 20 {
+		code := fmt.Sprintf("RACE_%d", i)
+		start, results := make(chan struct{}), make(chan error, 2)
+		attribute, derived := e.def("count"), dd
+		go func() {
+			<-start
+			_, err := r.CreateAttribute(ctx, admin, code, attribute)
+			results <- err
+		}()
+		go func() {
+			<-start
+			_, err := r.SaveDerived(ctx, admin, nil, code, 0, derived, inputs)
+			results <- err
+		}()
+		close(start)
+		first, second := codeOf(<-results), codeOf(<-results)
+		if first+"|"+second != "|"+CodeDuplicateCode && first+"|"+second != CodeDuplicateCode+"|" {
+			t.Fatalf("%s: %q and %q", code, first, second)
+		}
+		if n := e.text(`SELECT ((SELECT count(*) FROM public.attributes WHERE code = $1)
+			+ (SELECT count(*) FROM public.derived_values WHERE code = $1))::text`, code); n != "1" {
+			t.Fatalf("%s is held %s times", code, n)
+		}
+	}
+}
+
+func TestRepositoryDerivedAndFormulaHistory(t *testing.T) {
+	e := newPGEnv(t)
+	ctx := context.Background()
+	r, admin := e.repo, e.admin
+	ann := e.owner("ann@example.test")
+	v, err := r.CreateAttribute(ctx, admin, "HIST_A", e.def("count"))
+	a := ok(t, v, err)
+	x := []DerivedInputSpec{{Symbol: "x", AttributeID: &a, TimeRule: TimeRuleCurrent}}
+	y := []DerivedInputSpec{{Symbol: "y", AttributeID: &a, TimeRule: TimeRuleCurrent}}
+	dd := DerivedDefinition{Name: "First", FormulaText: "x", UnitID: e.def("ratio").UnitID, TimeRule: TimeRuleCurrent}
+	v, err = r.SaveDerived(ctx, admin, nil, "HIST_D", 0, dd, x)
+	d := ok(t, v, err)
+	dd.Name, dd.FormulaText = "Second", "y"
+	v, err = r.SaveDerived(ctx, admin, &d, "", 1, dd, y)
+	ok(t, v, err)
+	derived, err := r.DerivedVersions(ctx, admin, d)
+	if ok(t, derived, err); len(derived) != 2 || derived[0].Version.VersionNo != 2 || derived[1].Version.Name != "First" ||
+		len(derived[0].Version.Inputs) != 1 || derived[0].Version.Inputs[0].Symbol != "y" ||
+		derived[1].Version.Inputs[0].Symbol != "x" || derived[1].Code != "HIST_D" {
+		t.Errorf("derived history = %+v", derived)
+	}
+
+	v, err = r.SaveFormat(ctx, admin, nil, FormatInput{Code: "HIST", Name: "History", Active: true})
+	format := ok(t, v, err)
+	v, err = r.CreateFormatVersion(ctx, admin, format, "2025", CategoryUniversity, nil)
+	fv := ok(t, v, err)
+	formula := FormulaDefinition{Name: "First", ResultLabel: "S", FormulaText: "x"}
+	v, err = r.SaveFormula(ctx, admin, fv, nil, "HIST_F", 0, formula,
+		[]ParameterSpec{{Symbol: "x", AttributeID: &a, TimeRule: TimeRuleCurrent}})
+	f := ok(t, v, err)
+	formula.Name, formula.FormulaText = "Second", "z"
+	v, err = r.SaveFormula(ctx, admin, fv, &f, "", 1, formula,
+		[]ParameterSpec{{Symbol: "z", DerivedValueID: &d, TimeRule: TimeRuleCurrent}})
+	ok(t, v, err)
+	formulas, err := r.FormulaVersions(ctx, admin, f)
+	if ok(t, formulas, err); len(formulas) != 2 || formulas[0].Version.VersionNo != 2 || formulas[1].Version.Name != "First" ||
+		len(formulas[0].Version.Parameters) != 1 || formulas[0].Version.Parameters[0].Code != "HIST_D" ||
+		len(formulas[1].Version.Parameters) != 1 || formulas[1].Version.Parameters[0].Code != "HIST_A" {
+		t.Errorf("formula history = %+v", formulas)
+	}
+
+	for _, id := range []string{d, f, uid, "x"} {
+		_, err = r.DerivedVersions(ctx, ann, id)
+		want(t, err, CodeForbidden)
+		_, err = r.FormulaVersions(ctx, ann, id)
+		want(t, err, CodeForbidden)
+	}
+	// Each takes only its own ids.
+	for _, id := range []string{f, uid, "x"} {
+		_, err = r.DerivedVersions(ctx, admin, id)
+		want(t, err, CodeNotFound)
+	}
+	for _, id := range []string{d, uid, "x"} {
+		_, err = r.FormulaVersions(ctx, admin, id)
+		want(t, err, CodeNotFound)
+	}
+}
+
+// An attribute whose item is taken is reported before a difference of unit.
+func TestRepositoryMapItemRefusalOrder(t *testing.T) {
+	e := newPGEnv(t)
+	ctx := context.Background()
+	r, admin := e.repo, e.admin
+	v, err := r.CreateAttribute(ctx, admin, "MAP_TAKEN", e.def("count"))
+	taken := ok(t, v, err)
+	e.assign(taken, admin)
+	v, err = r.CreateAttribute(ctx, admin, "MAP_FREE", e.def("count"))
+	free := ok(t, v, err)
+	item := e.text(`SELECT id::text FROM public.data_items WHERE framework <> 'DICTIONARY'
+		AND jsonb_array_length(entries) = 0 ORDER BY code LIMIT 1`)
+	e.exec(`UPDATE public.data_items SET unit = 'hours' WHERE id = $1`, item)
+
+	want(t, r.MapItem(ctx, admin, item, free), CodeUnitMismatch)
+	want(t, e.runner.WithUserTx(ctx, admin, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT app.dict_map_item($1::uuid, $2::uuid)`, item, taken)
+		return err
+	}), CodeItemAlreadyLinked)
+	want(t, r.MapItem(ctx, admin, item, taken), CodeItemAlreadyLinked)
 }

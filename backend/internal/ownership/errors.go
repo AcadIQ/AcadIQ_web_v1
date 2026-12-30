@@ -24,6 +24,9 @@ const (
 	CodeItemFrozen          = "item_frozen"
 	CodeVerifiedValueLocked = "verified_value_locked"
 	CodeUnknownItem         = "unknown_item"
+	CodeCalculatedValue     = "calculated_value"
+	CodeInvalidValue        = "invalid_value"
+	CodeEvidenceRequired    = "evidence_required"
 )
 
 // Error is an ownership failure whose code and message are safe to show to the client.
@@ -59,6 +62,9 @@ var errorDefinitions = map[string]errorDefinition{
 	CodeItemFrozen:           {"P0409", http.StatusConflict, "This old percentage or ratio item takes no new values."},
 	CodeVerifiedValueLocked:  {"P0409", http.StatusConflict, "A verified value cannot be reopened. Save a new value instead."},
 	CodeUnknownItem:          {"P0404", http.StatusNotFound, "There is no item with this code. Ask an administrator to add it."},
+	CodeCalculatedValue:      {"P0409", http.StatusConflict, "This is a calculated value. Enter the values it is calculated from."},
+	CodeInvalidValue:         {"P0400", http.StatusBadRequest, "This value does not fit the attribute's type or range."},
+	CodeEvidenceRequired:     {"P0400", http.StatusBadRequest, "Add an evidence note for this value."},
 }
 
 // newError builds an Error for a known code; an empty message selects the default text.

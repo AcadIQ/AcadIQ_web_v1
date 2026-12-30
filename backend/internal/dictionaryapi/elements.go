@@ -1,6 +1,7 @@
 package dictionaryapi
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strconv"
@@ -19,10 +20,10 @@ type elementDetail struct {
 	Versions []dictionary.AttributeVersion `json:"versions"`
 }
 
-type comparison struct {
-	From    dictionary.AttributeVersion `json:"from"`
-	To      dictionary.AttributeVersion `json:"to"`
-	Changed []string                    `json:"changed"`
+type comparison[V any] struct {
+	From    V        `json:"from"`
+	To      V        `json:"to"`
+	Changed []string `json:"changed"`
 }
 
 func (h *Handler) listElements(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +93,17 @@ func (h *Handler) writeElement(w http.ResponseWriter, r *http.Request, status in
 }
 
 func (h *Handler) compareElement(w http.ResponseWriter, r *http.Request) {
-	userID, ok := h.userID(w, r)
+	compare(w, r, h.userID, h.repo.AttributeVersions,
+		func(v dictionary.AttributeVersion) int { return v.VersionNo }, changedFields)
+}
+
+// compare answers with the versions numbered by the from and to parameters and the names of the
+// fields that differ between them.
+func compare[V any](w http.ResponseWriter, r *http.Request,
+	user func(http.ResponseWriter, *http.Request) (string, bool),
+	list func(context.Context, string, string) ([]V, error),
+	number func(V) int, changed func(a, b V) []string) {
+	userID, ok := user(w, r)
 	if !ok {
 		return
 	}
@@ -102,26 +113,23 @@ func (h *Handler) compareElement(w http.ResponseWriter, r *http.Request) {
 		badRequest(w, "from and to must be version numbers")
 		return
 	}
-	versions, err := h.repo.AttributeVersions(r.Context(), userID, chi.URLParam(r, "id"))
+	versions, err := list(r.Context(), userID, chi.URLParam(r, "id"))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	i := slices.IndexFunc(versions, func(v dictionary.AttributeVersion) bool { return v.VersionNo == from })
-	j := slices.IndexFunc(versions, func(v dictionary.AttributeVersion) bool { return v.VersionNo == to })
+	i := slices.IndexFunc(versions, func(v V) bool { return number(v) == from })
+	j := slices.IndexFunc(versions, func(v V) bool { return number(v) == to })
 	if i < 0 || j < 0 {
 		notFound(w)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, comparison{From: versions[i], To: versions[j], Changed: changedFields(versions[i], versions[j])})
+	httpx.WriteJSON(w, http.StatusOK,
+		comparison[V]{From: versions[i], To: versions[j], Changed: changed(versions[i], versions[j])})
 }
 
 func changedFields(a, b dictionary.AttributeVersion) []string {
-	changed := []string{}
-	for _, f := range []struct {
-		name string
-		same bool
-	}{
+	return differing([]field{
 		{"name", a.Name == b.Name},
 		{"definition", a.Definition == b.Definition},
 		{"group_id", a.GroupID == b.GroupID},
@@ -133,7 +141,18 @@ func changedFields(a, b dictionary.AttributeVersion) []string {
 		{"source", a.Source == b.Source},
 		{"evidence_required", a.EvidenceRequired == b.EvidenceRequired},
 		{"not_confirmed_reason", equal(a.NotConfirmedReason, b.NotConfirmedReason)},
-	} {
+	})
+}
+
+// field is one comparable part of a definition.
+type field struct {
+	name string
+	same bool
+}
+
+func differing(fields []field) []string {
+	changed := []string{}
+	for _, f := range fields {
 		if !f.same {
 			changed = append(changed, f.name)
 		}

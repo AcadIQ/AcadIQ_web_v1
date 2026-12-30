@@ -396,7 +396,10 @@ func (r *PGRepository) Create(ctx context.Context, userID string, input Validate
 	}
 	return r.changeEntry(
 		ctx, userID,
-		func(tx pgx.Tx) error { return ownership.CheckSubmit(ctx, tx, input.FrameworkCode, input.ElementCode) },
+		func(tx pgx.Tx) error {
+			return ownership.CheckSubmit(ctx, tx, input.FrameworkCode, input.ElementCode,
+				input.MetricValue, input.EvidenceNote, status)
+		},
 		`SELECT app.submit_entry($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text)::text`,
 		input.FrameworkCode, input.ElementCode, input.MetricLabel, input.Unit,
 		input.ReportingPeriod, input.MetricValue, input.EvidenceNote, status,
