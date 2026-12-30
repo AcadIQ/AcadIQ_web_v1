@@ -19,6 +19,11 @@ const (
 	CodeNotFound             = "not_found"
 	CodeOverlappingOwnership = "overlapping_ownership"
 	CodeValueChanged         = "value_changed"
+	// Raised by the Module 2 rules on data_items.
+	CodeItemInactive        = "item_inactive"
+	CodeItemFrozen          = "item_frozen"
+	CodeVerifiedValueLocked = "verified_value_locked"
+	CodeUnknownItem         = "unknown_item"
 )
 
 // Error is an ownership failure whose code and message are safe to show to the client.
@@ -50,6 +55,10 @@ var errorDefinitions = map[string]errorDefinition{
 	CodeNotFound:             {"P0404", http.StatusNotFound, "The item was not found."},
 	CodeOverlappingOwnership: {"P0409", http.StatusConflict, "Owner and deputy must be different people."},
 	CodeValueChanged:         {"P0409", http.StatusConflict, "The value changed after you opened it. Check the new value, then verify it."},
+	CodeItemInactive:         {"P0409", http.StatusConflict, "This item is deactivated and takes no new values."},
+	CodeItemFrozen:           {"P0409", http.StatusConflict, "This old percentage or ratio item takes no new values."},
+	CodeVerifiedValueLocked:  {"P0409", http.StatusConflict, "A verified value cannot be reopened. Save a new value instead."},
+	CodeUnknownItem:          {"P0404", http.StatusNotFound, "There is no item with this code. Ask an administrator to add it."},
 }
 
 // newError builds an Error for a known code; an empty message selects the default text.

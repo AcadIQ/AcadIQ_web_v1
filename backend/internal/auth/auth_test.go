@@ -435,8 +435,8 @@ func TestCanonicalRBACMatrix(t *testing.T) {
 	if len(PermissionsForRole("admin")) != 41 {
 		t.Fatalf("admin permission count = %d, want 41", len(PermissionsForRole("admin")))
 	}
-	if len(PermissionsForRole("owner")) != 4 {
-		t.Fatalf("owner permission count = %d, want 4", len(PermissionsForRole("owner")))
+	if len(PermissionsForRole("owner")) != 5 {
+		t.Fatalf("owner permission count = %d, want 5", len(PermissionsForRole("owner")))
 	}
 	if len(PermissionsForRole("reviewer")) != 11 {
 		t.Fatalf("reviewer permission count = %d, want 11", len(PermissionsForRole("reviewer")))
@@ -459,6 +459,13 @@ func TestCanonicalRBACMatrix(t *testing.T) {
 	}
 	if !RoleHasAnyPermission("owner", Permission{Action: "write", Resource: "record"}) {
 		t.Fatal("owner must have write:record")
+	}
+	if !RoleHasAnyPermission("owner", Permission{Action: "read", Resource: "element"}) {
+		t.Fatal("owner must have read:element")
+	}
+	if RoleHasAnyPermission("owner", Permission{Action: "manage", Resource: "element"},
+		Permission{Action: "write", Resource: "element"}) {
+		t.Fatal("owner must not change the dictionary")
 	}
 	if !RoleHasAnyPermission("guest", Permission{Action: "read", Resource: "snapshot"}) {
 		t.Fatal("guest must have read:snapshot")

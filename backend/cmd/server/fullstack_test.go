@@ -675,7 +675,10 @@ func TestFullStackModule1(t *testing.T) {
 		tok := f.login(email, fsPassword(email))
 		f.want(f.call("", "POST", "/auth/forgot-password", map[string]string{"email": email}), 202, "")
 		link, _ := url.Parse((<-f.mail.resets).ResetURL)
-		f.want(f.call(tok, "POST", "/auth/change-password", map[string]string{"new_password": "Copper#Violin-11-Q"}), 204, "")
+		f.want(f.call(tok, "POST", "/auth/change-password", map[string]string{"new_password": "Copper#Violin-11-Q"}), 400, "current_password_wrong")
+		f.want(f.call(tok, "POST", "/auth/change-password", map[string]string{"current_password": "Wrong#Guess-000-Q", "new_password": "Copper#Violin-11-Q"}), 400, "current_password_wrong")
+		f.want(f.call(tok, "POST", "/auth/change-password", map[string]string{"current_password": fsPassword(email), "new_password": fsPassword(email)}), 400, "weak_password")
+		f.want(f.call(tok, "POST", "/auth/change-password", map[string]string{"current_password": fsPassword(email), "new_password": "Copper#Violin-11-Q"}), 204, "")
 		f.want(f.call("", "POST", "/auth/reset-password", map[string]string{
 			"token": strings.TrimPrefix(link.Fragment, "token="), "new_password": "Copper#Violin-22-Q",
 		}), 400, "invalid_reset_token")

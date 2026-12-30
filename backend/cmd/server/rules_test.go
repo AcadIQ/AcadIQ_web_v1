@@ -208,7 +208,8 @@ func TestModule1Rules(t *testing.T) {
 			}
 		}
 		old, start := session(fsPassword(email)), time.Now()
-		f.want(f.call(f.login(email, fsPassword(email)), "POST", "/auth/change-password", map[string]string{"new_password": "Copper#Violin-31-Q"}), 204, "")
+		f.want(f.call(f.login(email, fsPassword(email)), "POST", "/auth/change-password",
+			map[string]string{"current_password": fsPassword(email), "new_password": "Copper#Violin-31-Q"}), 204, "")
 		check("change", old, start)
 
 		f.exec(`UPDATE public.users SET sessions_valid_after = now() - interval '1 hour' WHERE id = $1`, id)
@@ -277,6 +278,28 @@ func TestModule1Rules(t *testing.T) {
 		f.exec(`UPDATE public.activity_log SET at = at - interval '11 minutes' WHERE action LIKE 'login.%' AND (target_id = $1 OR detail->>'email' = $2)`, id, email)
 		f.exec(`SET session_replication_role = origin`)
 		f.login(email, fsPassword(email))
+		if f.count(`SELECT count(*) FROM public.users WHERE id = $1 AND active`, id) != 1 {
+			f.t.Error("the account was disabled")
+		}
+	})
+
+	rule("wrong current passwords are limited like sign-ins", func(f *fullStack) {
+		const email = "rules.guess@example.edu"
+		id, tok := f.invite(admin, email, "owner")
+		change := func(current string) fsResponse {
+			return f.call(tok, "POST", "/auth/change-password",
+				map[string]string{"current_password": current, "new_password": "Copper#Violin-61-Q"})
+		}
+		for range 10 {
+			if r := change("Wrong#Guess-000-Q"); r.code != 400 && r.code != 429 {
+				f.t.Fatalf("guess: %d %s", r.code, r.raw)
+			}
+		}
+		f.want(change(fsPassword(email)), 429, "too_many_attempts")
+		f.want(signIn(f, email, fsPassword(email)), 429, "too_many_attempts")
+		if n := f.count(`SELECT app.count_recent_login_failures($1, interval '10 minutes')`, email); n != 10 {
+			f.t.Errorf("the database counts %d failures", n)
+		}
 		if f.count(`SELECT count(*) FROM public.users WHERE id = $1 AND active`, id) != 1 {
 			f.t.Error("the account was disabled")
 		}

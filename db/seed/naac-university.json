@@ -1,0 +1,1150 @@
+{
+  "formats": [
+    {
+      "code": "NAAC",
+      "name": "NAAC",
+      "versions": [
+        {
+          "edition": "University manual",
+          "category": "university",
+          "publish": false,
+          "nodes": [
+            {
+              "code": "C1",
+              "title": "Curricular Aspects",
+              "marks": 150,
+              "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+              "children": [
+                {
+                  "code": "1.1",
+                  "title": "Curriculum Design and Development",
+                  "marks": 50,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "1.1.1",
+                      "title": "Curricula developed and implemented have relevance to the local, national, regional and global developmental needs, which is reflected in the Programme outcomes (POs), Pr...",
+                      "marks": 20,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "1.1.2",
+                      "title": "Percentage of Programmes where syllabus revision was carried out during the last five years",
+                      "marks": 20,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "1.1.3",
+                      "title": "Average percentage of courses having focus on employability/entrepreneurship/skill development offered by the University",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "1.2",
+                  "title": "Academic Flexibility",
+                  "marks": 50,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "1.2.1",
+                      "title": "Percentage of new courses introduced out of the total number of courses across all programmes offered during the last five years",
+                      "marks": 30,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "1.2.2",
+                      "title": "Percentage of Programmes in which Choice Based Credit System (CBCS)/elective course system has been implemented (Data to be given for the latest completed academic year)",
+                      "marks": 20,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "1.3",
+                  "title": "Curriculum Enrichment",
+                  "marks": 30,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "1.3.1",
+                      "title": "Institution integrates cross-cutting issues relevant to Professional Ethics ,Gender, Human Values, Environment and Sustainability into the Curriculum",
+                      "marks": 5,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "1.3.2",
+                      "title": "Number of value-added courses for imparting transferable and life skills offered during the last five years",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "1.3.3",
+                      "title": "Average Percentage of students enrolled in the courses under 1.3.2 asabove",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "1.3.4",
+                      "title": "Percentage of students undertaking field projects / research projects / internships (Data to be given for the latest completed academic year)",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "1.4",
+                  "title": "Feedback System",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "1.4.1",
+                      "title": "Structured feedback for design and review of syllabus - semester-wise / year-wise is received from 1) Students, 2) Teachers, 3) Employers and 4) Alumni",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "1.4.2",
+                      "title": "Feedback processes of the institution may be classified as follows: A. Feedback collected, analysed, action taken and feedback hosted on the institutional website B. Feed...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "C2",
+              "title": "Teaching-Learning and Evaluation",
+              "marks": 200,
+              "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+              "children": [
+                {
+                  "code": "2.1",
+                  "title": "Student Enrolment and Profile",
+                  "marks": 10,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "2.1.1",
+                      "title": "Demand Ratio (Average of last five years)",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.1.2",
+                      "title": "Average percentage of seats filled against reserved categories (SC, ST, OBC, Divyangjan, etc.) as per applicable reservation policy during the last five years (Excluding ...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "2.2",
+                  "title": "Catering to Student Diversity",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "2.2.1",
+                      "title": "The institution assesses the learning levels of the students and organises special Programmes for advanced learners and slow learners.",
+                      "marks": 10,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.2.2",
+                      "title": "Student - Full time teacher ratio (Data for the latest completed academic year)",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "2.3",
+                  "title": "Teaching-Learning Process",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "2.3.1",
+                      "title": "Student centric methods, such as experiential learning, participative learning and problem solving methodologies are used for enhancing their learning experiences",
+                      "marks": 6,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.3.2",
+                      "title": "Teachers use ICT- enabled tools including online resources for effective teaching and learning processes",
+                      "marks": 6,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.3.3",
+                      "title": "Ratio of students mentored for academic and other related issues (Data to be provided only for the latest completed academic year)2.3.3.1: Number of mentorsNumber of stud...",
+                      "marks": 8,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "2.4",
+                  "title": "Teacher Profile and Quality",
+                  "marks": 50,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "2.4.1",
+                      "title": "Average percentage of full time teachers appointed against the number of sanctioned posts during the last five years",
+                      "marks": 15,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.4.2",
+                      "title": "Average percentage of full time teachers with Ph.D./D.M/M.Ch./D.N.B Superspeciality/D.Sc./D’Lit. during the last five years",
+                      "marks": 15,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.4.3",
+                      "title": "Average teaching experience of full time teachers in the same institution (Data to be provided only for the latest completed academic year, in number of years)",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.4.4",
+                      "title": "Average percentage of full time teachers who received awards, recognition, fellowships at the State, National, International level from Government/Govt. recognised bodies...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "2.5",
+                  "title": "Evaluation Process and Reforms",
+                  "marks": 40,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "2.5.1",
+                      "title": "Average number of days from the date of last semester-end/ year- end examination till the declaration of results during the last five years",
+                      "marks": 15,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.5.2",
+                      "title": "Average percentage of student complaints/grievances about evaluation against total number appeared in the examinations during the last five 10 **NAAC** for Quality and Ex...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.5.3",
+                      "title": "IT integration and reforms in the examination procedures and processes (continuous internal assessment and end-semester assessment) have brought in considerable improveme...",
+                      "marks": 10,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.5.4",
+                      "title": "Status of automation of Examination division along with approved Examination Manual A. 100% automation of entire division & implementation of Examination Management Sys...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "2.6",
+                  "title": "Student Performance and Learning Outcomes",
+                  "marks": 30,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "2.6.1",
+                      "title": "The institution has stated learning outcomes (generic and programme specific)/graduate attributes which are integrated into the assessment process and widely publicized t...",
+                      "marks": 10,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.6.2",
+                      "title": "Attainment of Programme Outcomes, Programme Specific Outcomes and Course Outcomes are evaluated by the institution QiM",
+                      "marks": 10,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "2.6.3",
+                      "title": "Pass percentage of students (Data to be provided only for the latest completed academic year)",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "2.7",
+                  "title": "Student Satisfaction Survey",
+                  "marks": 30,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "2.7.1",
+                      "title": "Online Student Satisfaction Survey regarding the teaching-learning process. ( Online survey to be conducted)",
+                      "marks": 30,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "C3",
+              "title": "Research, Innovations and Extension",
+              "marks": 250,
+              "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+              "children": [
+                {
+                  "code": "3.1",
+                  "title": "Promotion of Research and Facilities",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "3.1.1",
+                      "title": "The institution’s Research facilities are frequently updated and there is a well defined policy for promotion of research which is uploaded on the institutional website a...",
+                      "marks": 2,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.1.2",
+                      "title": "The institution provides seed money to its teachers for research (average per year; INR in Lakhs)3.1.2.1: The amount of seed money provided by institution to its faculty ...",
+                      "marks": 3,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.1.3",
+                      "title": "Percentage of teachers receiving national/ international fellowship/financial support by various agencies for advanced studies/ research during the last five years",
+                      "marks": 3,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.1.4",
+                      "title": "Number of JRFs, SRFs, Post Doctoral Fellows, Research Associates and other research fellows enrolled in the institution during the last five years",
+                      "marks": 4,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.1.5",
+                      "title": "Institution has the following facilities to support research: 3 QnM 1. Central Instrumentation Centre 2. Animal House/Green House 3. Museum 4. Media laboratory/Studios 5....",
+                      "marks": 3,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.1.6",
+                      "title": "Percentage of departments with UGC-SAP, CAS, DST-FIST, DBT, ICSSR and other recognitions by national and international agencies (Data for the latest completed academic ye...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "3.2",
+                  "title": "Resource Mobilization for Research",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "3.2.1",
+                      "title": "Extramural funding for Research (Grants sponsored by non-government sources such as industry, corporate houses, international bodies for research projects), endowments, C...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.2.2",
+                      "title": "Grants for research projects sponsored by government agencies during the last five years (INR in Lakhs)",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.2.3",
+                      "title": "Number of research projects per teacher funded by government and non-government agencies during the last five years",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "3.3",
+                  "title": "Innovation Ecosystem",
+                  "marks": 30,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "3.3.1",
+                      "title": "Institution has created an ecosystem for innovations, including Incubation centre and other initiatives for the creation and transfer of knowledge",
+                      "marks": 10,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.3.2",
+                      "title": "Number of workshops/seminars conducted on Research methodology, Intellectual Property Rights (IPR), Entrepreneurship, Skill development during the last five years",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.3.3",
+                      "title": "Number of awards / recognitions received for research/innovations by the institution/teachers/research scholars/students during the last five years",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "3.4",
+                  "title": "Research Publications and Awards",
+                  "marks": 100,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "3.4.1",
+                      "title": "The institution ensures implementation of its stated Code of Ethics for research",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.4.2",
+                      "title": "The institution provides incentives to teachers who receive state, national and international recognitions/awards 1.Commendation and monetary incentive at a University fu...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.4.3",
+                      "title": "Number of Patents published/awarded during the last five years",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.4.4",
+                      "title": "Number of Ph.Ds awarded per teacher during the last five years",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.4.5",
+                      "title": "Number of research papers published per teacher in the Journals as notified on UGC website during the last five years",
+                      "marks": 15,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.4.6",
+                      "title": "Number of books and chapters in edited volumes published per teacher during the last five years",
+                      "marks": 15,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.4.7",
+                      "title": "E-content is developed by teachers : 1. For e-PG-Pathshala 2. For CEC (Undergraduate) 3. For SWAYAM 4. For other MOOCs platforms 5. Any other Government Initiatives 6. Fo...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.4.8",
+                      "title": "Bibliometrics of the publications during the last five years based on average Citation Index in Scopus/ Web of Science/PubMed 15 QnM Data to be provided for the last five...",
+                      "marks": 15,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.4.9",
+                      "title": "Bibliometrics of the publications during the last five years based on Scopus/ Web of Science - h-Index of the University Data to be provided for the last five years: Tit...",
+                      "marks": 15,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "3.5",
+                  "title": "Consultancy",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "3.5.1",
+                      "title": "Institution has a policy for consultancy including revenue sharing between the institution and the individual and encourages its faculty to undertake consultancy",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.5.2",
+                      "title": "Revenue generated from consultancy and corporate training during the last five years (INR in Lakhs)",
+                      "marks": 15,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "3.6",
+                  "title": "Extension Activities",
+                  "marks": 40,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "3.6.1",
+                      "title": "Extension activities in the neighborhood community in terms of impact and sensitizing the students to social issues and holistic development during the last five years",
+                      "marks": 6,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.6.2",
+                      "title": "Number of awards received by the Institution, its teachers and students from Government/Government-recognised bodies in recognition of the extension activities carried ou...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.6.3",
+                      "title": "Number of extension and outreach programs conducted by the institution including those through NSS/NCC, Government and Government recognised bodies during the last five y...",
+                      "marks": 12,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.6.4",
+                      "title": "Average percentage of students participating in extension activities listed at 3.6.3 above, during the last five years",
+                      "marks": 12,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "3.7",
+                  "title": "Collaboration",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "3.7.1",
+                      "title": "Number of collaborative activities with other institutions/ research establishment/industry for research and academic development of faculty and students per year",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "3.7.2",
+                      "title": "Number of functional MoUs with institutions/ industries in India and abroad for internship, on-the-job training, project work, student / faculty exchange and collaborativ...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "C4",
+              "title": "Infrastructure and Learning Resources",
+              "marks": 100,
+              "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+              "children": [
+                {
+                  "code": "4.1",
+                  "title": "Physical Facilities",
+                  "marks": 30,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "4.1.1",
+                      "title": "The institution has adequate facilities for teaching - learning. viz., classrooms, laboratories, computing equipment, etc.",
+                      "marks": 10,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "4.1.2",
+                      "title": "The institution has adequate facilities for cultural activities, yoga, games and sports (indoor & outdoor); (gymnasium, yoga centre, auditorium, etc.,)",
+                      "marks": 5,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "4.1.3",
+                      "title": "Availability of general campus facilities and overall ambience",
+                      "marks": 5,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "4.1.4",
+                      "title": "Average percentage of expenditure excluding salary, for infrastructure augmentation during the last five years (INR in Lakhs)",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "4.2",
+                  "title": "Library as a Learning Resource",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "4.2.1",
+                      "title": "Library is automated using Integrated Library Management System (ILMS) and has digitisation facility",
+                      "marks": 4,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "4.2.2",
+                      "title": "Institution has subscription for e-Library resources 6 QnM Library has regular subscription for the following:1. e - journals2. e-books3. e-ShodhSindhu4. Shodhganga5. Dat...",
+                      "marks": 6,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "4.2.3",
+                      "title": "Average annual expenditure for purchase of books/ e-books and subscription to journals/e-journals during the last five years (INR in Lakhs)",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "4.2.4",
+                      "title": "Percentage per day usage of library by teachers and students (foot falls and login data for online access) (Data to be provided only for the latest completed academic yea...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "4.3",
+                  "title": "IT Infrastructure",
+                  "marks": 30,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "4.3.1",
+                      "title": "Percentage of classrooms and seminar halls with ICT - enabled facilities such as LCD, smart board, Wi-Fi/LAN, audio video recording facilities. (Data to be provided only ...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "4.3.2",
+                      "title": "Institution has an IT policy, makes appropriate budgetary provisions and updates its IT facilities including the Wi-Fi facility",
+                      "marks": 5,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "4.3.3",
+                      "title": "Student - Computer ratio (Data to be provided only for the latest completed academic year) Number of students : Number of Computers available to students for academic pur...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "4.3.4",
+                      "title": "Available bandwidth of internet connection in the Institution",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "4.3.5",
+                      "title": "Institution has the following Facilities for e-content development 1. Media centre 2. Audio visual centre 3. Lecture Capturing System(LCS) 4. Mixing equipments and softwa...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "4.4",
+                  "title": "Maintenance of Campus Infrastructure",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "4.4.1",
+                      "title": "Average percentage expenditure incurred on maintenance of physical facilities and academic support facilities excluding salary component during the last five years",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "4.4.2",
+                      "title": "There are established systems and procedures for maintaining and utilising physical, academic and support facilities - laboratory, library, sports complex, computers, cla...",
+                      "marks": 10,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "C5",
+              "title": "Student Support and Progression",
+              "marks": 100,
+              "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+              "children": [
+                {
+                  "code": "5.1",
+                  "title": "Student Support",
+                  "marks": 30,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "5.1.1",
+                      "title": "Average percentage of students benefited by scholarships and freeships provided by the institution, Government and non-government bodies, industries, individuals, philant...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "5.1.2",
+                      "title": "Average percentage of students benefited by career counseling and guidance for competitive examinations as offered by the Institution, during the last five years",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "5.1.3",
+                      "title": "Following Capacity development and skills enhancement initiatives are undertaken by the institution 1. Soft skills 2. Language and communication skills 3. Life skills (Yo...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "5.1.4",
+                      "title": "The Institution adopts the following for redressal of student grievances including sexual harassment and ragging cases 5 <u><strong>NAAC</strong></u> <u>for Quality and E...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "5.2",
+                  "title": "Student Progression",
+                  "marks": 40,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "5.2.1",
+                      "title": "Average percentage of students qualifying in state/ national/ international level examinations during the last five years (eg: NET/SLET/GATE/GMAT/CAT/GRE/JAM/IELTS/TOEFL/...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "5.2.2",
+                      "title": "Average percentage of placement of outgoing students during the last five years",
+                      "marks": 15,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "5.2.3",
+                      "title": "Percentage of recently-graduated students who have progressed to higher education (previous graduating batch)5.2.3.1: Number of outgoing students progressing to higher ed...",
+                      "marks": 15,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "5.3",
+                  "title": "Student Participation and Activities",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "5.3.1",
+                      "title": "Number of awards/medals won by students for outstanding performance in sports/cultural activities at inter-university/state/national/international events (award for a tea...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "5.3.2",
+                      "title": "Presence of Student Council and its activities for institutional development and student welfare.",
+                      "marks": 5,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "5.3.3",
+                      "title": "Average number of sports and cultural events / competitions organised by the institution per year",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "5.4",
+                  "title": "Alumni Engagement",
+                  "marks": 10,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "5.4.1",
+                      "title": "The Alumni Association/Chapters (registered and functional) contributes significantly to the development of the institution through financial and other support services d...",
+                      "marks": 2,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "5.4.2",
+                      "title": "Alumni contribution during the last five years (INR in lakhs)",
+                      "marks": 8,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "C6",
+              "title": "Governance, Leadership and Management",
+              "marks": 100,
+              "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+              "children": [
+                {
+                  "code": "6.1",
+                  "title": "Institutional Vision and Leadership",
+                  "marks": 10,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "6.1.1",
+                      "title": "The institution has a clearly stated vision and mission which are reflected in its academic and administrative governance",
+                      "marks": 5,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "6.1.2",
+                      "title": "Effective leadership is reflected in various institutional practices such as decentralization and participative management.",
+                      "marks": 5,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "6.2",
+                  "title": "Strategy Development and Deployment",
+                  "marks": 10,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "6.2.1",
+                      "title": "The institutional Strategic plan is effectively deployed.",
+                      "marks": 3,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "6.2.2",
+                      "title": "Functioning of the institutional bodies is effective and efficient as visible from policies, administrative setup, appointment, service rules, and procedures, etc.,",
+                      "marks": 2,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "6.2.3",
+                      "title": "Institution Implements e-governance in its areas of operations",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "6.3",
+                  "title": "Faculty Empowerment Strategies",
+                  "marks": 30,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "6.3.1",
+                      "title": "The institution has a performance appraisal system, promotional avenues and effective welfare measures for teaching and non-teaching staff",
+                      "marks": 4,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "6.3.2",
+                      "title": "Average percentage of teachers provided with financial support to attend conferences/workshops and towards membership fee of professional bodies during the last five year...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "6.3.3",
+                      "title": "Average number of professional development / administrative training Programmes organized by the institution for teaching and non teaching staff during the last five year...",
+                      "marks": 8,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "6.3.4",
+                      "title": "Average percentage of teachers undergoing online/ face-to-face Faculty Development Programmes (FDP) during the last five years (Professional Development Programmes, Orien...",
+                      "marks": 8,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "6.4",
+                  "title": "Financial Management and Resource Mobilization",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "6.4.1",
+                      "title": "Institutional strategies for mobilisation of funds and the optimal utilisation of resources",
+                      "marks": 4,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "6.4.2",
+                      "title": "Funds / Grants received from government bodies during the last five years for development and maintenance of infrastructure (not covered under Criteria III and V) (INR in...",
+                      "marks": 8,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "6.4.3",
+                      "title": "Funds / Grants received from non-government bodies, individuals, philanthropists during the last five years for development and maintenance of infrastructure (not covered...",
+                      "marks": 6,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "6.4.4",
+                      "title": "Institution regularly conducts internal and external financial audits Enumerate the various internal and external financial audits carried out during the last five years ...",
+                      "marks": 2,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "6.5",
+                  "title": "Internal Quality Assurance System (IQAS)",
+                  "marks": 30,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "6.5.1",
+                      "title": "Internal Quality Assurance Cell (IQAC) has contributed significantly for institutionalizing the quality assurance strategies and processes, by constantly reviewing the te...",
+                      "marks": 10,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "6.5.2",
+                      "title": "Institution has adopted the following for Quality assurance: 1. Academic and Administrative Audit (AAA) and follow up action taken 2. Conferences, Seminars, Workshops on ...",
+                      "marks": 10,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "6.5.3",
+                      "title": "Incremental improvements made for the preceding five years with regard to quality (in case of first cycle NAAC A/A) 10 — Post accreditation quality initiatives (second ...",
+                      "marks": 10,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "C7",
+              "title": "Institutional Values and Best Practices",
+              "marks": 100,
+              "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+              "children": [
+                {
+                  "code": "7.1",
+                  "title": "Institutional Values and Social Responsibilities",
+                  "marks": 50,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "7.1.1",
+                      "title": "Measures initiated by the Institution for the promotion of gender equity during the last five years.",
+                      "marks": 5,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "7.1.2",
+                      "title": "The Institution has facilities for alternate sources of energy and energy conservation measures 1. Solar energy 2. Biogas plant 3. Wheeling to the Grid 4. Sensor-based...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "7.1.3",
+                      "title": "[Title not printed in the checklist]",
+                      "marks": 4,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "No title is printed in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "7.1.4",
+                      "title": "Water conservation facilities available in the Institution: 1. Rainwater harvesting 2. Borewell /Open well recharge 3. Construction of tanks and bunds 4. Wastewater recyc...",
+                      "marks": 4,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "7.1.5",
+                      "title": "Green campus initiatives",
+                      "marks": 4,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "7.1.6",
+                      "title": "Quality audits on environment and energy are regularly undertaken by the institution",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "7.1.7",
+                      "title": "The Institution has friendly, barrier free environment 1. Built environment with ramps/lifts for easy access to classrooms. 2. Divyangjan friendly washrooms 3. Signage in...",
+                      "marks": 4,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "7.1.8",
+                      "title": "[Title not printed in the checklist]",
+                      "marks": 5,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "No title is printed in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "7.1.9",
+                      "title": "Sensitization of students and employees of the Institution to the constitutional obligations: values, rights, duties and responsibilities of citizens",
+                      "marks": 4,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "7.1.10",
+                      "title": "The Institution has a prescribed code of conduct for students, teachers, administrators and other staff and conducts periodic programmes in this regard. 1. The institutio...",
+                      "marks": 5,
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    },
+                    {
+                      "code": "7.1.11",
+                      "title": "Institution celebrates / organizes national and international commemorative days, events and festivals",
+                      "marks": 5,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "7.2",
+                  "title": "Best Practices",
+                  "marks": 30,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "7.2.1",
+                      "title": "[Title not printed in the checklist]",
+                      "marks": 30,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "No title is printed in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                },
+                {
+                  "code": "7.3",
+                  "title": "Institutional Distinctiveness",
+                  "marks": 20,
+                  "not_confirmed_reason": "Taken from the checklist; not yet checked against the official NAAC manual.",
+                  "children": [
+                    {
+                      "code": "7.3.1",
+                      "title": "Portray the performance of the Institution in one area distinctive to its priority and thrust within 1000 words Provide web link to: Appropriate webpage in the Instituti...",
+                      "marks": 20,
+                      "metric_type": "qualitative",
+                      "not_confirmed_reason": "The text is cut off in the checklist. Taken from the checklist; not yet checked against the official NAAC manual."
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

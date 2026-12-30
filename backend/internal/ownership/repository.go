@@ -133,13 +133,14 @@ func (r *PGRepository) Assign(ctx context.Context, actorID string, input AssignI
 
 // End revokes the current and upcoming owner and deputy of an item.
 func (r *PGRepository) End(ctx context.Context, actorID, itemID string) (Item, error) {
-	return r.changeItem(ctx, actorID, itemID, `SELECT app.end_item_ownership($1::uuid)`, itemID)
+	return r.changeItem(ctx, actorID, itemID, nil, `SELECT app.end_item_ownership($1::uuid)`, itemID)
 }
 
 // SaveValue stores a value for the current reporting cycle; the database decides who may edit.
 func (r *PGRepository) SaveValue(ctx context.Context, actorID, itemID, value, evidence string) (Item, error) {
 	return r.changeItem(
 		ctx, actorID, itemID,
+		func(tx pgx.Tx) error { return CheckSave(ctx, tx, itemID) },
 		`SELECT app.save_item_value($1::uuid, $2::text, $3::text, $4::text)`,
 		itemID, r.cycle, value, evidence,
 	)
@@ -147,7 +148,7 @@ func (r *PGRepository) SaveValue(ctx context.Context, actorID, itemID, value, ev
 
 // VerifyValue verifies the latest value; the database lets only an admin do this.
 func (r *PGRepository) VerifyValue(ctx context.Context, actorID, itemID string, seenAt time.Time) (Item, error) {
-	return r.changeItem(ctx, actorID, itemID, `SELECT app.verify_item_value($1::uuid, $2::text, $3::timestamptz)`, itemID, r.cycle, seenAt)
+	return r.changeItem(ctx, actorID, itemID, nil, `SELECT app.verify_item_value($1::uuid, $2::text, $3::timestamptz)`, itemID, r.cycle, seenAt)
 }
 
 // PreviewHandover lists what ExecuteHandover would move, applying the same checks without writing.
@@ -258,10 +259,17 @@ func (r *PGRepository) withTx(ctx context.Context, actorID string, fn func(pgx.T
 	return r.runner.WithUserTx(ctx, actorID, fn)
 }
 
-// changeItem runs one ownership function and returns the item as it looks afterwards.
-func (r *PGRepository) changeItem(ctx context.Context, actorID, itemID, statement string, args ...any) (Item, error) {
+// changeItem runs one ownership function, after check if there is one, and returns the item as it
+// looks afterwards.
+func (r *PGRepository) changeItem(ctx context.Context, actorID, itemID string, check func(pgx.Tx) error,
+	statement string, args ...any) (Item, error) {
 	var item Item
 	err := r.withTx(ctx, actorID, func(tx pgx.Tx) error {
+		if check != nil {
+			if err := check(tx); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, statement, args...); err != nil {
 			return err
 		}
@@ -315,4 +323,75 @@ func scanItem(row pgx.Row, item *Item) error {
 		&item.LastEditedBy,
 		&item.LastEditedAt,
 	)
+}
+
+// The Module 2 rules on values, checked here as well as by the database. They apply only where
+// module2.sql is installed, and only to someone who may make the change: anyone else gets the
+// database's own refusal, which does not describe the item.
+
+// closedItem picks the refusal of a new or changed value on the data_items row i.
+const closedItem = `
+	WHEN NOT i.active OR EXISTS (SELECT 1 FROM public.attributes a WHERE a.id = i.attribute_id AND NOT a.active)
+		THEN 'item_inactive'
+	WHEN i.entries_frozen OR (i.framework <> 'DICTIONARY' AND lower(btrim(i.unit)) IN ('%', 'percent', 'ratio'))
+		THEN 'item_frozen'`
+
+// mayEditItem matches a data_items row i the caller may enter values on.
+const mayEditItem = `(app.current_is_admin() OR EXISTS (
+	SELECT 1 FROM app.v_assignments a
+	WHERE a.item_id = i.id AND a.user_id = app.current_user_id() AND a.revoked_at IS NULL
+	  AND a.starts_on <= app.today() AND (a.ends_on IS NULL OR a.ends_on >= app.today())))`
+
+// dictionaryInstalled reports whether module2.sql has been run.
+func dictionaryInstalled(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var installed bool
+	err := tx.QueryRow(ctx, `SELECT to_regclass('public.attributes') IS NOT NULL`).Scan(&installed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return installed, err
+}
+
+// refusal runs a query that selects an error code, or nothing when the change may go ahead.
+func refusal(ctx context.Context, tx pgx.Tx, query string, args ...any) error {
+	installed, err := dictionaryInstalled(ctx, tx)
+	if err != nil || !installed {
+		return err
+	}
+	var code string
+	err = tx.QueryRow(ctx, query, args...).Scan(&code)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && code == "") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return newError(code, "")
+}
+
+// CheckSave refuses a value for an inactive or frozen item.
+func CheckSave(ctx context.Context, tx pgx.Tx, itemID string) error {
+	return refusal(ctx, tx, `SELECT CASE`+closedItem+` ELSE '' END
+		FROM public.data_items i WHERE i.id = $1::uuid AND `+mayEditItem, itemID)
+}
+
+// CheckSubmit is CheckSave for an item named by framework and code. An administrator is also
+// told when there is no such item, because items come only from the dictionary.
+func CheckSubmit(ctx context.Context, tx pgx.Tx, framework, code string) error {
+	return refusal(ctx, tx, `SELECT COALESCE(
+		(SELECT CASE`+closedItem+` ELSE '' END
+		   FROM public.data_items i WHERE i.framework = $1 AND i.code = $2 AND `+mayEditItem+`),
+		CASE WHEN app.current_is_admin() AND NOT EXISTS (
+			SELECT 1 FROM public.data_items i WHERE i.framework = $1 AND i.code = $2)
+		THEN 'unknown_item' END, '')`, framework, code)
+}
+
+// CheckReopen refuses setting an entry back to submitted on an inactive or frozen item, or once
+// it has been verified.
+func CheckReopen(ctx context.Context, tx pgx.Tx, entryID string) error {
+	return refusal(ctx, tx, `SELECT CASE`+closedItem+`
+		WHEN e.j ->> 'status' = 'verified' OR e.j ->> 'was_verified' = 'true' THEN 'verified_value_locked'
+		ELSE '' END
+		FROM public.data_items i CROSS JOIN LATERAL jsonb_array_elements(i.entries) AS e (j)
+		WHERE e.j ->> 'id' = $1::uuid::text AND app.current_is_admin()`, entryID)
 }

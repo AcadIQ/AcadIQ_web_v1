@@ -23,10 +23,13 @@ import (
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/auth"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/config"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/dictionary"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/dictionaryapi"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/httpx"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/mailer"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/overview"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/ownership"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/profile"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/submissions"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/users"
 )
@@ -56,6 +59,7 @@ type Dependencies struct {
 	UsersHandler       *users.Handler
 	SubmissionsHandler *submissions.Handler
 	OwnershipHandler   *ownership.Handler
+	DictionaryHandler  *dictionaryapi.Handler
 	DenialRecorder     auth.DenialRecorder
 }
 
@@ -99,9 +103,16 @@ func (a usersAuthAdminAdapter) UpdateUserPassword(ctx context.Context, userID, n
 
 type usersMailerAdapter struct {
 	client mailer.Mailer
+	names  profile.Names
 }
 
 func (a usersMailerAdapter) SendInvite(ctx context.Context, msg users.InviteMessage) error {
+	// The invitee may not read the college profile yet, so it is read as the inviting admin.
+	if claims, ok := auth.ClaimsFromContext(ctx); ok {
+		if name := a.names.ForUser(ctx, claims.UserID); name != "" {
+			msg.InstitutionName = name
+		}
+	}
 	return a.client.SendInvite(ctx, mailer.InviteEmail{
 		UserID:          msg.UserID,
 		InviteSeq:       msg.InviteSeq,
@@ -115,15 +126,15 @@ func (a usersMailerAdapter) SendInvite(ctx context.Context, msg users.InviteMess
 }
 
 type resetMailerAdapter struct {
-	client          mailer.Mailer
-	institutionName string
+	client mailer.Mailer
+	names  profile.Names
 }
 
 func (a resetMailerAdapter) SendPasswordReset(ctx context.Context, msg auth.PasswordResetMessage) error {
 	return a.client.SendPasswordReset(ctx, mailer.PasswordResetEmail{
 		ToEmail:         msg.ToEmail,
 		FullName:        msg.FullName,
-		InstitutionName: a.institutionName,
+		InstitutionName: a.names.ForEmail(ctx, msg.ToEmail),
 		ResetURL:        msg.ResetURL,
 		IdempotencyKey:  msg.IdempotencyKey,
 		ExpiresAt:       msg.ExpiresAt,
@@ -231,6 +242,8 @@ func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Maile
 	authRepo := auth.NewPGRepository(runner)
 	authProvisioner := auth.NewSupabaseAuthProvisioner(cfg.SupabaseURL, cfg.SupabaseServiceRoleKey, cfg.SupabaseAnonKey, nil)
 
+	names := profile.NewNames(runner, cfg.InstitutionName)
+
 	var resetHold time.Duration
 	if cfg.OnVercel {
 		resetHold = vercelResetHold
@@ -242,7 +255,7 @@ func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Maile
 		MaxFailures:   cfg.LoginMaxFailures,
 		MaxFailuresIP: cfg.LoginMaxFailuresIP,
 		LockoutWindow: cfg.LoginLockoutWindow,
-		ResetMailer:   resetMailerAdapter{client: mail, institutionName: cfg.InstitutionName},
+		ResetMailer:   resetMailerAdapter{client: mail, names: names},
 		ResetURL:      cfg.AppResetURL,
 		ResetHold:     resetHold,
 		Logger:        logger,
@@ -253,7 +266,7 @@ func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Maile
 	usersHandler := users.NewHandler(users.HandlerOptions{
 		Repo:            usersRepo,
 		AuthAdmin:       usersAuthAdminAdapter{provisioner: authProvisioner},
-		Mailer:          usersMailerAdapter{client: mail},
+		Mailer:          usersMailerAdapter{client: mail, names: names},
 		InstitutionName: cfg.InstitutionName,
 		LoginURL:        cfg.AppLoginURL,
 		TempPasswordTTL: cfg.TempPasswordTTL,
@@ -281,6 +294,7 @@ func newDependencies(cfg config.Config, runner *db.PoolRunner, mail mailer.Maile
 		UsersHandler:       usersHandler,
 		SubmissionsHandler: submissionsHandler,
 		OwnershipHandler:   ownershipHandler,
+		DictionaryHandler:  dictionaryapi.NewHandler(dictionary.NewPGRepository(runner)),
 		DenialRecorder:     authRepo,
 	}
 }
@@ -375,6 +389,10 @@ func NewRouter(deps Dependencies) http.Handler {
 				authed.With(
 					auth.RequirePermission(deps.PermissionChecker, "verify", "record"),
 				).Post("/workspace/items/{id}/verify", h.VerifyValue)
+			}
+
+			if deps.DictionaryHandler != nil {
+				deps.DictionaryHandler.Routes(authed, deps.PermissionChecker)
 			}
 
 			if deps.SubmissionsHandler != nil {

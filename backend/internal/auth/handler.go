@@ -102,8 +102,10 @@ type LoginResponse struct {
 }
 
 // ChangePasswordRequest is the request body for POST /api/v1/auth/change-password.
+// CurrentPassword is required except while a temporary password is being replaced.
 type ChangePasswordRequest struct {
-	NewPassword string `json:"new_password"`
+	CurrentPassword string `json:"current_password,omitempty"`
+	NewPassword     string `json:"new_password"`
 }
 
 type weakPasswordErrorBody struct {
@@ -225,18 +227,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteRepoError(w, err)
 			return
 		}
-		retryAfter := int(h.lockoutWindow.Seconds())
-		if emailFailures < int64(h.maxFailures) && ipFailures < int64(h.maxFailuresIP) {
-			retryAfter = 1 // only waiting for attempts that are still being checked
-		}
-		if retryAfter < 1 {
-			retryAfter = 1
-		}
-		httpx.WriteJSON(w, http.StatusTooManyRequests, tooManyAttemptsErrorBody{
-			Error:             "too_many_attempts",
-			Message:           "too many failed login attempts; please wait before retrying",
-			RetryAfterSeconds: retryAfter,
-		})
+		h.writeTooManyAttempts(w, emailFailures, ipFailures)
 		return
 	}
 
@@ -384,22 +375,23 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify the candidate password differs from the user's current/temporary password.
-	if _, err := h.provisioner.SignInWithPassword(r.Context(), email, req.NewPassword); err == nil {
-		httpx.WriteJSON(w, http.StatusBadRequest, weakPasswordErrorBody{
-			Error:   "weak_password",
-			Message: "password does not meet policy requirements",
-			Reasons: []string{"must_differ_from_current"},
-		})
-		return
-	} else if errors.Is(err, ErrHookAccountInactive) {
-		httpx.WriteError(w, http.StatusForbidden, "account_inactive", "user account is inactive")
-		return
-	} else if errors.Is(err, ErrAuthProvisionerUnavailable) {
-		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "authentication provider unavailable")
+	// A forced change of a temporary password follows a sign-in with it; any other change
+	// must prove the current password.
+	forced := state.MustChangePassword
+	if !forced {
+		if !h.checkCurrentPassword(w, r, claims.UserID, email, req.CurrentPassword) {
+			return
+		}
+		if req.NewPassword == req.CurrentPassword {
+			writeSamePassword(w)
+			return
+		}
+	} else if _, err := h.provisioner.SignInWithPassword(r.Context(), email, req.NewPassword); err == nil {
+		// The candidate is the current temporary password.
+		writeSamePassword(w)
 		return
 	} else if !errors.Is(err, ErrInvalidCredentials) {
-		httpx.WriteError(w, http.StatusBadGateway, "upstream_error", "failed to verify password against authentication provider")
+		writeVerifyError(w, err)
 		return
 	}
 
@@ -417,6 +409,9 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		if denied = checkAccess(claims, current); denied != nil {
 			return errAccessDenied
 		}
+		if forced && !current.MustChangePassword {
+			return errNoLongerForced
+		}
 		authErr = h.provisioner.UpdateUserPassword(ctx, claims.UserID, req.NewPassword)
 		return authErr
 	})
@@ -424,6 +419,8 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case denied != nil:
 			httpx.WriteError(w, denied.status, denied.code, denied.message)
+		case errors.Is(err, errNoLongerForced):
+			writeWrongPassword(w)
 		case errors.Is(authErr, ErrAuthProvisionerUnavailable):
 			httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "authentication provider unavailable")
 		case authErr != nil:
@@ -444,6 +441,88 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// checkCurrentPassword answers the request itself and returns false unless password is the
+// account's current one. Wrong guesses count towards the same limits as failed sign-ins.
+func (h *Handler) checkCurrentPassword(w http.ResponseWriter, r *http.Request, userID, email, password string) bool {
+	if password == "" || len(password) > maxPasswordLen || strings.ContainsRune(password, '\x00') {
+		writeWrongPassword(w)
+		return false
+	}
+
+	attemptEmail := strings.ToLower(strings.TrimSpace(email))
+	clientIP := h.resolveClientIP(r)
+	others := h.inFlight.enter(attemptEmail)
+	defer h.inFlight.leave(attemptEmail)
+
+	emailFailures, ipFailures, err := h.repo.CountRecentLoginFailures(r.Context(), attemptEmail, clientIP, h.lockoutWindow)
+	if err != nil {
+		httpx.WriteRepoError(w, err)
+		return false
+	}
+	if emailFailures+int64(others) >= int64(h.maxFailures) || ipFailures >= int64(h.maxFailuresIP) {
+		if err := h.repo.RecordLoginEvent(r.Context(), &userID, attemptEmail, clientIP, LoginResultLocked); err != nil {
+			httpx.WriteRepoError(w, err)
+			return false
+		}
+		h.writeTooManyAttempts(w, emailFailures, ipFailures)
+		return false
+	}
+
+	_, err = h.provisioner.SignInWithPassword(r.Context(), email, password)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, ErrInvalidCredentials):
+		if err := h.repo.RecordLoginEvent(r.Context(), &userID, attemptEmail, clientIP, LoginResultFailure); err != nil {
+			httpx.WriteRepoError(w, err)
+			return false
+		}
+		writeWrongPassword(w)
+	default:
+		writeVerifyError(w, err)
+	}
+	return false
+}
+
+func (h *Handler) writeTooManyAttempts(w http.ResponseWriter, emailFailures, ipFailures int64) {
+	retryAfter := int(h.lockoutWindow.Seconds())
+	if emailFailures < int64(h.maxFailures) && ipFailures < int64(h.maxFailuresIP) {
+		retryAfter = 1 // only waiting for attempts that are still being checked
+	}
+	if retryAfter < 1 {
+		retryAfter = 1
+	}
+	httpx.WriteJSON(w, http.StatusTooManyRequests, tooManyAttemptsErrorBody{
+		Error:             "too_many_attempts",
+		Message:           "too many failed login attempts; please wait before retrying",
+		RetryAfterSeconds: retryAfter,
+	})
+}
+
+func writeWrongPassword(w http.ResponseWriter) {
+	httpx.WriteError(w, http.StatusBadRequest, "current_password_wrong", "Your current password is not correct.")
+}
+
+func writeSamePassword(w http.ResponseWriter) {
+	httpx.WriteJSON(w, http.StatusBadRequest, weakPasswordErrorBody{
+		Error:   "weak_password",
+		Message: "password does not meet policy requirements",
+		Reasons: []string{"must_differ_from_current"},
+	})
+}
+
+// writeVerifyError reports a password check that failed for another reason than a wrong password.
+func writeVerifyError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, ErrHookAccountInactive):
+		httpx.WriteError(w, http.StatusForbidden, "account_inactive", "user account is inactive")
+	case errors.Is(err, ErrAuthProvisionerUnavailable):
+		httpx.WriteError(w, http.StatusServiceUnavailable, "service_unavailable", "authentication provider unavailable")
+	default:
+		httpx.WriteError(w, http.StatusBadGateway, "upstream_error", "failed to verify password against authentication provider")
+	}
 }
 
 func (h *Handler) resolveClientIP(r *http.Request) string {
@@ -486,7 +565,10 @@ func decodeStrictJSON(w http.ResponseWriter, r *http.Request, maxBytes int64, ds
 	return nil
 }
 
-var errAccessDenied = errors.New("access denied")
+var (
+	errAccessDenied   = errors.New("access denied")
+	errNoLongerForced = errors.New("password change is no longer forced")
+)
 
 // attemptCounter counts the sign-in attempts being checked right now, per account.
 type attemptCounter struct {

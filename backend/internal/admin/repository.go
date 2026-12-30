@@ -9,6 +9,7 @@ import (
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/auth"
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/profile"
 )
 
 const defaultInstitutionName = "AcadIQ University"
@@ -81,13 +82,13 @@ func (r *PGRepository) GetMe(ctx context.Context, userID string) (MeResponse, er
 		if !out.Active {
 			return ErrAccountInactive
 		}
-		return nil
+		out.InstitutionName, err = profile.CollegeName(ctx, tx, r.institutionName)
+		return err
 	})
 	if err != nil {
 		return MeResponse{}, err
 	}
 
-	out.InstitutionName = r.institutionName
 	authPerms := auth.PermissionsForRole(out.Role)
 	perms := make([]PermissionDTO, len(authPerms))
 	for i, p := range authPerms {

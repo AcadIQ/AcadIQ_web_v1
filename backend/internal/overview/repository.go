@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/profile"
 )
 
 const (
@@ -107,6 +108,7 @@ func (r *PGRepository) GetOverview(ctx context.Context, userID string) (Payload,
 		GROUP BY framework, status
 	`
 	var counts []entryCount
+	var institutionName string
 	err := r.runner.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, query)
 		if err != nil {
@@ -120,14 +122,19 @@ func (r *PGRepository) GetOverview(ctx context.Context, userID string) (Payload,
 			}
 			counts = append(counts, c)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		institutionName, err = profile.CollegeName(ctx, tx, r.institutionName)
+		return err
 	})
 	if err != nil {
 		return Payload{}, err
 	}
 
 	out := summarize(counts, time.Now())
-	out.InstitutionName = r.institutionName
+	out.InstitutionName = institutionName
 	out.BriefLabel = defaultBriefLabel
 	out.ReportingCycle = r.cycle
 	out.DataLayerStatus = defaultDataLayerStatus

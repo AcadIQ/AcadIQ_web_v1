@@ -138,7 +138,12 @@ type mockProvisioner struct {
 	gotSignInPW   string
 	gotLogoutTok  string
 	gotLogoutUID  string
+
+	// currentPW, when set, is the only password SignInWithPassword accepts.
+	currentPW string
 }
+
+const testCurrentPassword = "Fake-Current-Pass-0001"
 
 func (m *mockProvisioner) CreateUser(_ context.Context, input CreateAuthUserInput) (string, error) {
 	m.createCalls++
@@ -171,6 +176,9 @@ func (m *mockProvisioner) SignInWithPassword(_ context.Context, email, password 
 	m.gotSignInPW = password
 	if m.signInErr != nil {
 		return SignInTokenResult{}, m.signInErr
+	}
+	if m.currentPW != "" && password != m.currentPW {
+		return SignInTokenResult{}, ErrInvalidCredentials
 	}
 	return m.signInRes, nil
 }
@@ -792,6 +800,7 @@ func TestLoginHandler(t *testing.T) {
 }
 
 func TestChangePasswordHandler(t *testing.T) {
+	const changeBody = `{"current_password":"` + testCurrentPassword + `","new_password":"Fake-Strong-Pass-9999"}`
 	claims := Claims{
 		UserID: testUserID,
 		Role:   "viewer",
@@ -810,13 +819,13 @@ func TestChangePasswordHandler(t *testing.T) {
 		h := NewHandler(HandlerOptions{Repo: &mockAuthRepo{gateState: activeGate}, Provisioner: &mockProvisioner{}})
 
 		rec1 := httptest.NewRecorder()
-		h.ChangePassword(rec1, httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(`{"new_password":"Fake-Strong-Pass-9999"}`)))
+		h.ChangePassword(rec1, httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(changeBody)))
 		if rec1.Code != http.StatusUnauthorized {
 			t.Fatalf("missing claims status = %d, want 401", rec1.Code)
 		}
 
 		rec2 := httptest.NewRecorder()
-		req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(`{"new_password":"Fake-Strong-Pass-9999"}`))
+		req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(changeBody))
 		req2 = req2.WithContext(WithClaims(req2.Context(), claims))
 		h.ChangePassword(rec2, req2)
 		if rec2.Code != http.StatusUnauthorized {
@@ -871,10 +880,11 @@ func TestChangePasswordHandler(t *testing.T) {
 
 	t.Run("400 weak_password must_differ_from_current when SignInWithPassword succeeds", func(t *testing.T) {
 		repo := &mockAuthRepo{pwEmail: "alice@christuniversity.in", pwUsername: "iqac_user", gateState: activeGate}
-		prov := &mockProvisioner{signInErr: nil} // password matched current!
+		prov := &mockProvisioner{currentPW: testCurrentPassword}
 		h := NewHandler(HandlerOptions{Repo: repo, Provisioner: prov})
 
-		req := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(`{"new_password":"Fake-Current-Pass-0001"}`)), "caller-jwt")
+		req := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(
+			`{"current_password":"Fake-Current-Pass-0001","new_password":"Fake-Current-Pass-0001"}`)), "caller-jwt")
 		rec := httptest.NewRecorder()
 		h.ChangePassword(rec, req)
 
@@ -896,16 +906,16 @@ func TestChangePasswordHandler(t *testing.T) {
 		prov1 := &mockProvisioner{signInErr: ErrAuthProvisionUpstream}
 		h1 := NewHandler(HandlerOptions{Repo: repo, Provisioner: prov1})
 
-		req1 := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(`{"new_password":"Fake-Strong-Pass-9999"}`)), "caller-jwt")
+		req1 := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(changeBody)), "caller-jwt")
 		rec1 := httptest.NewRecorder()
 		h1.ChangePassword(rec1, req1)
 		if rec1.Code != http.StatusBadGateway {
 			t.Fatalf("signIn upstream error status = %d, want 502", rec1.Code)
 		}
 
-		prov2 := &mockProvisioner{signInErr: ErrInvalidCredentials, updateErr: ErrAuthProvisionUpstream}
+		prov2 := &mockProvisioner{currentPW: testCurrentPassword, updateErr: ErrAuthProvisionUpstream}
 		h2 := NewHandler(HandlerOptions{Repo: repo, Provisioner: prov2})
-		req2 := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(`{"new_password":"Fake-Strong-Pass-9999"}`)), "caller-jwt")
+		req2 := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(changeBody)), "caller-jwt")
 		rec2 := httptest.NewRecorder()
 		h2.ChangePassword(rec2, req2)
 		if rec2.Code != http.StatusBadGateway {
@@ -923,10 +933,10 @@ func TestChangePasswordHandler(t *testing.T) {
 			gateState:   activeGate,
 			completeErr: errors.New("db write error"),
 		}
-		prov := &mockProvisioner{signInErr: ErrInvalidCredentials}
+		prov := &mockProvisioner{currentPW: testCurrentPassword}
 		h := NewHandler(HandlerOptions{Repo: repo, Provisioner: prov})
 
-		req := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(`{"new_password":"Fake-Strong-Pass-9999"}`)), "caller-jwt")
+		req := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(changeBody)), "caller-jwt")
 		rec := httptest.NewRecorder()
 		h.ChangePassword(rec, req)
 
@@ -939,7 +949,7 @@ func TestChangePasswordHandler(t *testing.T) {
 
 		repo.completeErr = db.ErrPoolUnavailable
 		recPool := httptest.NewRecorder()
-		reqPool := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(`{"new_password":"Fake-Strong-Pass-9999"}`)), "caller-jwt")
+		reqPool := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(changeBody)), "caller-jwt")
 		h.ChangePassword(recPool, reqPool)
 		if recPool.Code != http.StatusServiceUnavailable {
 			t.Fatalf("pool unavailable status = %d, want 503; body=%s", recPool.Code, recPool.Body.String())
@@ -949,10 +959,10 @@ func TestChangePasswordHandler(t *testing.T) {
 	t.Run("204 No Content updates Supabase, commits DB, and calls LogoutOthers", func(t *testing.T) {
 		for _, logoutErr := range []error{nil, ErrAuthProvisionUpstream} {
 			repo := &mockAuthRepo{pwEmail: "alice@christuniversity.in", pwUsername: "iqac_user", gateState: activeGate}
-			prov := &mockProvisioner{signInErr: ErrInvalidCredentials, logoutErr: logoutErr}
+			prov := &mockProvisioner{currentPW: testCurrentPassword, logoutErr: logoutErr}
 			h := NewHandler(HandlerOptions{Repo: repo, Provisioner: prov})
 
-			req := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(`{"new_password":"Fake-Strong-Pass-9999"}`)), "caller-jwt-token")
+			req := withAuth(httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(changeBody)), "caller-jwt-token")
 			rec := httptest.NewRecorder()
 			h.ChangePassword(rec, req)
 

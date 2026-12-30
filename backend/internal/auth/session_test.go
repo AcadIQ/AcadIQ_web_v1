@@ -299,7 +299,7 @@ func TestSessionsValidAfter(t *testing.T) {
 
 			// The handler refuses the old session by itself too, without the middleware.
 			repo := &mockAuthRepo{gateState: state, pwEmail: "alice@christuniversity.in"}
-			prov := &mockProvisioner{signInErr: ErrInvalidCredentials}
+			prov := &mockProvisioner{currentPW: testCurrentPassword}
 			rec := changePasswordDirect(NewHandler(HandlerOptions{Repo: repo, Provisioner: prov}), claims)
 			want := http.StatusNoContent
 			if !tc.allowed {
@@ -313,7 +313,8 @@ func TestSessionsValidAfter(t *testing.T) {
 }
 
 func changePasswordDirect(h *Handler, claims Claims) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(`{"new_password":"Fake-Strong-Pass-9999"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(
+		`{"current_password":"`+testCurrentPassword+`","new_password":"Fake-Strong-Pass-9999"}`))
 	req.Header.Set("Authorization", "Bearer caller-jwt")
 	rec := httptest.NewRecorder()
 	h.ChangePassword(rec, req.WithContext(WithClaims(req.Context(), claims)))
@@ -337,7 +338,7 @@ func TestChangePassword_ChecksAccessItself(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &mockAuthRepo{gateState: tc.state, gateErr: tc.err, pwEmail: "alice@christuniversity.in"}
-			prov := &mockProvisioner{signInErr: ErrInvalidCredentials}
+			prov := &mockProvisioner{currentPW: testCurrentPassword}
 			rec := changePasswordDirect(NewHandler(HandlerOptions{Repo: repo, Provisioner: prov}), Claims{UserID: testUserID, IssuedAt: time.Now()})
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.status, rec.Body.String())
@@ -405,7 +406,7 @@ var expectedPermissions = map[string]map[string]string{
 		"user": "read write verify publish manage", "ownership": "read write verify publish manage",
 		"audit": "read",
 	},
-	"owner": {"record": "read write", "import": "read write"},
+	"owner": {"element": "read", "record": "read write", "import": "read write"},
 	"reviewer": {
 		"element": "read", "record": "read verify", "import": "read", "finding": "read write", "snapshot": "read",
 		"report": "read", "user": "read", "ownership": "read", "audit": "read",

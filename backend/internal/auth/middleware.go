@@ -47,6 +47,8 @@ func buildCanonicalRolePermissions() map[string]map[Permission]struct{} {
 	add("admin", []string{"read"}, []string{"audit"})
 
 	add("owner", []string{"read", "write"}, []string{"record", "import"})
+	// The data dictionary, limited to the attributes assigned to them.
+	add("owner", []string{"read"}, []string{"element"})
 
 	add("reviewer", []string{"read"}, []string{"element", "record", "import", "finding", "snapshot", "report", "user", "ownership", "audit"})
 	add("reviewer", []string{"verify"}, []string{"record"})

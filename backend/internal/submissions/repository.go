@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/ownership"
 )
 
 var (
@@ -395,6 +396,7 @@ func (r *PGRepository) Create(ctx context.Context, userID string, input Validate
 	}
 	return r.changeEntry(
 		ctx, userID,
+		func(tx pgx.Tx) error { return ownership.CheckSubmit(ctx, tx, input.FrameworkCode, input.ElementCode) },
 		`SELECT app.submit_entry($1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text)::text`,
 		input.FrameworkCode, input.ElementCode, input.MetricLabel, input.Unit,
 		input.ReportingPeriod, input.MetricValue, input.EvidenceNote, status,
@@ -405,20 +407,31 @@ func (r *PGRepository) Create(ctx context.Context, userID string, input Validate
 // admin; input.ActorID and input.ActorRole are ignored because a token may be out of date.
 // ownership.AsError explains a refusal, an unknown id and a value that changed since input.SeenAt.
 func (r *PGRepository) UpdateStatus(ctx context.Context, userID string, input UpdateStatusInput) (SubmissionRecord, error) {
+	var check func(pgx.Tx) error
+	if input.Status == "submitted" {
+		check = func(tx pgx.Tx) error { return ownership.CheckReopen(ctx, tx, input.ID) }
+	}
 	return r.changeEntry(
-		ctx, userID,
+		ctx, userID, check,
 		`SELECT app.set_entry_status($1::uuid, $2::text, $3::text, $4::timestamptz)::text`,
 		input.ID, input.Status, input.ReviewNote, input.SeenAt,
 	)
 }
 
-// changeEntry runs a database function that returns an entry id, and returns that entry.
-func (r *PGRepository) changeEntry(ctx context.Context, userID, statement string, args ...any) (SubmissionRecord, error) {
+// changeEntry runs a database function that returns an entry id, after check if there is one, and
+// returns that entry.
+func (r *PGRepository) changeEntry(ctx context.Context, userID string, check func(pgx.Tx) error,
+	statement string, args ...any) (SubmissionRecord, error) {
 	if r == nil || r.runner == nil {
 		return SubmissionRecord{}, db.ErrPoolUnavailable
 	}
 	var rec SubmissionRecord
 	err := r.runner.WithUserTx(ctx, userID, func(tx pgx.Tx) error {
+		if check != nil {
+			if err := check(tx); err != nil {
+				return err
+			}
+		}
 		var id string
 		if err := tx.QueryRow(ctx, statement, args...).Scan(&id); err != nil {
 			return err

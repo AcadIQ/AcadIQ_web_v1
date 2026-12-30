@@ -1,0 +1,370 @@
+{
+  "formats": [
+    {
+      "code": "NIRF",
+      "name": "NIRF",
+      "versions": [
+        {
+          "edition": "2025",
+          "category": "university",
+          "publish": false,
+          "nodes": [
+            {
+              "code": "TLR",
+              "title": "Teaching, Learning and Resources",
+              "marks": 100,
+              "weight": 0.3,
+              "children": [
+                {
+                  "code": "TLR.SS",
+                  "title": "Student Strength including doctoral students",
+                  "marks": 20,
+                  "children": [
+                    {
+                      "code": "TLR.SS.NT",
+                      "title": "NT: Total sanctioned approved intake, all UG and PG programmes (number; previous year)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "TLR.SS.NE",
+                      "title": "NE: Total students enrolled, all UG and PG programmes (number; previous year)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "TLR.SS.NP",
+                      "title": "NP: Students enrolled in doctoral programmes till the previous academic year (number; previous year)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                },
+                {
+                  "code": "TLR.FSR",
+                  "title": "Faculty-student ratio with emphasis on permanent faculty",
+                  "marks": 25,
+                  "children": [
+                    {
+                      "code": "TLR.FSR.F",
+                      "title": "F: Full-time regular faculty in the previous year (taught both semesters; PhD and Master degree holders only, Bachelor degree holders not counted) (number; previous year)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "TLR.FSR.N",
+                      "title": "N: NT + NP (total students for the ratio) (number; previous year)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "TLR.FSR.F_CONTRACT",
+                      "title": "F contract: Contract or ad hoc faculty who taught in both semesters (counted with the rule above) (number; previous year)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                },
+                {
+                  "code": "TLR.FQE",
+                  "title": "Combined metric for faculty with PhD and experience",
+                  "marks": 20,
+                  "children": [
+                    {
+                      "code": "TLR.FQE.FRA",
+                      "title": "FRA: Percentage of faculty with PhD (or equivalent) against faculty required or actual, whichever is higher (percent; previous year)",
+                      "metric_type": "quantitative",
+                      "not_confirmed_reason": "The checklist contradicts itself on the PhD percentage. It is divided by the higher of required or actual faculty until checked."
+                    },
+                    {
+                      "code": "TLR.FQE.F1",
+                      "title": "F1: Fraction of faculty with experience up to 8 years (fraction; previous year)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "TLR.FQE.F2",
+                      "title": "F2: Fraction of faculty with experience over 8 and up to 15 years (fraction; previous year)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "TLR.FQE.F3",
+                      "title": "F3: Fraction of faculty with experience over 15 years (fraction; previous year)",
+                      "metric_type": "quantitative"
+                    }
+                  ],
+                  "not_confirmed_reason": "The checklist contradicts itself on the PhD percentage. It is divided by the higher of required or actual faculty until checked."
+                },
+                {
+                  "code": "TLR.FRU",
+                  "title": "Financial resources and their utilisation",
+                  "marks": 20,
+                  "children": [
+                    {
+                      "code": "TLR.FRU.BC",
+                      "title": "BC: Average annual capital expenditure per student, previous three years (excluding new buildings) (rupees per student; 3-year average)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "TLR.FRU.BO",
+                      "title": "BO: Average annual operational (recurring) expenditure per student, previous three years (excluding hostel maintenance and allied services) (rupees per student; 3-year average)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                },
+                {
+                  "code": "TLR.OE",
+                  "title": "Online education: online completion of syllabus and exams, and SWAYAM",
+                  "marks": 10,
+                  "children": [
+                    {
+                      "code": "TLR.OE.OE",
+                      "title": "OE: Online completion of syllabus and exams, and SWAYAM participation (as asked in the NIRF format) (number, percent; previous year)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                },
+                {
+                  "code": "TLR.MIR",
+                  "title": "Multiple entry and exit, Indian knowledge system, regional languages, sustainable living practices",
+                  "marks": 5,
+                  "children": [
+                    {
+                      "code": "TLR.MIR.MEE",
+                      "title": "MEE: Implementation of multiple entry and exit (yes/no; current)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "TLR.MIR.IKS",
+                      "title": "IKS: Courses of the Indian knowledge system introduced (yes/no, number; current)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "TLR.MIR.RL",
+                      "title": "RL: Courses offered in regional languages (yes/no, number; current)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "TLR.MIR.SLP",
+                      "title": "SLP: Sustainable living practices (yes/no; current)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "RP",
+              "title": "Research and Professional Practice",
+              "marks": 100,
+              "weight": 0.3,
+              "children": [
+                {
+                  "code": "RP.PU",
+                  "title": "Combined metric for publications",
+                  "marks": 35,
+                  "children": [
+                    {
+                      "code": "RP.PU.P",
+                      "title": "P: Weighted number of publications, from third-party sources (number; 3 years)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "RP.PU.PRET",
+                      "title": "Pret: Number of retracted publications (number; 3 years)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "RP.PU.FRQ",
+                      "title": "FRQ: Larger of the faculty needed at a 1:15 ratio and the faculty available (number; previous year)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                },
+                {
+                  "code": "RP.QP",
+                  "title": "Combined metric for quality of publications",
+                  "marks": 35,
+                  "children": [
+                    {
+                      "code": "RP.QP.CC",
+                      "title": "CC: Total citation count over the previous three years (number; 3 years)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "RP.QP.TOP25P",
+                      "title": "TOP25P: Citations in the top 25 percentile, averaged over the previous three years (number; 3 years)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "RP.QP.CRET",
+                      "title": "Cret: Total retracted citations over the previous three years (number; 3 years)",
+                      "metric_type": "quantitative"
+                    }
+                  ],
+                  "not_confirmed_reason": "The checklist gives two different QP formulas. The NIRF 2025 Overall one, 20 x f(CC/FRQ) + 20 x f(TOP25P/P) - 5 x f(Cret), is used until checked."
+                },
+                {
+                  "code": "RP.IPR",
+                  "title": "IPR and patents: published and granted",
+                  "marks": 15,
+                  "children": [
+                    {
+                      "code": "RP.IPR.PG",
+                      "title": "PG: Patents granted over the previous three years (number; 3 years)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "RP.IPR.PP",
+                      "title": "PP: Patents published over the previous three years (number; 3 years)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                },
+                {
+                  "code": "RP.FPPP",
+                  "title": "Footprint of projects, professional practice and executive or management development programmes",
+                  "marks": 15,
+                  "children": [
+                    {
+                      "code": "RP.FPPP.RF",
+                      "title": "RF: Average annual research funding received (rupees), institute level, previous three years (rupees; 3-year average)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "RP.FPPP.CF",
+                      "title": "CF: Average annual consultancy amount actually received (rupees), institute level, previous three years (rupees; 3-year average)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "RP.FPPP.EP",
+                      "title": "EP: Average annual earnings from executive or management development programmes, previous three years (rupees; 3-year average)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "GO",
+              "title": "Graduation Outcomes",
+              "marks": 100,
+              "weight": 0.2,
+              "children": [
+                {
+                  "code": "GO.GUE",
+                  "title": "Metric for university examinations",
+                  "marks": 60,
+                  "children": [
+                    {
+                      "code": "GO.GUE.NG",
+                      "title": "Ng: Percentage of students (as a fraction of approved intake), averaged over three years, passing university examinations in the stipulated time (percent; 3-year average)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                },
+                {
+                  "code": "GO.GPHD",
+                  "title": "Metric for number of PhD students graduated",
+                  "marks": 40,
+                  "children": [
+                    {
+                      "code": "GO.GPHD.NPHD",
+                      "title": "Nphd: Average number of PhDs awarded over the previous three years (from the approved annual or convocation report) (number; 3-year average)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "OI",
+              "title": "Outreach and Inclusivity",
+              "marks": 100,
+              "weight": 0.1,
+              "children": [
+                {
+                  "code": "OI.RD",
+                  "title": "Percentage of students from other states and countries (region diversity)",
+                  "marks": 30,
+                  "children": [
+                    {
+                      "code": "OI.RD.OTHER_STATES",
+                      "title": "Other states: Students enrolled from other states, as a fraction of total students (fraction; previous year)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "OI.RD.OTHER_COUNTRIES",
+                      "title": "Other countries: Students enrolled from other countries, as a fraction of total students (fraction; previous year)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                },
+                {
+                  "code": "OI.WD",
+                  "title": "Percentage of women (women diversity)",
+                  "marks": 30,
+                  "children": [
+                    {
+                      "code": "OI.WD.NWS",
+                      "title": "NWS: Percentage of women students (percent; previous year)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "OI.WD.NWF",
+                      "title": "NWF: Percentage of women faculty, including women in senior administrative positions (percent; previous year)",
+                      "metric_type": "quantitative"
+                    }
+                  ],
+                  "not_confirmed_reason": "The WD formula is not printed in the NIRF 2025 Overall document."
+                },
+                {
+                  "code": "OI.ESCS",
+                  "title": "Economically and socially challenged students",
+                  "marks": 20,
+                  "children": [
+                    {
+                      "code": "OI.ESCS.NESC",
+                      "title": "Nesc: Percentage of students given full tuition fee reimbursement by the institution (percent; previous year)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                },
+                {
+                  "code": "OI.PCS",
+                  "title": "Facilities for physically challenged students",
+                  "marks": 20,
+                  "children": [
+                    {
+                      "code": "OI.PCS.FACILITIES",
+                      "title": "Facilities: Answers on the facilities for physically challenged students (yes/no list; current)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "PR",
+              "title": "Perception",
+              "marks": 100,
+              "weight": 0.1,
+              "children": [
+                {
+                  "code": "PR.PR",
+                  "title": "Peer perception: academic peers and employers",
+                  "marks": 100,
+                  "children": [
+                    {
+                      "code": "PR.PR.SURVEY",
+                      "title": "Survey: Peer and employer survey score (NIRF supplies it) (score; current)",
+                      "metric_type": "quantitative"
+                    },
+                    {
+                      "code": "PR.PR.ACCREDITATION",
+                      "title": "Accreditation: Accreditation status and result (30 percent for universities) (text, date; current)",
+                      "metric_type": "quantitative"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

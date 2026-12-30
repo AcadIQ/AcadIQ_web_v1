@@ -9,7 +9,8 @@
 -- Works on an empty project and on one with the earlier Module 1 tables: accounts,
 -- owners, values, sign-ins and changes are moved first, then the old tables are dropped.
 -- What was in the dropped settings tables is kept as rows in activity_log.
--- One transaction: it applies completely or not at all. Safe to run again.
+-- One transaction: it applies completely or not at all. Safe to run again, also after
+-- module2.sql: it never drops the app schema or anything that belongs to Module 2.
 -- Spec: docs/module1-identity/CONTRACT.md
 -- =============================================================================
 
@@ -17,10 +18,43 @@ BEGIN;
 
 SET LOCAL lock_timeout = '10s';
 
--- Functions, views, triggers and policies are rebuilt below; no data lives in this schema.
-DROP SCHEMA IF EXISTS app CASCADE;
-CREATE SCHEMA app;
-COMMENT ON SCHEMA app IS 'Rules of Module 1. Not reachable from the browser.';
+-- Functions, views, triggers and policies are replaced below; no data lives in this schema.
+CREATE SCHEMA IF NOT EXISTS app;
+COMMENT ON SCHEMA app IS 'Rules of the application. Not reachable from the browser.';
+
+-- The earlier Module 1 files defined some of these functions differently. Only while their
+-- tables are still there (so before Module 2 can exist) are the old functions and views
+-- removed, one by one. The setting is read again in section 2.
+DO $$
+DECLARE
+    v_legacy boolean;
+    v_drop   text[];
+    v_sql    text;
+BEGIN
+    v_legacy := to_regclass('public.attributes') IS NULL AND (
+        EXISTS (SELECT 1 FROM information_schema.columns
+                 WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'role')
+        OR EXISTS (SELECT 1 FROM unnest(ARRAY['audit_log', 'login_events', 'ownership_items', 'item_owners', 'submissions',
+                       'password_reset_tokens', 'frameworks', 'institution_settings', 'control_state_extensions',
+                       'executive_observations', 'platform_modules', 'validation_gates']) AS x (name)
+                    WHERE to_regclass('public.' || x.name) IS NOT NULL));
+    PERFORM set_config('module1.legacy', CASE WHEN v_legacy THEN 'on' ELSE 'off' END, true);
+    IF NOT v_legacy THEN
+        RETURN;
+    END IF;
+
+    SELECT array_agg(format('DROP VIEW IF EXISTS app.%I CASCADE', c.relname)) INTO v_drop
+      FROM pg_class c WHERE c.relnamespace = 'app'::regnamespace AND c.relkind = 'v';
+    FOREACH v_sql IN ARRAY COALESCE(v_drop, '{}') LOOP
+        EXECUTE v_sql;
+    END LOOP;
+    SELECT array_agg(format('DROP FUNCTION IF EXISTS app.%I(%s) CASCADE', p.proname, pg_get_function_identity_arguments(p.oid)))
+      INTO v_drop
+      FROM pg_proc p WHERE p.pronamespace = 'app'::regnamespace AND p.prokind = 'f';
+    FOREACH v_sql IN ARRAY COALESCE(v_drop, '{}') LOOP
+        EXECUTE v_sql;
+    END LOOP;
+END $$;
 
 DO $$
 BEGIN
@@ -99,6 +133,10 @@ DECLARE
     v_table text;
     v_rows  jsonb;
 BEGIN
+    IF current_setting('module1.legacy', true) IS DISTINCT FROM 'on' THEN
+        RETURN;
+    END IF;
+
     IF EXISTS (SELECT 1 FROM information_schema.columns
                 WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'role') THEN
         UPDATE public.users SET is_admin = (role::text = 'admin');
@@ -163,19 +201,25 @@ BEGIN
     END LOOP;
 END $$;
 
-DROP VIEW IF EXISTS public.v_ownership_items, public.v_overview_kpis, public.v_data_confidence_mix, public.v_framework_readiness;
-DROP TABLE IF EXISTS
-    public.password_reset_tokens, public.item_owners, public.ownership_items, public.submissions,
-    public.executive_observations, public.control_state_extensions, public.institution_settings,
-    public.platform_modules, public.validation_gates, public.frameworks,
-    public.login_events, public.audit_log;
-DROP TYPE IF EXISTS
-    public.app_role, public.login_result, public.submission_status, public.observation_severity,
-    public.observation_status, public.framework_status, public.ownership_kind;
 DO $$
 BEGIN
-    DROP EXTENSION IF EXISTS btree_gist;
-EXCEPTION WHEN OTHERS THEN NULL; -- something else uses it, or it is not ours to drop
+    IF current_setting('module1.legacy', true) IS DISTINCT FROM 'on' THEN
+        RETURN;
+    END IF;
+
+    DROP VIEW IF EXISTS public.v_ownership_items, public.v_overview_kpis, public.v_data_confidence_mix, public.v_framework_readiness;
+    DROP TABLE IF EXISTS
+        public.password_reset_tokens, public.item_owners, public.ownership_items, public.submissions,
+        public.executive_observations, public.control_state_extensions, public.institution_settings,
+        public.platform_modules, public.validation_gates, public.frameworks,
+        public.login_events, public.audit_log;
+    DROP TYPE IF EXISTS
+        public.app_role, public.login_result, public.submission_status, public.observation_severity,
+        public.observation_status, public.framework_status, public.ownership_kind;
+    BEGIN
+        DROP EXTENSION IF EXISTS btree_gist;
+    EXCEPTION WHEN OTHERS THEN NULL; -- something else uses it, or it is not ours to drop
+    END;
 END $$;
 
 DROP INDEX IF EXISTS public.users_active_admins_idx;
@@ -811,31 +855,40 @@ BEGIN
 END;
 $$;
 
+DROP TRIGGER IF EXISTS trg_users_guard_last_admin ON public.users;
 CREATE TRIGGER trg_users_guard_last_admin
     BEFORE UPDATE OR DELETE ON public.users
     FOR EACH ROW EXECUTE FUNCTION app.guard_last_active_admin();
+DROP TRIGGER IF EXISTS trg_users_guard_admin_fields ON public.users;
 CREATE TRIGGER trg_users_guard_admin_fields
     BEFORE INSERT OR UPDATE ON public.users
     FOR EACH ROW EXECUTE FUNCTION app.guard_user_admin_fields();
+DROP TRIGGER IF EXISTS trg_users_guard_delete ON public.users;
 CREATE TRIGGER trg_users_guard_delete
     BEFORE DELETE ON public.users
     FOR EACH ROW EXECUTE FUNCTION app.guard_user_delete();
+DROP TRIGGER IF EXISTS trg_users_end_access ON public.users;
 CREATE TRIGGER trg_users_end_access
     BEFORE UPDATE OF sessions_valid_after ON public.users
     FOR EACH ROW EXECUTE FUNCTION app.end_user_access();
+DROP TRIGGER IF EXISTS trg_users_end_access_disabled ON public.users;
 CREATE TRIGGER trg_users_end_access_disabled
     BEFORE UPDATE OF active ON public.users
     FOR EACH ROW WHEN (OLD.active AND NOT NEW.active)
     EXECUTE FUNCTION app.end_user_access();
+DROP TRIGGER IF EXISTS trg_users_set_updated_at ON public.users;
 CREATE TRIGGER trg_users_set_updated_at
     BEFORE UPDATE ON public.users
     FOR EACH ROW EXECUTE FUNCTION app.set_updated_at();
+DROP TRIGGER IF EXISTS trg_users_audit_changes ON public.users;
 CREATE TRIGGER trg_users_audit_changes
     AFTER INSERT OR UPDATE OR DELETE ON public.users
     FOR EACH ROW EXECUTE FUNCTION app.audit_user_changes();
+DROP TRIGGER IF EXISTS trg_data_items_set_updated_at ON public.data_items;
 CREATE TRIGGER trg_data_items_set_updated_at
     BEFORE UPDATE ON public.data_items
     FOR EACH ROW EXECUTE FUNCTION app.set_updated_at();
+DROP TRIGGER IF EXISTS trg_activity_log_enforce_timestamp ON public.activity_log;
 CREATE TRIGGER trg_activity_log_enforce_timestamp
     BEFORE INSERT ON public.activity_log
     FOR EACH ROW EXECUTE FUNCTION app.enforce_activity_timestamp();
@@ -887,14 +940,14 @@ $$;
 -- -----------------------------------------------------------------------------
 -- 8. Reading data_items: one row per assignment, one row per entered value
 -- -----------------------------------------------------------------------------
-CREATE VIEW app.v_assignments WITH (security_invoker = true) AS
+CREATE OR REPLACE VIEW app.v_assignments WITH (security_invoker = true) AS
 SELECT i.id AS item_id, a.*
   FROM public.data_items i
  CROSS JOIN LATERAL jsonb_to_recordset(i.owners) AS a (
        id uuid, user_id uuid, kind text, starts_on date, ends_on date,
        revoked_at timestamptz, created_by uuid, created_at timestamptz);
 
-CREATE VIEW app.v_entries WITH (security_invoker = true) AS
+CREATE OR REPLACE VIEW app.v_entries WITH (security_invoker = true) AS
 SELECT i.id AS item_id, i.framework, i.code, i.title, i.unit, e.*
   FROM public.data_items i
  CROSS JOIN LATERAL jsonb_to_recordset(i.entries) AS e (
@@ -903,7 +956,7 @@ SELECT i.id AS item_id, i.framework, i.code, i.title, i.unit, e.*
        verified_by uuid, verified_at timestamptz);
 
 -- Keeps the combined columns well-formed whoever writes them.
-CREATE FUNCTION app.owners_valid(p_owners jsonb)
+CREATE OR REPLACE FUNCTION app.owners_valid(p_owners jsonb)
 RETURNS boolean
 LANGUAGE sql
 IMMUTABLE
@@ -924,7 +977,7 @@ AS $$
                   AND daterange(a.starts_on, a.ends_on, '[]') && daterange(b.starts_on, b.ends_on, '[]'));
 $$;
 
-CREATE FUNCTION app.entries_valid(p_entries jsonb)
+CREATE OR REPLACE FUNCTION app.entries_valid(p_entries jsonb)
 RETURNS boolean
 LANGUAGE sql
 IMMUTABLE
@@ -937,6 +990,9 @@ AS $$
             OR COALESCE(e.j ->> 'status', '') NOT IN ('draft', 'submitted', 'verified', 'needs_review', 'rejected'));
 $$;
 
+ALTER TABLE public.data_items
+    DROP CONSTRAINT IF EXISTS data_items_owners_chk,
+    DROP CONSTRAINT IF EXISTS data_items_entries_chk;
 ALTER TABLE public.data_items
     ADD CONSTRAINT data_items_owners_chk  CHECK (app.owners_valid(owners)),
     ADD CONSTRAINT data_items_entries_chk CHECK (app.entries_valid(entries));
@@ -1027,7 +1083,7 @@ END;
 $$;
 
 -- One row per active item, with its current (or next) people and the latest value of one period.
-CREATE FUNCTION app.items(p_period text)
+CREATE OR REPLACE FUNCTION app.items(p_period text)
 RETURNS TABLE (
     id uuid, code text, title text, framework text, unit text,
     owner_id uuid, owner_name text, deputy_id uuid, deputy_name text, start_date date, end_date date,
@@ -1090,7 +1146,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION app.new_assignment(p_user uuid, p_kind text, p_start date, p_end date)
+CREATE OR REPLACE FUNCTION app.new_assignment(p_user uuid, p_kind text, p_start date, p_end date)
 RETURNS jsonb
 LANGUAGE sql
 VOLATILE
@@ -1357,7 +1413,7 @@ END;
 $$;
 
 -- Replaces the entry with the same id, or adds it.
-CREATE FUNCTION app.put_entry(p_item uuid, p_entry jsonb)
+CREATE OR REPLACE FUNCTION app.put_entry(p_item uuid, p_entry jsonb)
 RETURNS void
 LANGUAGE sql
 VOLATILE
@@ -1374,7 +1430,7 @@ AS $$
 $$;
 
 -- The latest entry of an item in one period, or NULL.
-CREATE FUNCTION app.latest_entry(p_entries jsonb, p_period text)
+CREATE OR REPLACE FUNCTION app.latest_entry(p_entries jsonb, p_period text)
 RETURNS jsonb
 LANGUAGE sql
 STABLE
@@ -1387,7 +1443,7 @@ AS $$
 $$;
 
 -- Always later than the newest entry of the item, so it is the latest one.
-CREATE FUNCTION app.new_entry(p_entries jsonb, p_period text, p_value text, p_evidence text, p_status text)
+CREATE OR REPLACE FUNCTION app.new_entry(p_entries jsonb, p_period text, p_value text, p_evidence text, p_status text)
 RETURNS jsonb
 LANGUAGE sql
 VOLATILE
@@ -1401,7 +1457,7 @@ AS $$
                   FROM jsonb_array_elements(p_entries) AS e (j))) AS at) t;
 $$;
 
-CREATE FUNCTION app.save_item_value(p_item uuid, p_period text, p_value text, p_evidence text)
+CREATE OR REPLACE FUNCTION app.save_item_value(p_item uuid, p_period text, p_value text, p_evidence text)
 RETURNS uuid
 LANGUAGE plpgsql
 VOLATILE
@@ -1430,9 +1486,9 @@ BEGIN
             ERRCODE = 'P0400', MESSAGE = 'No reporting cycle is set.', DETAIL = 'bad_request';
     END IF;
 
-    -- A verified value is never changed: a new entry is added after it.
+    -- A value that is or once was verified is never changed: a new entry is added after it.
     v_last := app.latest_entry(v_item.entries, p_period);
-    IF v_last ->> 'status' <> 'verified' THEN
+    IF v_last ->> 'status' <> 'verified' AND NOT COALESCE((v_last ->> 'was_verified')::boolean, false) THEN
         v_entry := v_last || jsonb_build_object('value', p_value, 'evidence', v_evidence, 'status', 'submitted',
             'review_note', '', 'submitted_by', app.current_user_id(), 'updated_at', clock_timestamp(),
             'verified_by', NULL, 'verified_at', NULL);
@@ -1451,7 +1507,7 @@ END;
 $$;
 
 -- Adds an entry by framework and code. An admin may name an item that does not exist yet.
-CREATE FUNCTION app.submit_entry(
+CREATE OR REPLACE FUNCTION app.submit_entry(
     p_framework text, p_code text, p_title text, p_unit text,
     p_period text, p_value text, p_evidence text, p_status text
 )
@@ -1489,7 +1545,7 @@ $$;
 
 -- Admin decision on one entry. p_seen is the updated_at the admin was looking at: a value
 -- that changed in the meantime is never verified unseen. NULL skips that check.
-CREATE FUNCTION app.set_entry_status(p_entry uuid, p_status text, p_note text, p_seen timestamptz)
+CREATE OR REPLACE FUNCTION app.set_entry_status(p_entry uuid, p_status text, p_note text, p_seen timestamptz)
 RETURNS uuid
 LANGUAGE plpgsql
 VOLATILE
@@ -1538,7 +1594,7 @@ END;
 $$;
 
 -- Verifies the latest value of an item.
-CREATE FUNCTION app.verify_item_value(p_item uuid, p_period text, p_seen timestamptz)
+CREATE OR REPLACE FUNCTION app.verify_item_value(p_item uuid, p_period text, p_seen timestamptz)
 RETURNS uuid
 LANGUAGE plpgsql
 VOLATILE
@@ -1565,25 +1621,31 @@ $$;
 -- -----------------------------------------------------------------------------
 -- 11. The items Module 1 starts with (no values, no people)
 -- -----------------------------------------------------------------------------
-INSERT INTO public.data_items (framework, code, title, unit) VALUES
-    ('NAAC',       '2.4.2',   'Full-time teachers with PhD',                     '%'),
-    ('NAAC',       '2.2.2',   'Student-Full-time teacher ratio',                 'ratio'),
-    ('NAAC',       '3.1.1',   'Extramural research funding received',            'INR Cr'),
-    ('NAAC',       '3.4.3',   'Extension and outreach programmes conducted',     'count'),
-    ('NAAC',       '5.2.1',   'Graduating students placed or progressed',        '%'),
-    ('NIRF',       'TLR-FSR', 'Faculty-Student Ratio score input',               'ratio'),
-    ('NIRF',       'RP-PU',   'Indexed publications (Scopus / WoS)',             'papers'),
-    ('NIRF',       'GO-GPH',  'Graduating students median salary',               'INR LPA'),
-    ('ESG',        'ENV-01',  'Renewable energy share of campus demand',         '%'),
-    ('ESG',        'ENV-04',  'Treated wastewater recycled on campus',           '%'),
-    ('ESG',        'SOC-02',  'First-generation learner scholarship coverage',   '%'),
-    ('AQAR',       'AQ-1.1',  'Curriculum revision coverage across programmes',  '%'),
-    ('AQAR',       'AQ-6.5',  'IQAC quality audit cycles completed',             'cycles'),
-    ('IQAC',       'IQ-01',   'Departmental quality leads onboarded',            '%'),
-    ('IQAC',       'IQ-02',   'Student feedback synthesis completion',           '%'),
-    ('GOVERNANCE', 'GOV-01',  'DPDP 2023 data minimisation audit sign-off',      '%'),
-    ('GOVERNANCE', 'GOV-03',  'Statutory committee meeting minutes archived',    'meetings')
-ON CONFLICT (framework, code) DO NOTHING;
+-- Only for a new database. Not once Module 2 is installed, where items come from the dictionary.
+DO $$
+BEGIN
+    IF to_regclass('public.attributes') IS NOT NULL OR EXISTS (SELECT 1 FROM public.data_items) THEN
+        RETURN;
+    END IF;
+    INSERT INTO public.data_items (framework, code, title, unit) VALUES
+        ('NAAC',       '2.4.2',   'Full-time teachers with PhD',                     '%'),
+        ('NAAC',       '2.2.2',   'Student-Full-time teacher ratio',                 'ratio'),
+        ('NAAC',       '3.1.1',   'Extramural research funding received',            'INR Cr'),
+        ('NAAC',       '3.4.3',   'Extension and outreach programmes conducted',     'count'),
+        ('NAAC',       '5.2.1',   'Graduating students placed or progressed',        '%'),
+        ('NIRF',       'TLR-FSR', 'Faculty-Student Ratio score input',               'ratio'),
+        ('NIRF',       'RP-PU',   'Indexed publications (Scopus / WoS)',             'papers'),
+        ('NIRF',       'GO-GPH',  'Graduating students median salary',               'INR LPA'),
+        ('ESG',        'ENV-01',  'Renewable energy share of campus demand',         '%'),
+        ('ESG',        'ENV-04',  'Treated wastewater recycled on campus',           '%'),
+        ('ESG',        'SOC-02',  'First-generation learner scholarship coverage',   '%'),
+        ('AQAR',       'AQ-1.1',  'Curriculum revision coverage across programmes',  '%'),
+        ('AQAR',       'AQ-6.5',  'IQAC quality audit cycles completed',             'cycles'),
+        ('IQAC',       'IQ-01',   'Departmental quality leads onboarded',            '%'),
+        ('IQAC',       'IQ-02',   'Student feedback synthesis completion',           '%'),
+        ('GOVERNANCE', 'GOV-01',  'DPDP 2023 data minimisation audit sign-off',      '%'),
+        ('GOVERNANCE', 'GOV-03',  'Statutory committee meeting minutes archived',    'meetings');
+END $$;
 
 -- -----------------------------------------------------------------------------
 -- 12. Privileges and row level security

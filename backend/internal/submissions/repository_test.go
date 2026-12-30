@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/db"
+	"github.com/AcadIQ/AcadIQ_web_v1/backend/internal/ownership"
 )
 
 type recordedQuery struct {
@@ -393,24 +394,67 @@ func TestPGRepository_ChangesRunOneFunctionAndReturnTheEntry(t *testing.T) {
 	for name, call := range calls {
 		for _, refused := range []error{nil, refusal} {
 			t.Run(fmt.Sprintf("%s, refused %v", name, refused != nil), func(t *testing.T) {
+				// The dictionary is installed and the app's own check, if any, refuses nothing.
 				tx := &fakeTx{queryRowFn: func(sql string, _ ...any) pgx.Row {
-					if strings.Contains(sql, call.function) {
+					switch {
+					case strings.Contains(sql, "to_regclass"):
+						return &fakeRow{values: []any{true}}
+					case strings.Contains(sql, "item_inactive"):
+						return &fakeRow{err: pgx.ErrNoRows}
+					case strings.Contains(sql, call.function):
 						return &fakeRow{values: []any{testSubID}, err: refused}
 					}
 					return &fakeRow{values: submissionToRowValues(record)}
 				}}
 				runner := &fakeTxRunner{tx: tx}
 				got, err := call.run(NewPGRepository(runner))
-				if !errors.Is(err, refused) || runner.gotUserID != testOwnerID || !slices.Equal(tx.queries[0].args, call.args) {
-					t.Fatalf("err=%v user=%q args=%v", err, runner.gotUserID, tx.queries[0].args)
+				at := slices.IndexFunc(tx.queries, func(q recordedQuery) bool { return strings.Contains(q.sql, call.function) })
+				if at < 0 || !errors.Is(err, refused) || runner.gotUserID != testOwnerID || !slices.Equal(tx.queries[at].args, call.args) {
+					t.Fatalf("err=%v user=%q queries=%+v", err, runner.gotUserID, tx.queries)
 				}
-				if refused == nil && (got.ID != testSubID || got.SubmittedByName != "Dr. Owner" || len(tx.queries) != 2 || !slices.Equal(tx.queries[1].args, []any{testSubID})) {
+				after := tx.queries[at+1:]
+				if refused == nil && (got.ID != testSubID || got.SubmittedByName != "Dr. Owner" || len(after) != 1 || !slices.Equal(after[0].args, []any{testSubID})) {
 					t.Fatalf("got %+v after %+v", got, tx.queries)
 				}
-				if refused != nil && len(tx.queries) != 1 {
+				if refused != nil && len(after) != 0 {
 					t.Fatal("a refused change must stop there")
 				}
 			})
 		}
+	}
+}
+
+func TestPGRepository_AppChecksRefuseBeforeTheDatabaseFunction(t *testing.T) {
+	changes := map[string]struct {
+		code string
+		run  func(*PGRepository) error
+	}{
+		"create unknown item": {"unknown_item", func(r *PGRepository) error {
+			_, err := r.Create(context.Background(), testOwnerID, ValidatedSubmission{FrameworkCode: "NAAC", ElementCode: "9.9.9"})
+			return err
+		}},
+		"create inactive item": {"item_inactive", func(r *PGRepository) error {
+			_, err := r.Create(context.Background(), testOwnerID, ValidatedSubmission{FrameworkCode: "NAAC", ElementCode: "2.2.2"})
+			return err
+		}},
+		"reopen verified entry": {"verified_value_locked", func(r *PGRepository) error {
+			_, err := r.UpdateStatus(context.Background(), testOwnerID, UpdateStatusInput{ID: testSubID, Status: "submitted"})
+			return err
+		}},
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			tx := &fakeTx{queryRowFn: func(sql string, _ ...any) pgx.Row {
+				if strings.Contains(sql, "to_regclass") {
+					return &fakeRow{values: []any{true}}
+				}
+				return &fakeRow{values: []any{change.code}}
+			}}
+			err := change.run(NewPGRepository(&fakeTxRunner{tx: tx}))
+			apiErr, ok := ownership.AsError(err)
+			if !ok || apiErr.Code != change.code || len(tx.queries) != 2 || len(tx.execCalls) != 0 {
+				t.Fatalf("err=%v queries=%+v", err, tx.queries)
+			}
+		})
 	}
 }
