@@ -128,12 +128,22 @@ export function DashboardShell({
 
   if (session.status === "loading") {
     return (
-      <div
-        role="status"
-        aria-live="polite"
-        className="min-h-screen flex items-center justify-center bg-[#F8FAFC] px-4 text-sm font-medium text-[#011F7B]"
-      >
-        Verifying institutional session...
+      <div className="min-h-screen flex bg-[#F8FAFC] text-[#0F172A]">
+        <SidebarNav
+          activeModuleId={activeModuleId}
+          institutionName={preferredInstitutionName}
+          briefLabel={briefLabel}
+          showAdminLink={activeRole === "admin"}
+          mobileOpen={mobileOpen}
+          onCloseMobile={() => setMobileOpen(false)}
+        />
+        <main
+          role="status"
+          aria-live="polite"
+          className="flex-1 flex items-center justify-center p-8 text-sm font-medium text-[#011F7B]"
+        >
+          Verifying institutional session...
+        </main>
       </div>
     );
   }

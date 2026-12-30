@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import { DashboardShell } from "@/components/dashboard/DashboardShell";
@@ -102,7 +103,7 @@ const MODULE_VIEW_CONFIG: Record<
   },
 };
 
-export default async function ModulePreviewPage({
+async function ModulePreviewContent({
   params,
 }: {
   params: Promise<{ module: string }>;
@@ -128,5 +129,23 @@ export default async function ModulePreviewPage({
     >
       {config ? config.renderView() : <ModuleWorkspaceView moduleEntry={mod} />}
     </DashboardShell>
+  );
+}
+
+export default function ModulePreviewPage({
+  params,
+}: {
+  params: Promise<{ module: string }>;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] text-sm text-[#64748B]">
+          Loading module...
+        </div>
+      }
+    >
+      <ModulePreviewContent params={params} />
+    </Suspense>
   );
 }

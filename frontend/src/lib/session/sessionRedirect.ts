@@ -21,7 +21,7 @@ function isUnder(path: string, parent: string): boolean {
 }
 
 export function getRoleHomePath(role: Module1Role | null): string {
-  return role === "admin" ? ADMIN_PATH : "/home";
+  return role === "admin" ? "/dashboard" : "/home";
 }
 
 /** Accepts only a path on this site, so a crafted link cannot send people elsewhere. */

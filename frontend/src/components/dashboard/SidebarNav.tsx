@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Lock, LogIn, LogOut, SlidersHorizontal, UserCheck, X } from "lucide-react";
@@ -49,6 +49,32 @@ function SidebarContent({
   showCloseButton = false,
   onCloseMobile,
 }: SidebarContentProps) {
+  const navRef = useRef<HTMLElement | null>(null);
+
+  const saveScrollPosition = useCallback(() => {
+    if (typeof window === "undefined" || !navRef.current) return;
+    try {
+      window.sessionStorage.setItem(
+        "acadiq_sidebar_scroll_v1",
+        String(navRef.current.scrollTop),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (typeof window === "undefined" || !navRef.current) return;
+    try {
+      const saved = window.sessionStorage.getItem("acadiq_sidebar_scroll_v1");
+      if (saved !== null) {
+        navRef.current.scrollTop = Number(saved) || 0;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [showAdminLink, activeModuleId, pathname]);
+
   return (
     <div className="flex h-full flex-col bg-[#011F7B] text-white">
       {/* Brand Header */}
@@ -88,7 +114,9 @@ function SidebarContent({
 
       {/* Scrollable Modules Navigation */}
       <nav
+        ref={navRef}
         aria-label="Platform modules"
+        onScroll={saveScrollPosition}
         className="flex-1 overflow-y-auto px-2 py-3.5"
       >
         <div className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/75">
@@ -112,7 +140,11 @@ function SidebarContent({
               <li key={mod.id}>
                 <Link
                   href={mod.href}
-                  onClick={onCloseMobile}
+                  scroll={false}
+                  onClick={() => {
+                    saveScrollPosition();
+                    onCloseMobile?.();
+                  }}
                   aria-current={isActive ? "page" : undefined}
                   aria-disabled={isLocked ? "true" : undefined}
                   title={isLocked ? "Restricted for previewed role" : undefined}

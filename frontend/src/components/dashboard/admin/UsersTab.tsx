@@ -73,16 +73,18 @@ export interface UsersTabProps {
   currentUserId?: string;
 }
 
-/** Admin and Owner, plus the older role a user still has, which cannot be picked again. */
+/** Admin and Owner on real backend; all 5 roles in local mock mode. */
 function RoleSelectOptions({ current }: { current?: AppRole }) {
+  const mockMode = isUsingMockBackend();
+  const options = mockMode ? ALL_ROLE_OPTIONS : ASSIGNABLE_ROLE_OPTIONS;
   return (
     <>
-      {current && !isAssignableRole(current) && (
+      {!mockMode && current && !isAssignableRole(current) && (
         <option value={current} disabled>
           {getRoleLabel(current)}
         </option>
       )}
-      {ASSIGNABLE_ROLE_OPTIONS.map((opt) => (
+      {options.map((opt) => (
         <option key={opt.value} value={opt.value}>
           {opt.label}
         </option>

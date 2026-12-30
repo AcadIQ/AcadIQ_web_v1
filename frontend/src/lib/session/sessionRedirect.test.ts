@@ -39,7 +39,7 @@ describe("session redirects", () => {
   });
 
   it("sends each role to a page it may open", () => {
-    expect(resolvePostLoginPath("admin", null)).toBe("/dashboard/admin");
+    expect(resolvePostLoginPath("admin", null)).toBe("/dashboard");
     expect(resolvePostLoginPath("owner", null)).toBe("/home");
     expect(resolvePostLoginPath("owner", "/profile")).toBe("/profile");
     expect(resolvePostLoginPath("owner", "/dashboard/admin/ownership")).toBe(

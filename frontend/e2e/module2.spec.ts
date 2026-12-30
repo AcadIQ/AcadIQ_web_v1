@@ -22,7 +22,7 @@ test.describe("Module 2 Element Registry E2E + Accessibility", () => {
     page,
   }) => {
     await signInAs(page, "admin-a@christ.edu");
-    await page.waitForURL("**/dashboard/admin**");
+    await page.waitForURL("**/dashboard**");
 
     await page.goto("/dashboard/elements");
     await expect(
@@ -128,7 +128,7 @@ test.describe("Module 2 Element Registry E2E + Accessibility", () => {
     page,
   }) => {
     await signInAs(page, "admin-a@christ.edu");
-    await page.waitForURL("**/dashboard/admin**");
+    await page.waitForURL("**/dashboard**");
 
     // Derived values
     await page.goto("/dashboard/elements/derived");
