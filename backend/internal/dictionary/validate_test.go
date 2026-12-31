@@ -207,6 +207,7 @@ func TestAsErrorMatchesContract(t *testing.T) {
 		"invalid_value":         {"P0400", 400, "This value does not fit the attribute's type or range."},
 		"evidence_required":     {"P0400", 400, "Add an evidence note for this value."},
 		"calculated_value":      {"P0409", 409, "This is a calculated value. Enter the values it is calculated from."},
+		"values_do_not_fit":     {"P0409", 409, "Some values on this item do not fit the attribute. Correct or reject them first."},
 		"unknown_item":          {"P0404", 404, "There is no item with this code. Ask an administrator to add it."},
 	}
 	if len(want) != len(errorDefinitions) {

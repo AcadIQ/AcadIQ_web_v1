@@ -737,11 +737,13 @@ func (r *PGRepository) MapItem(ctx context.Context, userID, itemID, attributeID 
 func checkMapping(ctx context.Context, tx pgx.Tx, itemID, attributeID string) error {
 	var attributeOn bool
 	var attributeUnit string
+	var current AttributeVersion
 	err := tx.QueryRow(ctx, `
-		SELECT a.active, u.code FROM public.attributes a
+		SELECT a.active, u.code, v.value_type, v.min_value::float8, v.max_value::float8 FROM public.attributes a
 		JOIN public.attribute_versions v ON v.attribute_id = a.id
 		JOIN public.units u ON u.id = v.unit_id
-		WHERE a.id = $1::uuid ORDER BY v.version_no DESC LIMIT 1`, attributeID).Scan(&attributeOn, &attributeUnit)
+		WHERE a.id = $1::uuid ORDER BY v.version_no DESC LIMIT 1`, attributeID).Scan(
+		&attributeOn, &attributeUnit, &current.ValueType, &current.MinValue, &current.MaxValue)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return newError(CodeNotFound, "")
 	}
@@ -782,6 +784,28 @@ func checkMapping(ctx context.Context, tx pgx.Tx, itemID, attributeID string) er
 	}
 	if unit != strings.ToLower(attributeUnit) {
 		return newError(CodeUnitMismatch, "")
+	}
+	return checkEntryValues(ctx, tx, itemID, current)
+}
+
+func scanValue(row pgx.Row, v *string) error { return row.Scan(v) }
+
+// checkEntryValues refuses an item holding a value that does not fit v. Rejected and ever
+// verified entries are not looked at, so rejecting or correcting a value unblocks the mapping.
+func checkEntryValues(ctx context.Context, tx pgx.Tx, itemID string, v AttributeVersion) error {
+	values, err := collect(ctx, tx, scanValue, `
+		SELECT COALESCE(e.j ->> 'value', '')
+		FROM public.data_items i CROSS JOIN LATERAL jsonb_array_elements(i.entries) AS e (j)
+		WHERE i.id = $1::uuid
+			AND COALESCE(e.j ->> 'status', '') NOT IN ('rejected', 'verified')
+			AND NOT COALESCE((e.j ->> 'was_verified')::boolean, false)`, itemID)
+	if err != nil {
+		return err
+	}
+	for _, value := range values {
+		if CheckValue(v, value) != nil {
+			return newError(CodeValuesDoNotFit, "")
+		}
 	}
 	return nil
 }

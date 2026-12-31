@@ -35,6 +35,7 @@ const (
 	CodeInvalidValue        = "invalid_value"
 	CodeEvidenceRequired    = "evidence_required"
 	CodeCalculatedValue     = "calculated_value"
+	CodeValuesDoNotFit      = "values_do_not_fit"
 )
 
 // Error is a dictionary failure whose code and message are safe to show to the client.
@@ -81,6 +82,7 @@ var errorDefinitions = map[string]errorDefinition{
 	CodeInvalidValue:        {"P0400", http.StatusBadRequest, "This value does not fit the attribute's type or range."},
 	CodeEvidenceRequired:    {"P0400", http.StatusBadRequest, "Add an evidence note for this value."},
 	CodeCalculatedValue:     {"P0409", http.StatusConflict, "This is a calculated value. Enter the values it is calculated from."},
+	CodeValuesDoNotFit:      {"P0409", http.StatusConflict, "Some values on this item do not fit the attribute. Correct or reject them first."},
 	CodeUnknownItem:         {"P0404", http.StatusNotFound, "There is no item with this code. Ask an administrator to add it."},
 }
 

@@ -378,6 +378,7 @@ BEGIN
         WHEN 'item_frozen'          THEN v_message := 'This old percentage or ratio item takes no new values.';
         WHEN 'unit_locked'          THEN v_message := 'Values exist, so the unit and type cannot change.';
         WHEN 'unit_mismatch'        THEN v_message := 'This item''s values use a different unit from the attribute.';
+        WHEN 'values_do_not_fit'    THEN v_message := 'Some values on this item do not fit the attribute. Correct or reject them first.';
         WHEN 'verified_value_locked' THEN v_message := 'A verified value cannot be reopened. Save a new value instead.';
     END CASE;
     RAISE EXCEPTION USING ERRCODE = v_state, MESSAGE = COALESCE(p_message, v_message), DETAIL = p_code;
@@ -2040,6 +2041,18 @@ BEGIN
            SELECT lower(u.code) FROM public.attribute_versions v JOIN public.units u ON u.id = v.unit_id
             WHERE v.attribute_id = dict_map_item.attribute ORDER BY v.version_no DESC LIMIT 1) THEN
         PERFORM app.dict_fail('unit_mismatch');
+    END IF;
+    -- A rejected or once verified entry never blocks: rejecting or correcting a value frees the mapping.
+    IF EXISTS (
+        SELECT 1
+          FROM (SELECT v.value_type, v.min_value, v.max_value FROM public.attribute_versions v
+                 WHERE v.attribute_id = dict_map_item.attribute ORDER BY v.version_no DESC LIMIT 1) d,
+               jsonb_array_elements(v_item.entries) AS e (j)
+         WHERE COALESCE(e.j ->> 'status', '') NOT IN ('rejected', 'verified')
+           AND NOT COALESCE((e.j ->> 'was_verified')::boolean, false)
+           AND NOT app.dict_value_fits(e.j ->> 'value', d.value_type, d.min_value, d.max_value))
+    THEN
+        PERFORM app.dict_fail('values_do_not_fit');
     END IF;
 
     IF v_from.id IS NOT NULL THEN

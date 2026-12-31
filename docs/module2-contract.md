@@ -382,6 +382,7 @@ Body: `{"error": code, "message": text}`. Database functions raise the SQLSTATE 
 | `invalid_value` | P0400 / 400 | This value does not fit the attribute's type or range. |
 | `evidence_required` | P0400 / 400 | Add an evidence note for this value. |
 | `calculated_value` | P0409 / 409 | This is a calculated value. Enter the values it is calculated from. |
+| `values_do_not_fit` | P0409 / 409 | Some values on this item do not fit the attribute. Correct or reject them first. |
 
 Password change adds `current_password_wrong` (400, "Your current password is not correct."), rate limited like sign-in.
 
@@ -470,6 +471,8 @@ No row and no entry is deleted.
 **Typing a calculated value** gives `calculated_value` instead of `unknown_item`: when no `data_items` row has that framework and code, and the code is a derived value's code, or a code mapped to a derived value in a published, current version of the format whose code equals the framework. Database (`data_items` insert trigger) and app.
 
 **Mapping an old item** (`dict_map_item`) refuses any difference between the item's unit and the attribute's unit code, with or without entries (`unit_mismatch`). Replaces the second half of that rule in 8a. When both apply, `item_already_linked` is raised before `unit_mismatch`, in the app and in the database.
+
+**Mapping checks the values already there** (`values_do_not_fit`). `dict_map_item` refuses an item when any of its entries does not fit the current attribute version's type and range. Entries that are `rejected`, `verified` or marked `was_verified` are not looked at, so rejecting or correcting a value always unblocks the mapping. Evidence notes are not looked at. Raised after `unit_mismatch`. App and database.
 
 ---
 

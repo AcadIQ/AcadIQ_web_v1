@@ -483,6 +483,30 @@ func TestFullStackModule2(t *testing.T) {
 		f.want(f.call(admin, "POST", "/workspace/items/"+item+"/verify", map[string]any{"seen_at": lastEdited}), 200, "")
 	})
 
+	step("mapping checks the values already there", func(f *fullStack) {
+		def := definition("Fitted value")
+		def["max_value"] = 10
+		fitted := id(f, f.want(f.call(admin, "POST", "/elements", map[string]any{"code": "M2_FITTED", "definition": def}), 201, ""))
+		old := strings.SplitN(scalar(f, `SELECT id::text || '|' || framework || '|' || code FROM public.data_items
+			WHERE framework <> 'DICTIONARY' AND attribute_id IS NULL AND active AND NOT entries_frozen
+			AND jsonb_array_length(entries) = 0 AND jsonb_array_length(owners) = 0
+			AND unit NOT IN ('%', 'percent', 'ratio') ORDER BY code LIMIT 1`), "|", 3)
+		item, framework, code := old[0], old[1], old[2]
+		f.exec(`UPDATE public.data_items SET unit = 'count' WHERE id = $1`, item)
+		entry := id(f, f.want(f.call(admin, "POST", "/submissions", map[string]any{"framework_code": framework, "element_code": code,
+			"metric_label": "Old", "metric_value": "11", "reporting_period": "2024-25", "status": "submitted"}), 201, ""))
+		mapIt := func() fsResponse {
+			return f.call(admin, "POST", "/items/"+item+"/map", map[string]string{"attribute_id": fitted})
+		}
+		r := f.want(mapIt(), 409, "values_do_not_fit")
+		if r.body["message"] != "Some values on this item do not fit the attribute. Correct or reject them first." {
+			f.t.Errorf("message: %s", r.raw)
+		}
+		internal(f, r)
+		f.want(f.call(admin, "PATCH", "/submissions/"+entry+"/status", map[string]any{"status": "rejected", "review_note": "Wrong"}), 200, "")
+		f.want(mapIt(), 204, "")
+	})
+
 	step("a calculated value is not typed in", func(f *fullStack) {
 		send := func(framework, code string) fsResponse {
 			return f.call(admin, "POST", "/submissions", map[string]any{"framework_code": framework, "element_code": code,

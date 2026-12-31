@@ -325,9 +325,105 @@ BEGIN
     PERFORM app.dict_save_unit(NULL, 'meetings', false, true);
     PERFORM t.mk_attr('MAP_MEET', 'meetings'), t.mk_attr('MAP_COUNT');
     PERFORM t.err(format('SELECT app.dict_map_item(%L, t.aid(''MAP_COUNT''))', free), 'P0409', 'unit_mismatch', 'free item, different unit, no values');
+    -- GOV-03 still holds the submitted 'about 1,000' of section 1: rejecting it unblocks the mapping
+    PERFORM t.err(format('SELECT app.dict_map_item(%L, t.aid(''MAP_MEET''))', linked), 'P0409', 'values_do_not_fit', 'a word waiting on an item mapped to a count');
+    EXECUTE t.status(linked, 'P', 'rejected');
     PERFORM app.dict_map_item(linked, t.aid('MAP_MEET'));
+    PERFORM t.chk(t.entry(linked, 'P') ->> 'value' = 'about 1,000', 'the rejected value is kept as it was');
     PERFORM t.err(format('SELECT app.dict_map_item(%L, t.aid(''MAP_COUNT''))', linked), 'P0409', 'item_already_linked', 'item already linked, and units differ');
     PERFORM t.err(format('SELECT app.dict_map_item(%L, t.aid(''MAP_MEET''))', free), 'P0409', 'item_already_linked', 'attribute already has a used item, and units differ');
+END $$;
+
+-- 9. Mapping checks the values already there (values_do_not_fit), after unit_mismatch
+RESET ROLE;
+-- p_sql must succeed; what it did is undone.
+CREATE FUNCTION t.would(p_sql text, p_label text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    BEGIN
+        EXECUTE p_sql;
+        RAISE EXCEPTION 'undo' USING ERRCODE = 'P0998';
+    EXCEPTION
+        WHEN SQLSTATE 'P0998' THEN NULL;
+        WHEN OTHERS THEN PERFORM t.chk(false, format('%s: %s %s', p_label, SQLSTATE, SQLERRM));
+    END;
+END $$;
+-- Replaces the entries of an item with values from before it had an attribute (triggers off).
+-- Each is {"value", "status"} and optionally {"was_verified"}. Call as the table owner.
+CREATE FUNCTION t.hold(p_item uuid, p_entries jsonb) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    SET LOCAL session_replication_role = replica;
+    UPDATE public.data_items SET entries = (
+        SELECT jsonb_agg(app.new_entry('[]', 'P' || e.n, e.j ->> 'value', '', e.j ->> 'status')
+                         || (e.j - 'value' - 'status') ORDER BY e.n)
+          FROM jsonb_array_elements(p_entries) WITH ORDINALITY AS e (j, n)) WHERE id = p_item;
+    SET LOCAL session_replication_role = origin;
+END $$;
+
+DO $$
+DECLARE i uuid; q text; wrong text; st text; v text; r record; before jsonb;
+BEGIN
+    PERFORM t.act(t.u('a'));
+    i := t.itm('AQ-6.5', 'AQAR');        -- unit cycles, not linked
+    PERFORM app.dict_save_unit(NULL, 'cycles', false, true);
+    PERFORM app.dict_create_attribute('FIT_COUNT', t.adef('Fit', 'cycles', '{"min_value": 2, "max_value": 100, "evidence_required": true}'));
+    -- the current version counts, not the first one
+    PERFORM app.dict_add_attribute_version(t.aid('FIT_COUNT'), 1, t.adef('Fit', 'cycles', '{"min_value": 2, "max_value": 10, "evidence_required": true}'));
+    q := format('SELECT app.dict_map_item(%L, t.aid(''FIT_COUNT''))', i);
+
+    FOREACH v IN ARRAY ARRAY['about five', '1,000', '2.5', '1', '50'] LOOP
+        FOREACH st IN ARRAY ARRAY['submitted', 'draft', 'needs_review'] LOOP
+            RESET ROLE;
+            PERFORM t.hold(i, jsonb_build_array(jsonb_build_object('value', v, 'status', st)));
+            PERFORM t.act(t.u('a'));
+            PERFORM t.err(q, 'P0409', 'values_do_not_fit', format('%s value %s blocks mapping', st, v));
+        END LOOP;
+        FOR r IN SELECT * FROM (VALUES ('rejected', '{"status": "rejected"}'::jsonb), ('verified', '{"status": "verified"}'),
+                                       ('verified, marked', '{"status": "verified", "was_verified": true}'),
+                                       ('needs_review, was verified', '{"status": "needs_review", "was_verified": true}'),
+                                       ('rejected, was verified', '{"status": "rejected", "was_verified": true}')) AS x (label, j) LOOP
+            RESET ROLE;
+            PERFORM t.hold(i, jsonb_build_array(r.j || jsonb_build_object('value', v)));
+            PERFORM t.act(t.u('a'));
+            PERFORM t.would(q, format('%s value %s does not block', r.label, v));
+        END LOOP;
+    END LOOP;
+
+    -- values that fit never block, in any status, and evidence notes are not looked at
+    RESET ROLE;
+    PERFORM t.hold(i, '[{"value": "2", "status": "submitted"}, {"value": "10", "status": "draft"}, {"value": "5", "status": "needs_review"}]');
+    PERFORM t.act(t.u('a'));
+    PERFORM t.would(q, 'fitting values without evidence notes');
+    -- one bad value among good and ignored ones is enough
+    RESET ROLE;
+    PERFORM t.hold(i, '[{"value": "5", "status": "submitted"}, {"value": "x", "status": "rejected"}, {"value": "y", "status": "verified"}, {"value": "11", "status": "draft"}]');
+    PERFORM t.act(t.u('a'));
+    PERFORM t.err(q, 'P0409', 'values_do_not_fit', 'one bad value among others');
+
+    -- order: unit_mismatch and item_already_linked come first
+    PERFORM t.mk_attr('FIT_OTHER', 'count');
+    PERFORM t.err(format('SELECT app.dict_map_item(%L, t.aid(''FIT_OTHER''))', i), 'P0409', 'unit_mismatch', 'order: unit before values');
+    PERFORM t.err(format('SELECT app.dict_map_item(%L, t.aid(''MAP_MEET''))', i), 'P0409', 'item_already_linked', 'order: linked before unit and values');
+
+    -- rejecting through the application unblocks
+    wrong := 'SELECT app.submit_entry(''AQAR'', ''AQ-6.5'', ''t'', ''u'', ''NOW'', ''many'', '''', ''submitted'')';
+    RESET ROLE;
+    PERFORM t.hold(i, '[{"value": "3", "status": "submitted"}]');
+    PERFORM t.act(t.u('a'));
+    EXECUTE wrong;
+    PERFORM t.err(q, 'P0409', 'values_do_not_fit', 'a new bad value blocks');
+    EXECUTE t.status(i, 'NOW', 'needs_review');
+    PERFORM t.err(q, 'P0409', 'values_do_not_fit', 'sending it back does not unblock');
+    EXECUTE t.status(i, 'NOW', 'rejected');
+    PERFORM t.would(q, 'rejecting it unblocks');
+
+    -- correcting through the application unblocks
+    EXECUTE wrong;
+    PERFORM t.err(q, 'P0409', 'values_do_not_fit', 'another bad value blocks');
+    PERFORM app.save_item_value(i, 'NOW', '4', '');
+    before := (SELECT entries FROM public.data_items WHERE id = i);
+    PERFORM t.succeeds(q, 'correcting it unblocks');
+    PERFORM t.chk((SELECT attribute_id = t.aid('FIT_COUNT') AND entries = before FROM public.data_items WHERE id = i),
+                  'mapped, and no entry rewritten');
 END $$;
 
 SELECT t.done() \g (format=unaligned tuples_only=on)

@@ -757,3 +757,99 @@ func TestRepositoryMapItemRefusalOrder(t *testing.T) {
 	}), CodeItemAlreadyLinked)
 	want(t, r.MapItem(ctx, admin, item, taken), CodeItemAlreadyLinked)
 }
+
+// Mapping an old item looks at the values it already holds (contract 8b).
+func TestRepositoryMapItemChecksValues(t *testing.T) {
+	e := newPGEnv(t)
+	ctx := context.Background()
+	r, admin := e.repo, e.admin
+	call := func(q string, args ...any) error {
+		return e.runner.WithUserTx(ctx, admin, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, q, args...)
+			return err
+		})
+	}
+	save := func(item, period, value string) {
+		t.Helper()
+		want(t, call(`SELECT app.save_item_value($1::uuid, $2, $3, '')`, item, period, value), "")
+	}
+	// review sets the status of the entry of a period.
+	review := func(item, period, status string) {
+		t.Helper()
+		entry := strings.SplitN(e.text(`SELECT x.j ->> 'id' || '|' || (x.j ->> 'updated_at')
+			FROM public.data_items i CROSS JOIN LATERAL jsonb_array_elements(i.entries) AS x (j)
+			WHERE i.id = $1 AND x.j ->> 'period' = $2`, item, period), "|", 2)
+		want(t, call(`SELECT app.set_entry_status($1::uuid, $2, 'note', $3::timestamptz)`, entry[0], status, entry[1]), "")
+	}
+	n := 0
+	// pair makes an unmapped old item counted in unit, and a count attribute from 1 to 10.
+	pair := func(unit string) (item, attribute string) {
+		t.Helper()
+		n++
+		d := e.def("count")
+		d.MinValue, d.MaxValue, d.EvidenceRequired = num(1), num(10), true
+		v, err := r.CreateAttribute(ctx, admin, fmt.Sprintf("FIT_%d", n), d)
+		attribute = ok(t, v, err)
+		item = e.text(`SELECT id::text FROM public.data_items WHERE framework <> 'DICTIONARY' AND attribute_id IS NULL
+			AND jsonb_array_length(entries) = 0 AND unit NOT IN ('%', 'percent', 'ratio') ORDER BY code LIMIT 1`)
+		e.exec(`UPDATE public.data_items SET unit = $2 WHERE id = $1`, item, unit)
+		return item, attribute
+	}
+	// refused checks both the app and the database, and that nothing was mapped.
+	refused := func(item, attribute, code string) {
+		t.Helper()
+		want(t, r.MapItem(ctx, admin, item, attribute), code)
+		want(t, call(`SELECT app.dict_map_item($1::uuid, $2::uuid)`, item, attribute), code)
+		if got := e.text(`SELECT COALESCE(attribute_id::text, '') FROM public.data_items WHERE id = $1`, item); got != "" {
+			t.Errorf("mapped although refused with %s", code)
+		}
+	}
+	allowed := func(item, attribute string) {
+		t.Helper()
+		want(t, r.MapItem(ctx, admin, item, attribute), "")
+		if got := e.text(`SELECT COALESCE(attribute_id::text, '') FROM public.data_items WHERE id = $1`, item); got != attribute {
+			t.Error("not mapped")
+		}
+	}
+
+	// A waiting value of the wrong type or out of range blocks until corrected.
+	item, attribute := pair("count")
+	save(item, "2023-24", "5")
+	for _, bad := range []string{"abc", "0", "11", "1.5"} {
+		save(item, "2024-25", bad)
+		refused(item, attribute, CodeValuesDoNotFit)
+		save(item, "2024-25", "10")
+	}
+	allowed(item, attribute)
+
+	// Draft and needs_review values wait too; rejecting frees the mapping.
+	item, attribute = pair("count")
+	code := strings.SplitN(e.text(`SELECT framework || '|' || code FROM public.data_items WHERE id = $1`, item), "|", 2)
+	want(t, call(`SELECT app.submit_entry($1, $2, 'Old', 'count', '2024-25', 'abc', '', 'draft')`, code[0], code[1]), "")
+	refused(item, attribute, CodeValuesDoNotFit)
+	review(item, "2024-25", "needs_review")
+	refused(item, attribute, CodeValuesDoNotFit)
+	review(item, "2024-25", "rejected")
+	allowed(item, attribute)
+
+	// Verified values, and values verified once, are ignored.
+	item, attribute = pair("count")
+	save(item, "2023-24", "abc")
+	review(item, "2023-24", "verified")
+	save(item, "2024-25", "99")
+	review(item, "2024-25", "verified")
+	review(item, "2024-25", "needs_review")
+	allowed(item, attribute)
+
+	// Missing evidence notes are not looked at.
+	item, attribute = pair("count")
+	save(item, "2024-25", "5")
+	allowed(item, attribute)
+
+	// The unit is compared before the values.
+	item, attribute = pair("hours")
+	save(item, "2024-25", "abc")
+	refused(item, attribute, CodeUnitMismatch)
+	e.exec(`UPDATE public.data_items SET unit = 'count' WHERE id = $1`, item)
+	refused(item, attribute, CodeValuesDoNotFit)
+}
